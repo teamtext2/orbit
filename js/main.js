@@ -32,6 +32,7 @@
     gear: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>',
     chevron: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>',
     image: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="m21 16-5-5-6 6-3-3-4 4"/></svg>',
+    camera: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>',
     video: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="2.5" y="6" width="14" height="12" rx="2.5"/><path d="m16.5 10 5-3v10l-5-3Z"/></svg>',
   };
 
@@ -1144,6 +1145,10 @@
                 <input type="file" id="inlineImageInput" accept="image/*" multiple hidden />
                 ${ICONS.image}
               </label>
+              <label class="icon-btn" title="Take photo" aria-label="Take photo">
+                <input type="file" id="inlineCameraInput" accept="image/*" capture="environment" hidden />
+                ${ICONS.camera}
+              </label>
             </div>
             <div style="display:flex; align-items:center; gap:8px;">
               <span class="upload-status-pill" id="inlineUploadStatus" ${state.backgroundUploads > 0 ? '' : 'hidden'}>
@@ -1192,6 +1197,7 @@
     syncBtn();
 
     document.getElementById('inlineImageInput').addEventListener('change', (e) => handleMediaSelect(e, 'inline', 'image'));
+    document.getElementById('inlineCameraInput').addEventListener('change', (e) => handleMediaSelect(e, 'inline', 'image'));
     el.querySelectorAll('[data-remove-inline-media]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const idx = Number(btn.getAttribute('data-remove-inline-media'));
@@ -1688,6 +1694,10 @@
                       <input type="file" id="profileImageInput" accept="image/*" multiple hidden />
                       ${ICONS.image}
                     </label>
+                    <label class="icon-btn" title="Take photo" aria-label="Take photo">
+                      <input type="file" id="profileCameraInput" accept="image/*" capture="environment" hidden />
+                      ${ICONS.camera}
+                    </label>
                   </div>
                   <div style="display:flex; align-items:center; gap:8px;">
                     <span class="upload-status-pill" id="profileUploadStatus" ${state.backgroundUploads > 0 ? '' : 'hidden'}>
@@ -1774,6 +1784,10 @@
       }
       if (pImgInput) {
         pImgInput.addEventListener('change', (e) => handleMediaSelect(e, 'profile', 'image'));
+      }
+      const pCamInput = document.getElementById('profileCameraInput');
+      if (pCamInput) {
+        pCamInput.addEventListener('change', (e) => handleMediaSelect(e, 'profile', 'image'));
       }
       el.querySelectorAll('[data-remove-profile-media]').forEach((btn) => {
         btn.addEventListener('click', () => {
@@ -3379,10 +3393,12 @@
 
     // Compose modal bindings
     document.getElementById('openComposeMobileBtn')?.addEventListener('click', openComposeModal);
+    document.getElementById('floatingComposeBtn')?.addEventListener('click', openComposeModal);
     document.getElementById('openComposeSideBtn').addEventListener('click', openComposeModal);
     document.getElementById('composeCancelBtn').addEventListener('click', closeComposeModal);
     document.getElementById('composeTextarea').addEventListener('input', updateComposeCounter);
     document.getElementById('composeImageInput').addEventListener('change', (e) => handleMediaSelect(e, 'modal', 'image'));
+    document.getElementById('composeCameraInput')?.addEventListener('change', (e) => handleMediaSelect(e, 'modal', 'image'));
     document.getElementById('composeSubmitBtn').addEventListener('click', async () => {
       const content = document.getElementById('composeTextarea').value.trim();
       const visibility = document.getElementById('composeVisibility').value;

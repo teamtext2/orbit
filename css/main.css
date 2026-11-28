@@ -1807,6 +1807,42 @@ video {
   height: 19px;
 }
 
+.floating-compose-fab {
+  position: fixed;
+  right: 16px;
+  bottom: calc(var(--nav-height) + env(safe-area-inset-bottom, 0px) + 14px);
+  width: 50px;
+  height: 50px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: #ffffff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 8px 24px rgba(252, 132, 36, 0.36), 0 2px 6px rgba(15, 20, 25, 0.12);
+  z-index: 42;
+  transition: transform 0.14s ease, background 0.15s ease;
+}
+
+.floating-compose-fab:hover {
+  background: var(--accent-hover);
+}
+
+.floating-compose-fab:active {
+  transform: scale(0.92);
+}
+
+.floating-compose-fab svg {
+  width: 24px;
+  height: 24px;
+}
+
+@media (min-width: 1100px) {
+  .floating-compose-fab {
+    display: none;
+  }
+}
+
 .bottom-fab {
   flex-shrink: 0;
   width: 42px;
