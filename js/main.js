@@ -735,7 +735,7 @@
         const existingIds = new Set(state.posts.map((p) => p.id));
         const fresh = data.posts.filter((p) => !existingIds.has(p.id));
         state.posts = [...state.posts, ...fresh];
-        state.feedHasMore = Boolean(data.has_more);
+        state.feedHasMore = fresh.length > 0 && Boolean(data.has_more);
         if (slot && fresh.length && state.view === 'feed') {
           slot.insertAdjacentHTML('beforebegin', fresh.map(renderPostCard).join(''));
           observePostImpressions();
@@ -778,16 +778,19 @@
       if (Array.isArray(data.posts)) {
         if (offset === 0) {
           state.profilePosts = data.posts;
+          state.profileHasMore = Boolean(data.has_more);
         } else {
           const existingIds = new Set(state.profilePosts.map((p) => p.id));
           const fresh = data.posts.filter((p) => !existingIds.has(p.id));
           state.profilePosts = [...state.profilePosts, ...fresh];
+          state.profileHasMore = fresh.length > 0 && Boolean(data.has_more);
           if (slot && fresh.length && state.view === 'profile' && state.profileTab === 'posts') {
             slot.insertAdjacentHTML('beforebegin', fresh.map(renderPostCard).join(''));
             observePostImpressions();
           }
         }
-        state.profileHasMore = Boolean(data.has_more);
+      } else if (offset > 0) {
+        state.profileHasMore = false;
       }
     } catch {
       // Fallback to local posts
@@ -3339,33 +3342,6 @@
     }
 
     window.addEventListener('hashchange', parseHashRoute);
-
-    // Infinite scroll for Feed (10/page) & Profile (20/page)
-    let scrollTicking = false;
-    window.addEventListener(
-      'scroll',
-      () => {
-        if (scrollTicking) return;
-        scrollTicking = true;
-        requestAnimationFrame(() => {
-          scrollTicking = false;
-          if (window.innerHeight + window.scrollY < document.body.offsetHeight - 400) return;
-          if (state.view === 'feed') {
-            loadMoreFeed();
-          } else if (state.view === 'profile' && state.profileTab === 'posts') {
-            const handle = state.profileHandle || (state.user ? state.user.handle : null);
-            if (!handle) return;
-            if (state.workerOnline) {
-              loadProfilePage(handle, state.profilePosts.length);
-            } else if (state.profileVisibleCount < state.posts.length) {
-              state.profileVisibleCount += 20;
-              renderProfileView();
-            }
-          }
-        });
-      },
-      { passive: true }
-    );
   }
 
   // --- @username Mention Autocomplete ---
