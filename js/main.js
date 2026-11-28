@@ -110,12 +110,14 @@
   const state = {
     view: 'feed',
     feedTab: 'latest',
+    feedLoading: true,
     feedHasMore: false,
     feedLoadingMore: false,
     feedVisibleCount: 10,
     profileTab: 'posts',
     profilePosts: [],
     profileUser: null,
+    profileLoading: false,
     profileHasMore: false,
     profileLoadingMore: false,
     profileVisibleCount: 20,
@@ -336,6 +338,8 @@
         const cached = localStorage.getItem('orbit_demo_posts');
         state.posts = cached ? JSON.parse(cached) : [...DEMO_POSTS];
       }
+    } finally {
+      state.feedLoading = false;
     }
     syncPushStatus();
     renderAll();
@@ -540,6 +544,46 @@
       apiFetch('/api/notifications/read', { method: 'POST' }).catch(() => null);
     }
   }
+  function playHeartBurst(btn) {
+    if (!btn) return;
+    btn.classList.remove('is-heart-popping');
+    void btn.offsetWidth;
+    btn.classList.add('is-heart-popping');
+
+    const plus = document.createElement('span');
+    plus.className = 'heart-plus-one';
+    plus.textContent = '+1';
+    btn.appendChild(plus);
+
+    const angles = [0, 60, 120, 180, 240, 300];
+    const dots = angles.map((deg) => {
+      const rad = (deg * Math.PI) / 180;
+      const dist = 18;
+      const dot = document.createElement('span');
+      dot.className = 'heart-burst-dot';
+      dot.style.setProperty('--bx', `${Math.round(Math.cos(rad) * dist)}px`);
+      dot.style.setProperty('--by', `${Math.round(Math.sin(rad) * dist)}px`);
+      btn.appendChild(dot);
+      return dot;
+    });
+
+    setTimeout(() => {
+      btn.classList.remove('is-heart-popping');
+      plus.remove();
+      dots.forEach((d) => d.remove());
+    }, 680);
+  }
+
+  function updateHeartButtonUI(btn, liked, count) {
+    if (!btn) return;
+    btn.classList.toggle('is-liked', liked);
+    const svg = btn.querySelector('svg');
+    if (svg) svg.outerHTML = liked ? ICONS.heartFilled : ICONS.heart;
+    const countSpan = btn.querySelector('span');
+    if (countSpan) countSpan.textContent = count || '';
+    if (liked) playHeartBurst(btn);
+  }
+
   function escapeHtml(str) {
     return String(str || '')
       .replace(/&/g, '&amp;')
@@ -697,6 +741,9 @@
       renderFeedView();
       return;
     }
+    state.feedLoading = true;
+    state.posts = [];
+    renderFeedView();
     try {
       const data = await apiFetch(`/api/feed?tab=${encodeURIComponent(tab)}&limit=10&offset=0`);
       if (Array.isArray(data.posts)) {
@@ -705,6 +752,8 @@
       }
     } catch {
       // Keep existing posts on error
+    } finally {
+      state.feedLoading = false;
     }
     renderFeedView();
   }
@@ -744,10 +793,14 @@
   async function loadProfilePage(handle, offset = 0) {
     if (!state.workerOnline || !handle) return;
     if (offset > 0 && (state.profileLoadingMore || !state.profileHasMore)) return;
+    state.profileLoading = offset === 0;
     state.profileLoadingMore = offset > 0;
     if (offset === 0) {
       state.profilePosts = [];
       state.profileHasMore = false;
+      if (state.view === 'profile') renderProfileView();
+    } else if (state.view === 'profile') {
+      renderProfileView();
     }
     try {
       const data = await apiFetch(
@@ -766,6 +819,7 @@
     } catch {
       // Fallback to local posts
     } finally {
+      state.profileLoading = false;
       state.profileLoadingMore = false;
       if (state.view === 'profile') renderProfileView();
     }
@@ -872,6 +926,23 @@
       return navigate('post', { postId: hash.slice('post/'.length) });
     }
     navigate('feed');
+  }
+
+  function renderPostSkeletons(count = 3, withMedia = true) {
+    return Array.from({ length: count })
+      .map(
+        (_, i) => `
+      <div class="skeleton-card" aria-hidden="true">
+        <div class="skeleton-box skeleton-avatar"></div>
+        <div class="skeleton-body">
+          <div class="skeleton-box skeleton-line w-40"></div>
+          <div class="skeleton-box skeleton-line w-90"></div>
+          <div class="skeleton-box skeleton-line w-70"></div>
+          ${withMedia && i === 0 ? '<div class="skeleton-box skeleton-media"></div>' : ''}
+        </div>
+      </div>`
+      )
+      .join('');
   }
 
   // --- Render Components ---
@@ -1006,7 +1077,7 @@
       <header class="view-topbar">
         <div class="topbar-row">
           <div class="brand-logo" data-nav="feed">
-            <img class="orbit-mark" src="android-chrome-192x192.png?v=6" alt="Spac2 Orbit" />
+            <img class="orbit-mark" src="android-chrome-192x192.png?v=7" alt="Spac2 Orbit" />
             <span class="brand-text">
               <span class="brand-spac2">Spac2</span>
               <strong class="brand-orbit">Orbit</strong>
@@ -1087,7 +1158,9 @@
 
       <div class="feed-list">
         ${
-          visiblePosts.length
+          state.feedLoading && visiblePosts.length === 0
+            ? renderPostSkeletons(3, true)
+            : visiblePosts.length
             ? visiblePosts.map(renderPostCard).join('')
             : `<div class="empty-state">
                 <h3>No posts yet</h3>
@@ -1095,11 +1168,11 @@
               </div>`
         }
         ${
-          hasMore
+          state.feedLoadingMore
+            ? `<div class="loading-more-row"><span class="mini-spinner" aria-hidden="true"></span><span>Loading more posts...</span></div>`
+            : hasMore
             ? `<div style="padding:16px; text-align:center;">
-                <button type="button" class="btn-secondary btn-sm" id="loadMoreFeedBtn" ${state.feedLoadingMore ? 'disabled' : ''}>
-                  ${state.feedLoadingMore ? 'Loading...' : 'Load more'}
-                </button>
+                <button type="button" class="btn-secondary btn-sm" id="loadMoreFeedBtn">Load more</button>
               </div>`
             : ''
         }
@@ -1184,7 +1257,7 @@
     });
 
     if (state.searchLoading) {
-      resultsEl.innerHTML = `<div class="empty-state"><p>Searching...</p></div>`;
+      resultsEl.innerHTML = renderPostSkeletons(2, false);
       return;
     }
 
@@ -1632,7 +1705,9 @@
       <div>
         ${
           state.profileTab === 'posts'
-            ? userPosts.length
+            ? state.profileLoading && userPosts.length === 0
+              ? renderPostSkeletons(3, false)
+              : userPosts.length
               ? userPosts.map(renderPostCard).join('')
               : `<div class="empty-state"><h3>No posts yet</h3><p>Posts by @${escapeHtml(targetHandle)} will appear here.</p></div>`
             : mediaPosts.length
@@ -1649,11 +1724,11 @@
             : `<div class="empty-state"><h3>No photos or videos yet</h3></div>`
         }
         ${
-          state.profileTab === 'posts' && profileHasMore
+          state.profileTab === 'posts' && state.profileLoadingMore
+            ? `<div class="loading-more-row"><span class="mini-spinner" aria-hidden="true"></span><span>Loading more posts...</span></div>`
+            : state.profileTab === 'posts' && profileHasMore
             ? `<div style="padding:16px; text-align:center;">
-                <button type="button" class="btn-secondary btn-sm" id="loadMoreProfileBtn" ${state.profileLoadingMore ? 'disabled' : ''}>
-                  ${state.profileLoadingMore ? 'Loading...' : 'Load more'}
-                </button>
+                <button type="button" class="btn-secondary btn-sm" id="loadMoreProfileBtn">Load more</button>
               </div>`
             : ''
         }
@@ -1786,7 +1861,7 @@
             </div>`
           : `<div class="account-hero">
               <div class="brand-logo">
-                <img class="orbit-mark" src="android-chrome-192x192.png?v=6" alt="Spac2 Orbit" />
+                <img class="orbit-mark" src="android-chrome-192x192.png?v=7" alt="Spac2 Orbit" />
                 <span class="brand-text">
                   <span class="brand-spac2">Spac2</span>
                   <strong class="brand-orbit">Orbit</strong>
@@ -2046,7 +2121,13 @@
               ? `<span class="comment-reply-mention">@${escapeHtml(c.reply_to_handle)}</span>`
               : ''
           }${formatPostText(c.content)}</p>
-          <button type="button" class="comment-reply-btn" data-reply-comment="${escapeHtml(c.id)}" data-reply-handle="${escapeHtml(c.user.handle)}" data-reply-name="${escapeHtml(c.user.name)}">Reply</button>
+          <div class="comment-actions-row">
+            <button type="button" class="comment-like-btn ${c.liked_by_me ? 'is-liked' : ''}" data-like-comment="${escapeHtml(c.id)}" aria-label="Like comment">
+              ${c.liked_by_me ? ICONS.heartFilled : ICONS.heart}
+              <span>${c.likes_count || ''}</span>
+            </button>
+            <button type="button" class="comment-reply-btn" data-reply-comment="${escapeHtml(c.id)}" data-reply-handle="${escapeHtml(c.user.handle)}" data-reply-name="${escapeHtml(c.user.name)}">Reply</button>
+          </div>
         </div>
       </div>
     `;
@@ -2104,6 +2185,22 @@
         renderPostDetailView();
       });
     }
+
+    el.querySelectorAll('[data-like-comment]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (!requireAuth()) return;
+        const cid = btn.getAttribute('data-like-comment');
+        const target = comments.find((c) => c.id === cid);
+        if (!target) return;
+        target.liked_by_me = !target.liked_by_me;
+        target.likes_count = Math.max(0, (target.likes_count || 0) + (target.liked_by_me ? 1 : -1));
+        updateHeartButtonUI(btn, target.liked_by_me, target.likes_count);
+        saveDemoPosts();
+        if (state.workerOnline) {
+          apiFetch(`/api/comments/${encodeURIComponent(cid)}/like`, { method: 'POST' }).catch(() => null);
+        }
+      });
+    });
 
     el.querySelectorAll('[data-reply-comment]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -2271,7 +2368,7 @@
   function getImageWorker() {
     if (!imageWorker && typeof Worker !== 'undefined') {
       try {
-        imageWorker = new Worker('js/image-worker.js?v=6');
+        imageWorker = new Worker('js/image-worker.js?v=7');
         imageWorker.onmessage = (e) => {
           const { id, blob, fallback, error } = e.data || {};
           const cb = workerCallbacks.get(id);
@@ -2850,50 +2947,182 @@
   function openGalleryLightbox(urls, startIndex = 0) {
     if (!urls.length) return;
     let currentIndex = Math.max(0, Math.min(startIndex, urls.length - 1));
+    let zoomed = false;
+    let panX = 0;
+    let panY = 0;
+
     let box = document.getElementById('orbitLightbox');
     if (!box) {
       box = document.createElement('div');
       box.id = 'orbitLightbox';
       box.className = 'lightbox-backdrop';
       box.innerHTML = `
-        <button type="button" class="lightbox-close" aria-label="Close">×</button>
+        <div class="lightbox-topbar">
+          <div class="lightbox-counter-pill" id="lbCounter"></div>
+          <div class="lightbox-top-actions">
+            <button type="button" class="lightbox-icon-btn" id="lbZoomBtn" title="Zoom" aria-label="Toggle zoom">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.35-4.35"/><path d="M11 8v6M8 11h6"/></svg>
+            </button>
+            <a class="lightbox-icon-btn" id="lbDownloadBtn" download="orbit-image.webp" target="_blank" rel="noopener" title="Download" aria-label="Download image">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            </a>
+            <button type="button" class="lightbox-icon-btn" id="lbCloseBtn" title="Close" aria-label="Close">×</button>
+          </div>
+        </div>
         <button type="button" class="lightbox-prev" aria-label="Previous">‹</button>
-        <div class="lightbox-stage"><img src="" alt="Gallery image" /></div>
+        <div class="lightbox-stage"><img src="" alt="Gallery image" draggable="false" /></div>
         <button type="button" class="lightbox-next" aria-label="Next">›</button>
-        <div class="lightbox-counter"></div>
+        <div class="lightbox-thumbs" id="lbThumbs"></div>
       `;
       document.body.appendChild(box);
     }
 
+    const stage = box.querySelector('.lightbox-stage');
     const imgEl = box.querySelector('.lightbox-stage img');
     const prevBtn = box.querySelector('.lightbox-prev');
     const nextBtn = box.querySelector('.lightbox-next');
-    const counterEl = box.querySelector('.lightbox-counter');
+    const counterEl = document.getElementById('lbCounter');
+    const thumbsEl = document.getElementById('lbThumbs');
+    const zoomBtn = document.getElementById('lbZoomBtn');
+    const downloadBtn = document.getElementById('lbDownloadBtn');
+    const closeBtn = document.getElementById('lbCloseBtn');
+
+    const applyImgTransform = () => {
+      if (zoomed) {
+        imgEl.classList.add('is-zoomed');
+        imgEl.style.transform = `translate(${panX}px, ${panY}px) scale(2)`;
+      } else {
+        imgEl.classList.remove('is-zoomed');
+        imgEl.style.transform = '';
+      }
+    };
+
+    const resetZoom = () => {
+      zoomed = false;
+      panX = 0;
+      panY = 0;
+      applyImgTransform();
+    };
+
+    const closeLightbox = () => {
+      box.hidden = true;
+      document.body.style.overflow = '';
+      document.removeEventListener('keydown', onKeyDown);
+      resetZoom();
+    };
 
     const update = () => {
+      resetZoom();
+      imgEl.style.opacity = '0.4';
       imgEl.src = urls[currentIndex];
+      imgEl.onload = () => {
+        imgEl.style.opacity = '1';
+      };
+      downloadBtn.href = urls[currentIndex];
+
       const showNav = urls.length > 1;
       prevBtn.hidden = !showNav;
       nextBtn.hidden = !showNav;
       counterEl.hidden = !showNav;
       counterEl.textContent = `${currentIndex + 1} / ${urls.length}`;
+
+      if (showNav) {
+        thumbsEl.hidden = false;
+        thumbsEl.innerHTML = urls
+          .map(
+            (u, idx) => `
+            <button type="button" class="lightbox-thumb ${idx === currentIndex ? 'is-active' : ''}" data-lb-idx="${idx}" aria-label="Image ${idx + 1}">
+              <img src="${escapeHtml(u)}" alt="" loading="lazy" />
+            </button>`
+          )
+          .join('');
+        thumbsEl.querySelectorAll('[data-lb-idx]').forEach((tBtn) => {
+          tBtn.onclick = (e) => {
+            e.stopPropagation();
+            currentIndex = Number(tBtn.getAttribute('data-lb-idx'));
+            update();
+          };
+        });
+        const activeThumb = thumbsEl.querySelector('.lightbox-thumb.is-active');
+        if (activeThumb) activeThumb.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'smooth' });
+      } else {
+        thumbsEl.hidden = true;
+        thumbsEl.innerHTML = '';
+      }
     };
 
-    prevBtn.onclick = (e) => {
-      e.stopPropagation();
+    const goPrev = () => {
       currentIndex = (currentIndex - 1 + urls.length) % urls.length;
       update();
     };
-    nextBtn.onclick = (e) => {
-      e.stopPropagation();
+
+    const goNext = () => {
       currentIndex = (currentIndex + 1) % urls.length;
       update();
     };
-    box.querySelector('.lightbox-close').onclick = () => (box.hidden = true);
-    box.onclick = (e) => {
-      if (e.target === box) box.hidden = true;
+
+    const onKeyDown = (e) => {
+      if (box.hidden) return;
+      if (e.key === 'Escape') closeLightbox();
+      else if (e.key === 'ArrowLeft' && urls.length > 1) goPrev();
+      else if (e.key === 'ArrowRight' && urls.length > 1) goNext();
     };
 
+    prevBtn.onclick = (e) => { e.stopPropagation(); goPrev(); };
+    nextBtn.onclick = (e) => { e.stopPropagation(); goNext(); };
+    closeBtn.onclick = closeLightbox;
+    zoomBtn.onclick = (e) => {
+      e.stopPropagation();
+      zoomed = !zoomed;
+      if (!zoomed) { panX = 0; panY = 0; }
+      applyImgTransform();
+    };
+    imgEl.ondblclick = (e) => {
+      e.stopPropagation();
+      zoomed = !zoomed;
+      if (!zoomed) { panX = 0; panY = 0; }
+      applyImgTransform();
+    };
+
+    // Swipe left/right (or drag when zoomed, or swipe down to close)
+    let ptrDown = false;
+    let startX = 0;
+    let startY = 0;
+    let startPanX = 0;
+    let startPanY = 0;
+
+    stage.onpointerdown = (e) => {
+      ptrDown = true;
+      startX = e.clientX;
+      startY = e.clientY;
+      startPanX = panX;
+      startPanY = panY;
+    };
+    stage.onpointermove = (e) => {
+      if (!ptrDown || !zoomed) return;
+      panX = startPanX + (e.clientX - startX);
+      panY = startPanY + (e.clientY - startY);
+      applyImgTransform();
+    };
+    stage.onpointerup = (e) => {
+      if (!ptrDown) return;
+      ptrDown = false;
+      const dx = e.clientX - startX;
+      const dy = e.clientY - startY;
+      if (!zoomed) {
+        if (Math.abs(dx) > 45 && Math.abs(dx) > Math.abs(dy) && urls.length > 1) {
+          if (dx < 0) goNext();
+          else goPrev();
+        } else if (dy > 90 && Math.abs(dy) > Math.abs(dx)) {
+          closeLightbox();
+        } else if (Math.abs(dx) < 8 && Math.abs(dy) < 8 && e.target === stage) {
+          closeLightbox();
+        }
+      }
+    };
+
+    document.addEventListener('keydown', onKeyDown);
+    document.body.style.overflow = 'hidden';
     update();
     box.hidden = false;
   }
@@ -3093,8 +3322,8 @@
           if (!requireAuth()) return;
           post.liked_by_me = !post.liked_by_me;
           post.likes_count = Math.max(0, (post.likes_count || 0) + (post.liked_by_me ? 1 : -1));
+          updateHeartButtonUI(actionBtn, post.liked_by_me, post.likes_count);
           saveDemoPosts();
-          renderActiveView();
           if (state.workerOnline) {
             apiFetch(`/api/posts/${encodeURIComponent(pid)}/like`, { method: 'POST' }).catch(() => null);
           }

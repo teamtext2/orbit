@@ -200,6 +200,16 @@ async function ensureSchema(env) {
         )`,
         `CREATE UNIQUE INDEX IF NOT EXISTS idx_reports_unique ON post_reports(post_id, reporter_id)`,
         `CREATE INDEX IF NOT EXISTS idx_reports_status ON post_reports(status, created_at DESC)`,
+        // 15. Comment Likes
+        `CREATE TABLE IF NOT EXISTS comment_likes (
+          user_id INTEGER NOT NULL,
+          comment_id TEXT NOT NULL,
+          created_at INTEGER NOT NULL,
+          PRIMARY KEY (user_id, comment_id),
+          FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+          FOREIGN KEY (comment_id) REFERENCES comments(id) ON DELETE CASCADE
+        )`,
+        `CREATE INDEX IF NOT EXISTS idx_comment_likes_comment ON comment_likes(comment_id)`,
       ];
 
       await env.DB.batch(statements.map((sql) => env.DB.prepare(sql)));
@@ -209,6 +219,7 @@ async function ensureSchema(env) {
         `ALTER TABLE comments ADD COLUMN parent_id TEXT NOT NULL DEFAULT ''`,
         `ALTER TABLE comments ADD COLUMN reply_to_handle TEXT NOT NULL DEFAULT ''`,
         `ALTER TABLE comments ADD COLUMN reply_to_name TEXT NOT NULL DEFAULT ''`,
+        `ALTER TABLE comments ADD COLUMN likes_count INTEGER NOT NULL DEFAULT 0`,
       ];
       for (const sql of migrations) {
         await env.DB.prepare(sql).run().catch(() => null);
@@ -337,6 +348,13 @@ export default {
           const body = await request.json().catch(() => ({}));
           return await handleAddComment(env, currentUser, postId, body, corsHeaders, ctx);
         }
+      }
+
+      // Comment Like
+      const commentLikeMatch = url.pathname.match(/^\/api\/comments\/([^/]+)\/like$/);
+      if (commentLikeMatch && request.method === 'POST') {
+        if (!currentUser) return json({ error: 'Unauthorized' }, 401, corsHeaders);
+        return await handleToggleCommentLike(env, currentUser, decodeURIComponent(commentLikeMatch[1]), corsHeaders, ctx);
       }
 
       // User Profile & Social Graph
@@ -1048,16 +1066,17 @@ async function handleRealtimeSync(env, currentUser, since, postId, tab, corsHead
   if (postId) {
     promises.push(
       env.DB.prepare(
-        `SELECT c.id, c.post_id, c.parent_id, c.reply_to_handle, c.reply_to_name, c.content, c.created_at,
+        `SELECT c.id, c.post_id, c.parent_id, c.reply_to_handle, c.reply_to_name, c.content, c.likes_count, c.created_at,
                 u.handle,
                 COALESCE(NULLIF(op.display_name, ''), u.name) AS name,
-                COALESCE(NULLIF(op.avatar_url, ''), u.avatar_url) AS avatar_url
+                COALESCE(NULLIF(op.avatar_url, ''), u.avatar_url) AS avatar_url,
+                EXISTS(SELECT 1 FROM comment_likes cl WHERE cl.comment_id = c.id AND cl.user_id = ?) AS liked_by_me
          FROM comments c
          JOIN users u ON u.id = c.user_id
          LEFT JOIN orbit_user_profiles op ON op.user_id = u.id
          WHERE c.post_id = ? AND c.created_at > ?
          ORDER BY c.created_at ASC LIMIT 50`
-      ).bind(postId, safeSince).all()
+      ).bind(viewerId, postId, safeSince).all()
     );
   } else {
     promises.push(Promise.resolve({ results: [] }));
@@ -1092,6 +1111,8 @@ async function handleRealtimeSync(env, currentUser, since, postId, tab, corsHead
         reply_to_handle: c.reply_to_handle || '',
         reply_to_name: c.reply_to_name || '',
         content: c.content,
+        likes_count: c.likes_count || 0,
+        liked_by_me: Boolean(c.liked_by_me),
         created_at: c.created_at,
         user: { handle: c.handle, name: c.name, avatar_url: c.avatar_url },
       })),
@@ -1214,15 +1235,16 @@ async function handleGetPostDetail(env, currentUser, postId, corsHeaders) {
   if (!row) return json({ error: 'Post not found' }, 404, corsHeaders);
 
   const commentsRes = await env.DB.prepare(
-    `SELECT c.id, c.post_id, c.parent_id, c.reply_to_handle, c.reply_to_name, c.content, c.created_at,
+    `SELECT c.id, c.post_id, c.parent_id, c.reply_to_handle, c.reply_to_name, c.content, c.likes_count, c.created_at,
             u.handle,
             COALESCE(NULLIF(op.display_name, ''), u.name) AS name,
-            COALESCE(NULLIF(op.avatar_url, ''), u.avatar_url) AS avatar_url
+            COALESCE(NULLIF(op.avatar_url, ''), u.avatar_url) AS avatar_url,
+            EXISTS(SELECT 1 FROM comment_likes cl WHERE cl.comment_id = c.id AND cl.user_id = ?) AS liked_by_me
      FROM comments c
      JOIN users u ON u.id = c.user_id
      LEFT JOIN orbit_user_profiles op ON op.user_id = u.id
      WHERE c.post_id = ? ORDER BY c.created_at ASC LIMIT 200`
-  ).bind(postId).all();
+  ).bind(viewerId, postId).all();
 
   const post = mapPostRows([row])[0];
   post.comments = (commentsRes.results || []).map((c) => ({
@@ -1231,6 +1253,8 @@ async function handleGetPostDetail(env, currentUser, postId, corsHeaders) {
     reply_to_handle: c.reply_to_handle || '',
     reply_to_name: c.reply_to_name || '',
     content: c.content,
+    likes_count: c.likes_count || 0,
+    liked_by_me: Boolean(c.liked_by_me),
     created_at: c.created_at,
     user: { handle: c.handle, name: c.name, avatar_url: c.avatar_url },
   }));
@@ -1330,6 +1354,53 @@ async function handleToggleLike(env, currentUser, postId, corsHeaders, ctx) {
       })
     );
   }
+  return json({ liked: true }, 200, corsHeaders);
+}
+
+async function handleToggleCommentLike(env, currentUser, commentId, corsHeaders, ctx) {
+  const comment = await env.DB.prepare(`SELECT id, post_id, user_id FROM comments WHERE id = ? LIMIT 1`)
+    .bind(commentId).first();
+  if (!comment) return json({ error: 'Comment not found' }, 404, corsHeaders);
+
+  const existing = await env.DB.prepare(`SELECT 1 FROM comment_likes WHERE user_id = ? AND comment_id = ?`)
+    .bind(currentUser.id, commentId).first();
+
+  if (existing) {
+    await env.DB.batch([
+      env.DB.prepare(`DELETE FROM comment_likes WHERE user_id = ? AND comment_id = ?`).bind(currentUser.id, commentId),
+      env.DB.prepare(`UPDATE comments SET likes_count = MAX(0, likes_count - 1) WHERE id = ?`).bind(commentId),
+    ]);
+    return json({ liked: false }, 200, corsHeaders);
+  }
+
+  const batch = [
+    env.DB.prepare(`INSERT INTO comment_likes (user_id, comment_id, created_at) VALUES (?, ?, ?)`)
+      .bind(currentUser.id, commentId, Date.now()),
+    env.DB.prepare(`UPDATE comments SET likes_count = likes_count + 1 WHERE id = ?`).bind(commentId),
+  ];
+
+  if (comment.user_id !== currentUser.id) {
+    batch.push(
+      env.DB.prepare(
+        `INSERT INTO notifications (id, user_id, actor_id, type, post_id, message, created_at)
+         VALUES (?, ?, ?, 'comment_like', ?, ?, ?)`
+      ).bind(crypto.randomUUID(), comment.user_id, currentUser.id, comment.post_id, 'liked your comment.', Date.now())
+    );
+  }
+
+  await env.DB.batch(batch);
+
+  if (comment.user_id !== currentUser.id && ctx && typeof ctx.waitUntil === 'function') {
+    ctx.waitUntil(
+      sendPushToUsers(env, [comment.user_id], {
+        title: `${currentUser.name} liked your comment`,
+        body: 'Tap to view on Spac2 Orbit',
+        url: `/#post/${comment.post_id}`,
+        tag: `clike-${commentId}`,
+      })
+    );
+  }
+
   return json({ liked: true }, 200, corsHeaders);
 }
 
