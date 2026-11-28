@@ -1589,7 +1589,7 @@
         isMe
           ? `<div class="inline-composer composer-launch-bar" data-open-compose>
               ${renderAvatar(profile, 'avatar-md')}
-              <button type="button" class="composer-launch-prompt" data-open-compose>Share something on your profile...</button>
+              <button type="button" class="composer-launch-prompt" data-open-compose>Post...</button>
               <div class="composer-launch-tools">
                 <button type="button" class="icon-btn" data-open-compose-action="image" title="Add photos" aria-label="Add photos">
                   ${ICONS.image}
