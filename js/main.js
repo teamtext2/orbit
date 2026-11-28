@@ -40,6 +40,7 @@
   const state = {
     view: 'feed',
     feedTab: 'foryou',
+    feedCache: {},
     feedLoading: true,
     feedHasMore: false,
     feedLoadingMore: false,
@@ -254,6 +255,7 @@
       if (data && Array.isArray(data.posts)) {
         state.posts = data.posts;
         state.feedHasMore = Boolean(data.has_more);
+        state.feedCache[state.feedTab] = { posts: data.posts, hasMore: state.feedHasMore };
       }
     } catch {
       state.workerOnline = false;
@@ -696,22 +698,33 @@
   async function loadFeedTab(tab) {
     state.feedTab = tab;
     state.feedVisibleCount = 10;
-    state.feedLoading = true;
-    state.posts = [];
-    renderFeedView();
+    const cached = state.feedCache[tab];
+    if (cached && Array.isArray(cached.posts) && cached.posts.length > 0) {
+      state.posts = cached.posts;
+      state.feedHasMore = Boolean(cached.hasMore);
+      state.feedLoading = false;
+      renderFeedView();
+    } else {
+      state.feedLoading = true;
+      state.posts = [];
+      renderFeedView();
+    }
     try {
       const data = await fetchFeedWithFallback(tab, 10, 0);
       state.workerOnline = true;
       if (Array.isArray(data.posts)) {
         state.posts = data.posts;
         state.feedHasMore = Boolean(data.has_more);
+        state.feedCache[tab] = { posts: data.posts, hasMore: state.feedHasMore };
       }
     } catch {
-      // Keep existing posts on error
+      // Keep existing/cached posts on error
     } finally {
       state.feedLoading = false;
     }
-    renderFeedView();
+    if (state.feedTab === tab && state.view === 'feed') {
+      renderFeedView();
+    }
   }
 
   async function loadMoreFeed() {
@@ -760,14 +773,19 @@
   async function loadProfilePage(handle, offset = 0) {
     if (!state.workerOnline || !handle) return;
     if (offset > 0 && (state.profileLoadingMore || !state.profileHasMore)) return;
-    state.profileLoading = offset === 0;
+    const isSameProfileWithData =
+      offset === 0 &&
+      state.profileUser &&
+      state.profileUser.handle === handle &&
+      state.profilePosts.length > 0;
+    state.profileLoading = offset === 0 && !isSameProfileWithData;
     state.profileLoadingMore = offset > 0;
     const slot = document.getElementById('profileLoadMoreSlot');
-    if (offset === 0) {
+    if (offset === 0 && !isSameProfileWithData) {
       state.profilePosts = [];
       state.profileHasMore = false;
       if (state.view === 'profile') renderProfileView();
-    } else if (slot && state.view === 'profile') {
+    } else if (offset > 0 && slot && state.view === 'profile') {
       slot.innerHTML = `<div class="loading-more-row"><span class="mini-spinner" aria-hidden="true"></span><span>Loading more posts...</span></div>`;
     }
     try {

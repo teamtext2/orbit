@@ -1499,9 +1499,7 @@ video {
 }
 
 .skeleton-box {
-  background: linear-gradient(90deg, #eff3f4 25%, #e4e9ec 50%, #eff3f4 75%);
-  background-size: 200% 100%;
-  animation: orbitShimmer 1.3s infinite linear;
+  background: var(--bg-subtle);
   border-radius: 8px;
 }
 
@@ -2493,11 +2491,10 @@ video {
 
 .post-card {
   contain: layout style;
-  animation: orbitSoftEnter 0.24s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .spa-view.is-active {
-  animation: orbitViewFade 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+  display: block;
 }
 
 .modal-backdrop {
