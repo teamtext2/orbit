@@ -1506,6 +1506,15 @@
   // --- Bootstrap ---
   function init() {
     loadSharedSpac2Session();
+
+    // Silent 1-time SSO check from spac2.com without requiring logout
+    if (IS_ORBIT_SUBDOMAIN && !state.token && !sessionStorage.getItem('orbit_sso_done')) {
+      sessionStorage.setItem('orbit_sso_done', '1');
+      const redirect = encodeURIComponent(window.location.href);
+      window.location.replace(`${CONFIG.ACCOUNT_LOGIN_URL}?sso=1&redirect=${redirect}`);
+      return;
+    }
+
     bindEvents();
     parseHashRoute();
     renderAll();
