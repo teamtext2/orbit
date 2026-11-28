@@ -40,7 +40,16 @@
   const state = {
     view: 'feed',
     feedTab: 'foryou',
-    forYouSeed: String(Math.floor(Math.random() * 1e9)),
+    forYouSeed: `${Date.now()}-${Math.floor(Math.random() * 1e9)}`,
+    forYouExcludeIds: (() => {
+      try {
+        const raw = sessionStorage.getItem('orbit_last_foryou_ids');
+        const arr = raw ? JSON.parse(raw) : [];
+        return Array.isArray(arr) ? arr.slice(0, 15) : [];
+      } catch {
+        return [];
+      }
+    })(),
     feedAutoLoadBlocked: false,
     feedCache: {},
     feedLoading: true,
@@ -231,14 +240,35 @@
     }
   }
 
-  function rotateForYouSeed() {
+  function rotateForYouSeed(currentPosts = state.posts) {
     state.forYouSeed = `${Date.now()}-${Math.floor(Math.random() * 1e9)}`;
+    if (Array.isArray(currentPosts) && currentPosts.length) {
+      state.forYouExcludeIds = currentPosts.slice(0, 15).map((p) => p.id).filter(Boolean);
+    }
+  }
+
+  function rememberForYouPosts(posts) {
+    if (!Array.isArray(posts) || !posts.length) return;
+    try {
+      sessionStorage.setItem(
+        'orbit_last_foryou_ids',
+        JSON.stringify(posts.slice(0, 10).map((p) => p.id).filter(Boolean))
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
   }
 
   async function fetchFeedWithFallback(tab, limit = 10, offset = 0) {
-    const seedParam = tab === 'foryou' ? `&seed=${encodeURIComponent(state.forYouSeed)}` : '';
+    let extraParams = '';
+    if (tab === 'foryou') {
+      extraParams = `&seed=${encodeURIComponent(state.forYouSeed)}`;
+      if (state.forYouExcludeIds && state.forYouExcludeIds.length) {
+        extraParams += `&exclude=${encodeURIComponent(state.forYouExcludeIds.join(','))}`;
+      }
+    }
     try {
-      return await apiFetch(`/api/feed?tab=${encodeURIComponent(tab)}&limit=${limit}&offset=${offset}${seedParam}`);
+      return await apiFetch(`/api/feed?tab=${encodeURIComponent(tab)}&limit=${limit}&offset=${offset}${extraParams}`);
     } catch (err) {
       if (tab === 'foryou') {
         return await apiFetch(`/api/feed?tab=latest&limit=${limit}&offset=${offset}`);
@@ -263,6 +293,7 @@
         state.posts = data.posts;
         state.feedHasMore = Boolean(data.has_more);
         state.feedCache[state.feedTab] = { posts: data.posts, hasMore: state.feedHasMore };
+        if (state.feedTab === 'foryou') rememberForYouPosts(data.posts);
       }
     } catch {
       state.workerOnline = false;
@@ -727,6 +758,7 @@
         state.posts = data.posts;
         state.feedHasMore = Boolean(data.has_more);
         state.feedCache[tab] = { posts: data.posts, hasMore: state.feedHasMore };
+        if (tab === 'foryou') rememberForYouPosts(data.posts);
       }
     } catch {
       // Keep existing/cached posts on error
@@ -750,6 +782,7 @@
         state.posts = data.posts;
         state.feedHasMore = Boolean(data.has_more);
         state.feedCache[state.feedTab] = { posts: data.posts, hasMore: state.feedHasMore };
+        if (state.feedTab === 'foryou') rememberForYouPosts(data.posts);
         if (state.view === 'feed') renderFeedView();
       }
     } catch {
@@ -1169,6 +1202,7 @@
         </div>
       </div>
 
+      <div class="ptr-indicator" id="ptrIndicator" aria-hidden="true"></div>
       <div class="feed-list">
         ${
           state.feedLoading && visiblePosts.length === 0
@@ -3412,33 +3446,83 @@
       { passive: true }
     );
 
-    // Pull-to-refresh at top of Feed (touch devices)
+    // Pull-to-refresh at top of Feed (mobile touch)
     let ptrStartY = 0;
-    let ptrPulling = false;
-    const orbitMain = document.getElementById('orbitMain');
-    if (orbitMain) {
-      orbitMain.addEventListener(
-        'touchstart',
-        (e) => {
-          if (state.view !== 'feed' || window.scrollY > 2 || e.touches.length !== 1) return;
-          ptrStartY = e.touches[0].clientY;
-          ptrPulling = true;
-        },
-        { passive: true }
-      );
-      orbitMain.addEventListener(
-        'touchend',
-        (e) => {
-          if (!ptrPulling) return;
-          ptrPulling = false;
-          const endY = e.changedTouches && e.changedTouches[0] ? e.changedTouches[0].clientY : ptrStartY;
-          if (window.scrollY <= 2 && endY - ptrStartY >= 72) {
-            refreshCurrentFeed();
-          }
-        },
-        { passive: true }
-      );
-    }
+    let ptrStartX = 0;
+    let ptrPullDy = 0;
+    let ptrActive = false;
+    let ptrRefreshing = false;
+
+    const getScrollTop = () => window.scrollY || document.documentElement.scrollTop || document.body.scrollTop || 0;
+
+    const setPtrVisual = (heightPx, text, isSpinning = false) => {
+      const ind = document.getElementById('ptrIndicator');
+      if (!ind) return;
+      ind.style.height = heightPx > 0 ? `${heightPx}px` : '0px';
+      ind.style.opacity = heightPx > 0 ? '1' : '0';
+      if (!text) {
+        ind.innerHTML = '';
+        return;
+      }
+      ind.innerHTML = isSpinning
+        ? `<span class="mini-spinner" aria-hidden="true"></span><span>${text}</span>`
+        : `<span>${text}</span>`;
+    };
+
+    document.addEventListener(
+      'touchstart',
+      (e) => {
+        if (ptrRefreshing || state.view !== 'feed' || e.touches.length !== 1) return;
+        if (e.target && e.target.closest('.modal-backdrop, input, textarea, select')) return;
+        if (getScrollTop() > 4) return;
+        ptrStartY = e.touches[0].clientY;
+        ptrStartX = e.touches[0].clientX;
+        ptrPullDy = 0;
+        ptrActive = true;
+      },
+      { passive: true }
+    );
+
+    document.addEventListener(
+      'touchmove',
+      (e) => {
+        if (!ptrActive || ptrRefreshing || e.touches.length !== 1) return;
+        if (getScrollTop() > 4) {
+          ptrActive = false;
+          setPtrVisual(0, '');
+          return;
+        }
+        const dy = e.touches[0].clientY - ptrStartY;
+        const dx = Math.abs(e.touches[0].clientX - ptrStartX);
+        if (dy <= 0 || dx > dy) {
+          if (dy < -8) ptrActive = false;
+          setPtrVisual(0, '');
+          return;
+        }
+        ptrPullDy = dy;
+        if (dy > 10) {
+          const h = Math.min(54, Math.round(dy * 0.52));
+          setPtrVisual(h, dy >= 56 ? 'Release to refresh' : 'Pull down to refresh');
+        }
+      },
+      { passive: true }
+    );
+
+    const finishPtr = async () => {
+      if (!ptrActive) return;
+      ptrActive = false;
+      if (ptrPullDy >= 56 && !ptrRefreshing && state.view === 'feed') {
+        ptrRefreshing = true;
+        setPtrVisual(44, 'Refreshing...', true);
+        await refreshCurrentFeed();
+        ptrRefreshing = false;
+      }
+      ptrPullDy = 0;
+      setPtrVisual(0, '');
+    };
+
+    document.addEventListener('touchend', finishPtr, { passive: true });
+    document.addEventListener('touchcancel', finishPtr, { passive: true });
   }
 
   // --- @username Mention Autocomplete ---

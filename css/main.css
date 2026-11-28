@@ -2254,6 +2254,21 @@ video {
   display: none;
 }
 
+.ptr-indicator {
+  height: 0;
+  opacity: 0;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: var(--text-muted);
+  font-size: 13px;
+  font-weight: 600;
+  background: var(--bg-subtle);
+  transition: height 0.14s ease, opacity 0.14s ease;
+}
+
 /* Inline Upload / Background Processing Spinner */
 .upload-status-pill {
   display: inline-flex;
