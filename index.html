@@ -2,11 +2,49 @@
 <html lang="vi">
 
 <head>
+  <!-- 1. Basic Metadata & SEO -->
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, viewport-fit=cover" />
-  <title>Spac2 Orbit</title>
-  <meta name="description" content="Spac2 Orbit — Mạng xã hội kết nối nhanh trên hệ sinh thái Spac2." />
-  <meta name="theme-color" content="#ffffff" />
+  <title>Spac2 Orbit — Mạng xã hội kết nối nhanh trên Spac2</title>
+  <meta name="description"
+    content="Spac2 Orbit là mạng xã hội kết nối nhanh thuộc hệ sinh thái Spac2. Chia sẻ khoảnh khắc, bài viết, hình ảnh, bình luận và theo dõi cộng đồng mọi lúc." />
+  <meta name="keywords"
+    content="Spac2 Orbit, Orbit, Spac2, mạng xã hội Spac2, social network, orbit.spac2.com" />
+  <meta name="robots" content="index, follow, max-snippet:-1, max-image-preview:large, max-video-preview:-1" />
+  <meta name="author" content="Spac2" />
+  <meta name="language" content="vi" />
+  <link rel="canonical" href="https://orbit.spac2.com/" />
+  <link rel="alternate" hreflang="x-default" href="https://orbit.spac2.com/" />
+  <link rel="alternate" hreflang="vi" href="https://orbit.spac2.com/" />
+
+  <!-- 2. Open Graph (Facebook, Zalo, LinkedIn) -->
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="Spac2 Orbit" />
+  <meta property="og:title" content="Spac2 Orbit — Mạng xã hội kết nối nhanh" />
+  <meta property="og:description"
+    content="Chia sẻ bài viết, hình ảnh và kết nối tức thì trên hệ sinh thái Spac2 tại orbit.spac2.com." />
+  <meta property="og:url" content="https://orbit.spac2.com/" />
+  <meta property="og:image" content="https://orbit.spac2.com/android-chrome-512x512.png" />
+  <meta property="og:image:alt" content="Spac2 Orbit" />
+  <meta property="og:locale" content="vi_VN" />
+
+  <!-- 3. Twitter / X Card -->
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:site" content="@spac2com" />
+  <meta name="twitter:creator" content="@spac2com" />
+  <meta name="twitter:title" content="Spac2 Orbit — Mạng xã hội kết nối nhanh" />
+  <meta name="twitter:description"
+    content="Chia sẻ bài viết, hình ảnh và kết nối tức thì trên hệ sinh thái Spac2." />
+  <meta name="twitter:image" content="https://orbit.spac2.com/android-chrome-512x512.png" />
+
+  <!-- 4. Favicons & PWA -->
+  <meta name="theme-color" content="#FC8424" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="Spac2 Orbit" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="application-name" content="Spac2 Orbit" />
+  <meta name="msapplication-TileColor" content="#FC8424" />
   <link rel="icon" href="favicon.ico" sizes="any" />
   <link rel="icon" href="favicon-48x48.png" type="image/png" sizes="48x48" />
   <link rel="icon" href="favicon-32x32.png" type="image/png" sizes="32x32" />
@@ -14,9 +52,42 @@
   <link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png" />
   <link rel="manifest" href="manifest.json" />
   <meta name="msapplication-config" content="browserconfig.xml" />
+
+  <!-- 5. Fonts & Preconnect -->
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="preconnect" href="https://api.orbit.spac2.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+
+  <!-- 6. Analytics & Pageview Tracker -->
+  <!-- Google tag (gtag.js) -->
+  <script async src="https://www.googletagmanager.com/gtag/js?id=G-JCMEMFLZ14"></script>
+  <script>
+    window.dataLayer = window.dataLayer || [];
+    function gtag() { dataLayer.push(arguments); }
+    gtag('js', new Date());
+    gtag('config', 'G-JCMEMFLZ14');
+  </script>
+  <script defer src="https://team.spac2.com/pageview/tracker.js"></script>
+
+  <!-- 7. Structured Data (JSON-LD) -->
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "WebApplication",
+    "name": "Spac2 Orbit",
+    "url": "https://orbit.spac2.com/",
+    "applicationCategory": "SocialNetworkingApplication",
+    "operatingSystem": "Web",
+    "description": "Spac2 Orbit là mạng xã hội kết nối nhanh thuộc hệ sinh thái Spac2.",
+    "publisher": {
+      "@type": "Organization",
+      "name": "Spac2",
+      "url": "https://spac2.com/"
+    }
+  }
+  </script>
+
   <link rel="stylesheet" href="css/main.css" />
 </head>
 
@@ -118,7 +189,13 @@
       <header class="compose-header">
         <button type="button" class="text-btn" id="composeCancelBtn">Hủy</button>
         <h2 id="composeModalTitle" class="compose-title">Soạn bài</h2>
-        <button type="button" class="btn-primary btn-sm" id="composeSubmitBtn" disabled>Đăng</button>
+        <div style="display:flex; align-items:center; gap:8px;">
+          <span class="upload-status-pill" id="modalUploadStatus" hidden>
+            <span class="mini-spinner" aria-hidden="true"></span>
+            <span>Đang xử lý...</span>
+          </span>
+          <button type="button" class="btn-primary btn-sm" id="composeSubmitBtn" disabled>Đăng</button>
+        </div>
       </header>
       <div class="compose-body">
         <div class="compose-user-row">

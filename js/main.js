@@ -128,6 +128,7 @@
     modalMediaPreview: null,
     modalMediaType: null,
     openMenuPostId: null,
+    backgroundUploads: 0,
   };
 
   // --- Shared Spac2 Session Utilities ---
@@ -207,7 +208,7 @@
 
   function redirectToSpac2Login() {
     const redirect = encodeURIComponent(window.location.href);
-    window.location.href = `${CONFIG.ACCOUNT_LOGIN_URL}?redirect=${redirect}`;
+    window.location.href = `${CONFIG.ACCOUNT_LOGIN_URL}?auto=1&redirect=${redirect}`;
   }
 
   function requireAuth() {
@@ -433,6 +434,13 @@
               <span class="post-name">${escapeHtml(u.name)}</span>
               <span class="post-handle">@${escapeHtml(u.handle)}</span>
               <span class="post-time">· ${formatRelativeTime(post.created_at)}</span>
+              ${
+                post._uploading
+                  ? '<span class="post-status-badge">· Đang xử lý...</span>'
+                  : post._uploadError
+                  ? `<span class="post-status-badge is-error" title="${escapeHtml(post._uploadError)}">· Lỗi tải lên</span>`
+                  : ''
+              }
             </div>
             <div class="post-menu-wrap">
               <button type="button" class="icon-btn" data-post-menu="${escapeHtml(post.id)}" aria-label="Tùy chọn">
@@ -545,7 +553,13 @@
                 ${ICONS.video}
               </label>
             </div>
-            <button type="button" class="btn-primary btn-sm" id="inlinePostSubmitBtn" disabled>Đăng</button>
+            <div style="display:flex; align-items:center; gap:8px;">
+              <span class="upload-status-pill" id="inlineUploadStatus" ${state.backgroundUploads > 0 ? '' : 'hidden'}>
+                <span class="mini-spinner" aria-hidden="true"></span>
+                <span>Đang xử lý...</span>
+              </span>
+              <button type="button" class="btn-primary btn-sm" id="inlinePostSubmitBtn" disabled>Đăng</button>
+            </div>
           </div>
         </div>
       </div>
@@ -1089,11 +1103,132 @@
     renderActiveView();
   }
 
-  // --- Post & Media Actions ---
-  function handleMediaSelect(event, target, mediaType) {
+  // --- Post & Media Actions (Instant Base64 + Background Worker Compression <= 200KB + R2 Upload) ---
+  let imageWorker = null;
+  const workerCallbacks = new Map();
+
+  function getImageWorker() {
+    if (!imageWorker && typeof Worker !== 'undefined') {
+      try {
+        imageWorker = new Worker('js/image-worker.js');
+        imageWorker.onmessage = (e) => {
+          const { id, blob, fallback, error } = e.data || {};
+          const cb = workerCallbacks.get(id);
+          if (!cb) return;
+          workerCallbacks.delete(id);
+          if (error) cb.reject(new Error(error));
+          else cb.resolve({ blob, fallback });
+        };
+        imageWorker.onerror = () => {
+          imageWorker = null;
+        };
+      } catch {
+        imageWorker = null;
+      }
+    }
+    return imageWorker;
+  }
+
+  function fileToBase64(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ''));
+      reader.onerror = () => reject(new Error('Không thể đọc ảnh.'));
+      reader.readAsDataURL(file);
+    });
+  }
+
+  async function compressImageFallback(file, maxBytes = 200 * 1024, maxDim = 1600) {
+    const dataUrl = await fileToBase64(file);
+    const img = await new Promise((resolve, reject) => {
+      const i = new Image();
+      i.onload = () => resolve(i);
+      i.onerror = () => reject(new Error('Ảnh không hợp lệ.'));
+      i.src = dataUrl;
+    });
+
+    let w = img.naturalWidth || img.width;
+    let h = img.naturalHeight || img.height;
+    if (w > maxDim || h > maxDim) {
+      const ratio = Math.min(maxDim / w, maxDim / h);
+      w = Math.max(1, Math.round(w * ratio));
+      h = Math.max(1, Math.round(h * ratio));
+    }
+
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d');
+    let blob = null;
+
+    for (let pass = 0; pass < 4; pass++) {
+      canvas.width = w;
+      canvas.height = h;
+      ctx.drawImage(img, 0, 0, w, h);
+
+      for (const q of [0.85, 0.72, 0.6, 0.48, 0.36]) {
+        blob = await new Promise((res) => canvas.toBlob(res, 'image/webp', q));
+        if (!blob) blob = await new Promise((res) => canvas.toBlob(res, 'image/jpeg', q));
+        if (blob && blob.size <= maxBytes) break;
+      }
+      if (blob && blob.size <= maxBytes) break;
+      w = Math.max(320, Math.round(w * 0.78));
+      h = Math.max(320, Math.round(h * 0.78));
+    }
+
+    return blob || file;
+  }
+
+  async function compressImageUnder200KB(file) {
+    const maxBytes = 200 * 1024;
+    if (!file || !file.type.startsWith('image/') || file.size <= maxBytes) {
+      return file;
+    }
+
+    const worker = getImageWorker();
+    if (worker) {
+      try {
+        const res = await new Promise((resolve, reject) => {
+          const id = `${Date.now()}-${Math.random()}`;
+          workerCallbacks.set(id, { resolve, reject });
+          worker.postMessage({ id, file, maxBytes, maxDim: 1600 });
+        });
+        if (res.blob) {
+          return new File([res.blob], file.name.replace(/\.[^.]+$/, '') + '.webp', {
+            type: res.blob.type || 'image/webp',
+          });
+        }
+      } catch {
+        // Fallback to main thread canvas below
+      }
+    }
+
+    const fallbackBlob = await compressImageFallback(file, maxBytes, 1600);
+    return new File([fallbackBlob], file.name.replace(/\.[^.]+$/, '') + '.webp', {
+      type: fallbackBlob.type || 'image/webp',
+    });
+  }
+
+  function updateUploadStatusUI() {
+    const isBusy = state.backgroundUploads > 0;
+    const inlinePill = document.getElementById('inlineUploadStatus');
+    const modalPill = document.getElementById('modalUploadStatus');
+    if (inlinePill) inlinePill.hidden = !isBusy;
+    if (modalPill) modalPill.hidden = !isBusy;
+  }
+
+  async function handleMediaSelect(event, target, mediaType) {
     const file = event.target.files && event.target.files[0];
     if (!file) return;
-    const previewUrl = URL.createObjectURL(file);
+
+    let previewUrl = '';
+    if (mediaType === 'image') {
+      try {
+        previewUrl = await fileToBase64(file);
+      } catch {
+        previewUrl = URL.createObjectURL(file);
+      }
+    } else {
+      previewUrl = URL.createObjectURL(file);
+    }
 
     if (target === 'inline') {
       state.inlineMediaFile = file;
@@ -1105,6 +1240,7 @@
       state.modalMediaPreview = previewUrl;
       state.modalMediaType = mediaType;
       updateComposeModalMedia();
+      updateComposeCounter();
     }
   }
 
@@ -1121,18 +1257,8 @@
 
   async function publishPost({ content, file, previewUrl, mediaType, visibility }) {
     if (!content && !previewUrl) return;
-    let mediaUrl = previewUrl || '';
 
-    if (file && state.workerOnline) {
-      try {
-        showToast('Đang tải tệp lên R2...');
-        mediaUrl = await uploadMediaToR2(file);
-      } catch (err) {
-        showToast(`Lỗi tải media: ${err.message}`);
-        return;
-      }
-    }
-
+    // 1. Show post IMMEDIATELY with Base64 / local preview
     const optimisticPost = {
       id: `post-${Date.now()}`,
       user: {
@@ -1142,7 +1268,7 @@
         bio: state.user.bio,
       },
       content,
-      media_url: mediaUrl,
+      media_url: previewUrl || '',
       media_type: mediaType || '',
       visibility: visibility || 'public',
       created_at: Date.now(),
@@ -1152,30 +1278,65 @@
       liked_by_me: false,
       reposted_by_me: false,
       comments: [],
+      _uploading: Boolean(file && state.workerOnline),
+      _uploadError: '',
     };
 
     state.posts.unshift(optimisticPost);
     saveDemoPosts();
-    showToast('Đã đăng bài viết!');
+    renderActiveView();
 
-    if (state.workerOnline) {
+    if (!state.workerOnline) {
+      showToast('Đã đăng bài viết!');
+      return;
+    }
+
+    // 2. Background compression (<200KB) + R2 upload + D1 save without blocking UI
+    state.backgroundUploads += 1;
+    updateUploadStatusUI();
+
+    (async () => {
       try {
+        let finalMediaUrl = previewUrl || '';
+
+        if (file) {
+          let fileToUpload = file;
+          if (mediaType === 'image') {
+            fileToUpload = await compressImageUnder200KB(file);
+          }
+          const r2Url = await uploadMediaToR2(fileToUpload);
+          if (!r2Url) throw new Error('Không nhận được URL từ R2.');
+          finalMediaUrl = r2Url;
+        }
+
         const res = await apiFetch('/api/posts', {
           method: 'POST',
           body: JSON.stringify({
             content,
-            media_url: mediaUrl,
+            media_url: finalMediaUrl,
             media_type: mediaType || '',
             visibility: visibility || 'public',
           }),
         });
-        if (res.post) {
+
+        if (res && res.post) {
           optimisticPost.id = res.post.id;
+          optimisticPost.media_url = res.post.media_url || finalMediaUrl;
+        } else {
+          optimisticPost.media_url = finalMediaUrl;
         }
+        optimisticPost._uploading = false;
+        showToast('Đã đăng bài viết thành công!');
       } catch (err) {
-        showToast(`Không thể lưu lên máy chủ: ${err.message}`);
+        optimisticPost._uploading = false;
+        optimisticPost._uploadError = err.message || 'Lỗi xử lý tải lên';
+        showToast(`Lỗi đăng bài: ${optimisticPost._uploadError}`);
+      } finally {
+        state.backgroundUploads = Math.max(0, state.backgroundUploads - 1);
+        updateUploadStatusUI();
+        renderActiveView();
       }
-    }
+    })();
   }
 
   // --- Compose Modal ---
@@ -1506,15 +1667,6 @@
   // --- Bootstrap ---
   function init() {
     loadSharedSpac2Session();
-
-    // Silent 1-time SSO check from spac2.com without requiring logout
-    if (IS_ORBIT_SUBDOMAIN && !state.token && !sessionStorage.getItem('orbit_sso_done')) {
-      sessionStorage.setItem('orbit_sso_done', '1');
-      const redirect = encodeURIComponent(window.location.href);
-      window.location.replace(`${CONFIG.ACCOUNT_LOGIN_URL}?sso=1&redirect=${redirect}`);
-      return;
-    }
-
     bindEvents();
     parseHashRoute();
     renderAll();
