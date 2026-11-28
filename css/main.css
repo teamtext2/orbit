@@ -1274,21 +1274,22 @@ video {
 .mobile-bottom-nav {
   position: fixed;
   bottom: max(12px, env(safe-area-inset-bottom, 0px));
-  left: 16px;
-  right: 16px;
+  left: 14px;
+  right: 14px;
   max-width: 420px;
   margin: 0 auto;
-  height: var(--nav-height);
-  padding: 0 12px;
+  height: 60px;
+  padding: 6px;
+  gap: 4px;
   border-radius: var(--radius-pill);
-  background: rgba(255, 255, 255, 0.86);
-  backdrop-filter: saturate(180%) blur(22px);
-  -webkit-backdrop-filter: saturate(180%) blur(22px);
-  border: 1px solid rgba(220, 227, 230, 0.8);
-  box-shadow: 0 8px 28px rgba(15, 20, 25, 0.1);
+  background: rgba(255, 255, 255, 0.92);
+  backdrop-filter: saturate(190%) blur(24px);
+  -webkit-backdrop-filter: saturate(190%) blur(24px);
+  border: 1px solid rgba(15, 20, 25, 0.08);
+  box-shadow: 0 12px 32px rgba(15, 20, 25, 0.12), 0 2px 6px rgba(15, 20, 25, 0.04);
   display: flex;
   align-items: center;
-  justify-content: space-around;
+  justify-content: space-between;
   z-index: 40;
 }
 
@@ -1311,14 +1312,18 @@ video {
   position: relative;
   flex: 1;
   min-width: 0;
-  max-width: 56px;
-  height: 44px;
+  height: 48px;
   border-radius: var(--radius-pill);
   display: inline-flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
+  gap: 2px;
   color: var(--text-muted);
-  transition: transform 0.12s, color 0.15s, background 0.15s;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1), color 0.16s ease, background 0.18s ease;
 }
 
 .bottom-nav-badge {
@@ -1331,17 +1336,30 @@ video {
   background: var(--accent);
 }
 
+.bottom-nav-btn:hover {
+  color: var(--text);
+  background: rgba(15, 20, 25, 0.04);
+}
+
 .bottom-nav-btn:active {
-  transform: scale(0.92);
+  transform: scale(0.94);
 }
 
 .bottom-nav-btn.is-active {
   color: var(--accent);
+  background: var(--accent-soft);
+  font-weight: 700;
+}
+
+.bottom-nav-btn.is-active svg {
+  stroke-width: 2.35;
+  transform: translateY(-0.5px);
 }
 
 .bottom-nav-btn svg {
-  width: 22px;
-  height: 22px;
+  width: 20px;
+  height: 20px;
+  transition: transform 0.16s ease;
 }
 
 .bottom-fab {
