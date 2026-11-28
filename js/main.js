@@ -1136,10 +1136,13 @@
     return '<span class="post-vis-badge is-public" title="Public: visible to everyone">Public</span>';
   }
 
-  function renderPostCard(post) {
+  function renderPostCard(post, { fullText = false } = {}) {
     const u = post.user || { handle: 'spac2', name: 'Spac2' };
     const isOwner = state.user && state.user.handle === u.handle;
     const mediaHtml = renderPostMedia(post);
+    const rawContent = String(post.content || '');
+    const isTruncated = !fullText && rawContent.length > 500;
+    const displayContent = isTruncated ? `${rawContent.slice(0, 500).trimEnd()}...` : rawContent;
 
     const menuOpen = state.openMenuPostId === post.id;
 
@@ -1188,7 +1191,9 @@
               }
             </div>
           </div>
-          <p class="post-text">${formatPostText(post.content)}</p>
+          <p class="post-text">${formatPostText(displayContent)}${
+            isTruncated ? ' <span class="post-read-more">See more</span>' : ''
+          }</p>
           ${mediaHtml}
           <div class="post-actions">
             <button type="button" class="action-btn" data-action="comment" data-post-id="${escapeHtml(post.id)}" aria-label="Comment">
@@ -2191,7 +2196,7 @@
           </div>
         </div>
       </header>
-      ${renderPostCard(post)}
+      ${renderPostCard(post, { fullText: true })}
       ${
         state.replyingTo
           ? `<div class="replying-banner">

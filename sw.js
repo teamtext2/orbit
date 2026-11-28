@@ -1,5 +1,5 @@
 /**
- * Spac2 Orbit — PWA Service Worker (Aggressive No-Cache + Web Push, v21)
+ * Spac2 Orbit — PWA Service Worker (Aggressive No-Cache + Web Push, v23)
  * Deletes all caches on activation and forces fresh network fetches for app shell assets.
  */
 
@@ -64,7 +64,7 @@ self.addEventListener('push', (event) => {
   const options = {
     body: payload.body || 'You have a new notification.',
     icon: payload.icon || '/android-chrome-192x192.png?v=7',
-    badge: '/favicon-48x48.png?v=7',
+    badge: '/badge-monochrome.png?v=22',
     tag: payload.tag || 'orbit-notif',
     renotify: true,
     data: {

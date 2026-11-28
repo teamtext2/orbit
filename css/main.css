@@ -560,6 +560,16 @@ video {
   color: #495057;
 }
 
+.post-read-more {
+  color: var(--accent);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.post-read-more:hover {
+  text-decoration: underline;
+}
+
 .post-menu-wrap {
   position: relative;
 }
