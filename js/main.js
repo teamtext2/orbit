@@ -915,8 +915,8 @@
 
     return `
       <article class="post-card" data-post-id="${escapeHtml(post.id)}">
-        <div class="post-avatar-col" data-open-profile="${escapeHtml(u.handle)}">
-          ${renderAvatar(u, 'avatar-md')}
+        <div class="post-avatar-col">
+          <span class="post-avatar-link" data-open-profile="${escapeHtml(u.handle)}">${renderAvatar(u, 'avatar-md')}</span>
         </div>
         <div class="post-body">
           ${
@@ -925,8 +925,8 @@
               : ''
           }
           <div class="post-header">
-            <div class="post-author-line" data-open-profile="${escapeHtml(u.handle)}">
-              <span class="post-name">${escapeHtml(u.name)}</span>
+            <div class="post-author-line">
+              <span class="post-name" data-open-profile="${escapeHtml(u.handle)}">${escapeHtml(u.name)}</span>
               <span class="post-handle">@${escapeHtml(u.handle)}</span>
               <span class="post-time">· ${formatRelativeTime(post.created_at)}</span>
               ${
@@ -1473,11 +1473,11 @@
                   const btnLabel = isFollowing ? 'Following' : u.follows_me ? 'Follow back' : 'Follow';
                   return `
                     <div class="follow-user-item">
-                      <div class="follow-user-left" data-open-profile="${escapeHtml(u.handle)}">
-                        ${renderAvatar(u, 'avatar-md')}
+                      <div class="follow-user-left">
+                        <span class="post-avatar-link" data-open-profile="${escapeHtml(u.handle)}">${renderAvatar(u, 'avatar-md')}</span>
                         <div class="follow-user-meta">
                           <div class="follow-user-name-row">
-                            <span class="follow-user-name">${escapeHtml(u.name || u.handle)}</span>
+                            <span class="follow-user-name" data-open-profile="${escapeHtml(u.handle)}">${escapeHtml(u.name || u.handle)}</span>
                             <span class="follow-user-handle">@${escapeHtml(u.handle)}</span>
                             ${u.follows_me ? '<span class="follow-badge">Follows you</span>' : ''}
                           </div>
@@ -2663,6 +2663,9 @@
       baseScale = Math.max(vpWidth / img.naturalWidth, vpHeight / img.naturalHeight);
       applyTransform();
     };
+    if (img.complete && img.naturalWidth) {
+      img.onload();
+    }
 
     vp.addEventListener('pointerdown', (e) => {
       dragging = true;
