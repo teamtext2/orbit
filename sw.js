@@ -72,7 +72,14 @@ self.addEventListener('push', (event) => {
     },
   };
 
-  event.waitUntil(self.registration.showNotification(title, options));
+  event.waitUntil(
+    Promise.all([
+      self.registration.showNotification(title, options),
+      self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
+        clients.forEach((client) => client.postMessage({ type: 'REALTIME_SYNC', payload }));
+      }),
+    ])
+  );
 });
 
 self.addEventListener('notificationclick', (event) => {

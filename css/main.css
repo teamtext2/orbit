@@ -546,6 +546,67 @@ video {
   text-decoration: underline;
 }
 
+.mention {
+  color: var(--accent);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.mention:hover {
+  text-decoration: underline;
+}
+
+.mention-suggest-box {
+  position: fixed;
+  z-index: 160;
+  min-width: 220px;
+  max-width: 300px;
+  max-height: 220px;
+  overflow-y: auto;
+  background: var(--bg);
+  border: 1px solid var(--border-strong);
+  border-radius: 14px;
+  box-shadow: var(--shadow-lg);
+  padding: 4px;
+}
+
+.mention-suggest-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.mention-suggest-item:hover,
+.mention-suggest-item.is-active {
+  background: var(--accent-soft);
+}
+
+.mention-suggest-meta {
+  min-width: 0;
+  flex: 1;
+}
+
+.mention-suggest-name {
+  display: block;
+  font-weight: 700;
+  font-size: 13.5px;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mention-suggest-handle {
+  display: block;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
 .explore-trends {
   display: flex;
   align-items: center;

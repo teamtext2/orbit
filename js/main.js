@@ -139,6 +139,7 @@
     hiddenPostIds: new Set(),
     replyingTo: null,
     pushSubscribed: false,
+    lastRealtimeTs: Date.now(),
     followingHandles: new Set(['linhtran']),
     inlineMediaItems: [],
     profileMediaItems: [],
@@ -314,7 +315,10 @@
           apiFetch('/api/trends').catch(() => null),
         ]);
         if (notifData && Array.isArray(notifData.notifications)) {
-          state.notifications = notifData.notifications;
+          state.notifications = notifData.notifications.slice(0, 10);
+          if (state.view === 'notifications') {
+            markNotificationsReadAndUpdateBadges();
+          }
         }
         if (trendsData && Array.isArray(trendsData.trends)) {
           state.trends = trendsData.trends;
@@ -335,6 +339,83 @@
     }
     syncPushStatus();
     renderAll();
+    startRealtimeSync();
+  }
+
+  let realtimeTimer = null;
+  let realtimeBusy = false;
+
+  async function pollRealtimeOnce() {
+    if (realtimeBusy || !state.workerOnline || document.hidden) return;
+    realtimeBusy = true;
+    try {
+      const postParam = state.view === 'post' && state.activePostId
+        ? `&post_id=${encodeURIComponent(state.activePostId)}`
+        : '';
+      const data = await apiFetch(
+        `/api/realtime?since=${state.lastRealtimeTs}&tab=${encodeURIComponent(state.feedTab)}${postParam}`
+      );
+      if (data.server_ts) {
+        state.lastRealtimeTs = data.server_ts;
+      }
+
+      let shouldRenderFeed = false;
+      let shouldRenderPost = false;
+      let shouldRenderNotifs = false;
+
+      if (Array.isArray(data.new_posts) && data.new_posts.length) {
+        const existingIds = new Set(state.posts.map((p) => p.id));
+        const freshPosts = data.new_posts.filter((p) => !existingIds.has(p.id));
+        if (freshPosts.length) {
+          state.posts = [...freshPosts, ...state.posts];
+          shouldRenderFeed = state.view === 'feed';
+        }
+      }
+
+      if (state.view === 'post' && state.activePostId && Array.isArray(data.new_comments) && data.new_comments.length) {
+        const post = state.posts.find((p) => p.id === state.activePostId);
+        if (post) {
+          post.comments = post.comments || [];
+          const existingCids = new Set(post.comments.map((c) => c.id));
+          const freshComments = data.new_comments.filter((c) => !existingCids.has(c.id));
+          if (freshComments.length) {
+            post.comments.push(...freshComments);
+            post.comments_count = (post.comments_count || 0) + freshComments.length;
+            shouldRenderPost = true;
+          }
+        }
+      }
+
+      if (Array.isArray(data.new_notifications) && data.new_notifications.length) {
+        const existingNids = new Set(state.notifications.map((n) => n.id));
+        const freshNotifs = data.new_notifications.filter((n) => !existingNids.has(n.id));
+        if (freshNotifs.length) {
+          state.notifications = [...freshNotifs, ...state.notifications];
+          shouldRenderNotifs = true;
+          const latest = freshNotifs[0];
+          if (latest && latest.actor_name) {
+            showToast(`${latest.actor_name} ${latest.message}`);
+          }
+        }
+      }
+
+      if (shouldRenderNotifs) {
+        renderAll();
+      } else if (shouldRenderFeed) {
+        renderFeedView();
+      } else if (shouldRenderPost) {
+        renderPostDetailView();
+      }
+    } catch {
+      // Ignore transient realtime poll errors
+    } finally {
+      realtimeBusy = false;
+    }
+  }
+
+  function startRealtimeSync() {
+    if (realtimeTimer) clearInterval(realtimeTimer);
+    realtimeTimer = setInterval(pollRealtimeOnce, 2500);
   }
 
   // --- Web Push Notifications (iOS 16.4+ PWA, Android, Desktop) ---
@@ -438,7 +519,27 @@
     }
   }
 
-  // --- Helpers ---
+  function updateNotifBadges() {
+    const unreadCount = state.notifications.filter((n) => !n.is_read).length;
+    const sideBadge = document.getElementById('sideNotifBadge');
+    const mobileBadge = document.getElementById('mobileNotifBadge');
+    if (sideBadge) {
+      sideBadge.hidden = unreadCount === 0;
+      sideBadge.textContent = unreadCount > 99 ? '99+' : String(unreadCount);
+    }
+    if (mobileBadge) {
+      mobileBadge.hidden = unreadCount === 0;
+    }
+  }
+
+  function markNotificationsReadAndUpdateBadges() {
+    const hadUnread = state.notifications.some((n) => !n.is_read);
+    state.notifications = state.notifications.slice(0, 10).map((n) => ({ ...n, is_read: true }));
+    updateNotifBadges();
+    if (hadUnread && state.workerOnline && state.token) {
+      apiFetch('/api/notifications/read', { method: 'POST' }).catch(() => null);
+    }
+  }
   function escapeHtml(str) {
     return String(str || '')
       .replace(/&/g, '&amp;')
@@ -450,10 +551,15 @@
 
   function formatPostText(text) {
     const safe = escapeHtml(text);
-    return safe.replace(
-      /(#[a-zA-Z0-9_\u00C0-\u024F\u1E00-\u1EFF]+)/g,
-      '<span class="hashtag" role="button" tabindex="0" data-trend="$1">$1</span>'
-    );
+    return safe
+      .replace(
+        /(#[a-zA-Z0-9_\u00C0-\u024F\u1E00-\u1EFF]+)/g,
+        '<span class="hashtag" role="button" tabindex="0" data-trend="$1">$1</span>'
+      )
+      .replace(
+        /(^|[^a-zA-Z0-9_.-])@([a-zA-Z0-9_.-]{2,40})/g,
+        '$1<span class="mention" role="button" tabindex="0" data-open-profile="$2">@$2</span>'
+      );
   }
 
   function computeTrendingTags(posts = state.posts) {
@@ -535,6 +641,9 @@
     let hash = `#${view}`;
     if (view === 'profile' && state.profileHandle) hash = `#profile/${state.profileHandle}`;
     if (view === 'post' && state.activePostId) hash = `#post/${state.activePostId}`;
+    if (view === 'notifications') {
+      markNotificationsReadAndUpdateBadges();
+    }
     if (view === 'follow') {
       hash = state.followTargetHandle
         ? `#follow/${state.followTargetHandle}/${state.followTab}`
@@ -564,6 +673,9 @@
     }
 
     window.scrollTo({ top: 0, behavior: 'instant' });
+    if (view === 'notifications') {
+      markNotificationsReadAndUpdateBadges();
+    }
     if (view === 'follow') {
       loadFollowLists(state.followTargetHandle || (state.user ? state.user.handle : 'nhatanh'));
     }
@@ -3071,6 +3183,17 @@
       if (e.target.id === 'genericModal') e.target.hidden = true;
     });
 
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) pollRealtimeOnce();
+    });
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.addEventListener('message', (event) => {
+        if (event.data && event.data.type === 'REALTIME_SYNC') {
+          pollRealtimeOnce();
+        }
+      });
+    }
+
     window.addEventListener('hashchange', parseHashRoute);
 
     // Infinite scroll for Feed (10/page) & Profile (20/page)
@@ -3094,10 +3217,164 @@
     );
   }
 
+  // --- @username Mention Autocomplete ---
+  function setupMentionAutocomplete() {
+    const TARGET_IDS = new Set(['inlinePostText', 'profilePostText', 'composeTextarea', 'commentInput']);
+    let box = null;
+    let activeInput = null;
+    let activeQuery = '';
+    let activeStart = -1;
+    let items = [];
+    let selectedIndex = 0;
+    let fetchTimer = null;
+
+    const closeBox = () => {
+      if (box) box.hidden = true;
+      items = [];
+      activeInput = null;
+    };
+
+    const getLocalUsers = (q) => {
+      const map = new Map();
+      [...DEMO_POSTS, ...state.posts].forEach((p) => {
+        if (p && p.user && p.user.handle) {
+          map.set(p.user.handle.toLowerCase(), p.user);
+        }
+      });
+      const lq = q.toLowerCase();
+      return Array.from(map.values())
+        .filter((u) => !lq || u.handle.toLowerCase().includes(lq) || (u.name && u.name.toLowerCase().includes(lq)))
+        .slice(0, 6);
+    };
+
+    const insertMention = (handle) => {
+      if (!activeInput || activeStart < 0) return;
+      const val = activeInput.value;
+      const cursor = activeInput.selectionStart || val.length;
+      const before = val.slice(0, activeStart);
+      const after = val.slice(cursor);
+      const inserted = `@${handle} `;
+      activeInput.value = before + inserted + after;
+      const newPos = before.length + inserted.length;
+      activeInput.setSelectionRange(newPos, newPos);
+      activeInput.focus();
+      activeInput.dispatchEvent(new Event('input', { bubbles: true }));
+      closeBox();
+    };
+
+    const renderBox = () => {
+      if (!activeInput || !items.length) {
+        if (box) box.hidden = true;
+        return;
+      }
+      if (!box) {
+        box = document.createElement('div');
+        box.className = 'mention-suggest-box';
+        document.body.appendChild(box);
+      }
+
+      const rect = activeInput.getBoundingClientRect();
+      const spaceBelow = window.innerHeight - rect.bottom;
+      box.style.left = `${Math.max(12, Math.min(rect.left, window.innerWidth - 280))}px`;
+      if (spaceBelow < 200 && rect.top > 200) {
+        box.style.top = 'auto';
+        box.style.bottom = `${window.innerHeight - rect.top + 6}px`;
+      } else {
+        box.style.bottom = 'auto';
+        box.style.top = `${rect.bottom + 6}px`;
+      }
+
+      box.innerHTML = items
+        .map(
+          (u, idx) => `
+          <button type="button" class="mention-suggest-item ${idx === selectedIndex ? 'is-active' : ''}" data-mention-idx="${idx}">
+            ${renderAvatar(u, 'avatar-sm')}
+            <span class="mention-suggest-meta">
+              <span class="mention-suggest-name">${escapeHtml(u.name || u.handle)}</span>
+              <span class="mention-suggest-handle">@${escapeHtml(u.handle)}</span>
+            </span>
+          </button>`
+        )
+        .join('');
+      box.hidden = false;
+
+      box.querySelectorAll('[data-mention-idx]').forEach((btn) => {
+        btn.onmousedown = (e) => {
+          e.preventDefault();
+          const u = items[Number(btn.getAttribute('data-mention-idx'))];
+          if (u) insertMention(u.handle);
+        };
+      });
+    };
+
+    document.addEventListener('input', (e) => {
+      const target = e.target;
+      if (!target || !TARGET_IDS.has(target.id)) return;
+      const cursor = target.selectionStart || 0;
+      const textBefore = target.value.slice(0, cursor);
+      const m = textBefore.match(/(?:^|\s)@([a-zA-Z0-9_.-]{0,30})$/);
+      if (!m) {
+        closeBox();
+        return;
+      }
+      activeInput = target;
+      activeQuery = m[1];
+      activeStart = cursor - activeQuery.length - 1;
+      selectedIndex = 0;
+
+      items = getLocalUsers(activeQuery);
+      renderBox();
+
+      if (state.workerOnline) {
+        clearTimeout(fetchTimer);
+        fetchTimer = setTimeout(async () => {
+          const qSnap = activeQuery;
+          try {
+            const data = await apiFetch(`/api/users/search?q=${encodeURIComponent(qSnap)}`);
+            if (activeInput && activeQuery === qSnap && Array.isArray(data.users)) {
+              items = data.users;
+              selectedIndex = 0;
+              renderBox();
+            }
+          } catch {
+            // Keep local suggestions
+          }
+        }, 150);
+      }
+    });
+
+    document.addEventListener('keydown', (e) => {
+      if (!box || box.hidden || !items.length) return;
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        selectedIndex = (selectedIndex + 1) % items.length;
+        renderBox();
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        selectedIndex = (selectedIndex - 1 + items.length) % items.length;
+        renderBox();
+      } else if (e.key === 'Enter' || e.key === 'Tab') {
+        e.preventDefault();
+        e.stopPropagation();
+        const u = items[selectedIndex];
+        if (u) insertMention(u.handle);
+      } else if (e.key === 'Escape') {
+        closeBox();
+      }
+    }, true);
+
+    document.addEventListener('click', (e) => {
+      if (box && !box.hidden && !e.target.closest('.mention-suggest-box') && e.target !== activeInput) {
+        closeBox();
+      }
+    });
+  }
+
   // --- Bootstrap ---
   function init() {
     loadSharedSpac2Session();
     bindEvents();
+    setupMentionAutocomplete();
     parseHashRoute();
     renderAll();
     syncWithWorker();
