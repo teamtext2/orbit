@@ -1388,6 +1388,38 @@ video {
   margin-top: 4px;
 }
 
+/* Search Box (Mobile + Desktop) */
+.search-box {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  padding: 8px 14px;
+}
+
+.search-box:focus-within {
+  border-color: var(--accent);
+  background: var(--bg);
+}
+
+.search-box svg {
+  width: 17px;
+  height: 17px;
+  flex-shrink: 0;
+  color: var(--text-muted);
+}
+
+.search-box input {
+  border: 0;
+  outline: none;
+  background: transparent;
+  width: 100%;
+  min-width: 0;
+  font-size: 14px;
+}
+
 .loading-more-row {
   display: flex;
   align-items: center;
@@ -2209,35 +2241,6 @@ video {
     display: flex;
     flex-direction: column;
     gap: 16px;
-  }
-
-  .search-box {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    background: var(--bg-subtle);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-pill);
-    padding: 10px 14px;
-  }
-
-  .search-box:focus-within {
-    border-color: var(--accent);
-    background: var(--bg);
-  }
-
-  .search-box svg {
-    width: 18px;
-    height: 18px;
-    color: var(--text-muted);
-  }
-
-  .search-box input {
-    border: 0;
-    outline: none;
-    background: transparent;
-    width: 100%;
-    font-size: 14px;
   }
 
   .right-card {
