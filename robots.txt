@@ -2,9 +2,14 @@ User-agent: *
 Allow: /$
 Allow: /index.html
 Allow: /manifest.json
+Allow: /privacy.html
+Allow: /terms.html
+Allow: /sitemap.xml
 Disallow: /api/
 Disallow: /media/
 Disallow: /orbit/
 Disallow: /avatar/
 Disallow: /banner/
 Disallow: /hero/
+
+Sitemap: https://orbit.spac2.com/sitemap.xml
