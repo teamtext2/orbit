@@ -3,8 +3,8 @@
  * Bump CACHE_VERSION & ASSET_VERSION (e.g. 'v2') when deploying updates to purge old caches.
  */
 
-const CACHE_VERSION = 'v1';
-const ASSET_VERSION = 'v=1';
+const CACHE_VERSION = 'v2';
+const ASSET_VERSION = 'v=2';
 const STATIC_CACHE = `orbit-static-${CACHE_VERSION}`;
 const RUNTIME_CACHE = `orbit-runtime-${CACHE_VERSION}`;
 
@@ -119,7 +119,7 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Same-origin static assets: Cache-first (exact ?v=1 match), fallback to network + ignoreSearch
+  // Same-origin static assets: Cache-first (exact ?v=2 match), fallback to network + ignoreSearch
   if (url.origin === self.location.origin) {
     event.respondWith(
       caches.match(request).then((cached) => {
@@ -177,8 +177,8 @@ self.addEventListener('push', (event) => {
   const title = payload.title || 'Spac2 Orbit';
   const options = {
     body: payload.body || 'You have a new notification.',
-    icon: payload.icon || '/android-chrome-192x192.png?v=1',
-    badge: '/favicon-48x48.png?v=1',
+    icon: payload.icon || '/android-chrome-192x192.png?v=2',
+    badge: '/favicon-48x48.png?v=2',
     tag: payload.tag || 'orbit-notif',
     renotify: true,
     data: {

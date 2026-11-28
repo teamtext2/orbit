@@ -24,7 +24,7 @@
   <meta property="og:description"
     content="Share posts, photos, and connect instantly on the Spac2 ecosystem at orbit.spac2.com." />
   <meta property="og:url" content="https://orbit.spac2.com/" />
-  <meta property="og:image" content="https://orbit.spac2.com/media/thum.png?v=1" />
+  <meta property="og:image" content="https://orbit.spac2.com/media/thum.png?v=2" />
   <meta property="og:image:alt" content="Spac2 Orbit" />
   <meta property="og:locale" content="en_US" />
 
@@ -35,7 +35,7 @@
   <meta name="twitter:title" content="Spac2 Orbit — Fast Social Network" />
   <meta name="twitter:description"
     content="Share posts, photos, and connect instantly on the Spac2 ecosystem." />
-  <meta name="twitter:image" content="https://orbit.spac2.com/media/thum.png?v=1" />
+  <meta name="twitter:image" content="https://orbit.spac2.com/media/thum.png?v=2" />
 
   <!-- 4. Favicons & PWA -->
   <meta name="theme-color" content="#FC8424" />
@@ -45,13 +45,13 @@
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="application-name" content="Spac2 Orbit" />
   <meta name="msapplication-TileColor" content="#FC8424" />
-  <link rel="icon" href="favicon.ico?v=1" sizes="any" />
-  <link rel="icon" href="favicon-48x48.png?v=1" type="image/png" sizes="48x48" />
-  <link rel="icon" href="favicon-32x32.png?v=1" type="image/png" sizes="32x32" />
-  <link rel="icon" href="favicon-16x16.png?v=1" type="image/png" sizes="16x16" />
-  <link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png?v=1" />
-  <link rel="manifest" href="manifest.json?v=1" />
-  <meta name="msapplication-config" content="browserconfig.xml?v=1" />
+  <link rel="icon" href="favicon.ico?v=2" sizes="any" />
+  <link rel="icon" href="favicon-48x48.png?v=2" type="image/png" sizes="48x48" />
+  <link rel="icon" href="favicon-32x32.png?v=2" type="image/png" sizes="32x32" />
+  <link rel="icon" href="favicon-16x16.png?v=2" type="image/png" sizes="16x16" />
+  <link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png?v=2" />
+  <link rel="manifest" href="manifest.json?v=2" />
+  <meta name="msapplication-config" content="browserconfig.xml?v=2" />
 
   <!-- 5. Fonts & Preconnect -->
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -88,7 +88,7 @@
   }
   </script>
 
-  <link rel="stylesheet" href="css/main.css?v=1" />
+  <link rel="stylesheet" href="css/main.css?v=2" />
 </head>
 
 <body>
@@ -97,7 +97,7 @@
     <aside class="desktop-sidebar" aria-label="Main navigation">
       <div class="desktop-sidebar-inner">
         <a href="#feed" class="brand-logo brand-logo-lg" data-nav="feed" aria-label="Spac2 Orbit">
-          <img class="orbit-mark" src="android-chrome-192x192.png?v=1" alt="Spac2 Orbit" />
+          <img class="orbit-mark" src="android-chrome-192x192.png?v=2" alt="Spac2 Orbit" />
           <span class="brand-text">
             <span class="brand-spac2">Spac2</span>
             <strong class="brand-orbit">Orbit</strong>
@@ -250,12 +250,12 @@
   <!-- Toast Notification -->
   <div class="orbit-toast" id="orbitToast" role="status" aria-live="polite" hidden></div>
 
-  <script src="js/main.js?v=1"></script>
+  <script src="js/main.js?v=2"></script>
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {
         navigator.serviceWorker
-          .register('/sw.js?v=1', { scope: '/' })
+          .register('/sw.js?v=2', { scope: '/' })
           .then((reg) => {
             reg.addEventListener('updatefound', () => {
               const newWorker = reg.installing;
