@@ -36,81 +36,10 @@
     video: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="2.5" y="6" width="14" height="12" rx="2.5"/><path d="m16.5 10 5-3v10l-5-3Z"/></svg>',
   };
 
-  // --- Initial Demo Data (used smoothly when Worker API is not yet deployed) ---
-  const DEMO_POSTS = [
-    {
-      id: 'demo-1',
-      user: {
-        handle: 'nhatanh',
-        name: 'Nhat Anh',
-        avatar_url: '',
-        bio: 'Building Spac2.',
-      },
-      content: "What's new on Orbit today? #Spac2 #Orbit",
-      media_url: '',
-      media_type: '',
-      visibility: 'public',
-      created_at: Date.now() - 5 * 60 * 1000,
-      likes_count: 18,
-      comments_count: 3,
-      reposts_count: 2,
-      liked_by_me: false,
-      reposted_by_me: false,
-      comments: [
-        {
-          id: 'c-1',
-          user: { handle: 'linhtran', name: 'Linh Tran', avatar_url: '' },
-          content: 'The interface is so smooth and lightweight!',
-          created_at: Date.now() - 2 * 60 * 1000,
-        },
-      ],
-    },
-    {
-      id: 'demo-2',
-      user: {
-        handle: 'linhtran',
-        name: 'Linh Tran',
-        avatar_url: '',
-        bio: 'Designer in Saigon.',
-      },
-      content: 'The rain just stopped in Saigon.',
-      media_url: 'https://images.unsplash.com/photo-1583417319070-4a69db38a482?auto=format&fit=crop&w=900&q=80',
-      media_type: 'image',
-      visibility: 'public',
-      created_at: Date.now() - 8 * 60 * 1000,
-      likes_count: 64,
-      comments_count: 9,
-      reposts_count: 7,
-      liked_by_me: false,
-      reposted_by_me: false,
-      comments: [],
-    },
-    {
-      id: 'demo-3',
-      user: {
-        handle: 'nhatanh',
-        name: 'Nhat Anh',
-        avatar_url: '',
-        bio: 'Building Spac2.',
-      },
-      content: 'Working from my favorite cafe.',
-      media_url: 'https://images.unsplash.com/photo-1495474472287-4d71bcdd2085?auto=format&fit=crop&w=900&q=80',
-      media_type: 'image',
-      visibility: 'public',
-      created_at: Date.now() - 60 * 60 * 1000,
-      likes_count: 41,
-      comments_count: 4,
-      reposts_count: 3,
-      liked_by_me: true,
-      reposted_by_me: false,
-      comments: [],
-    },
-  ];
-
   // --- Application State ---
   const state = {
     view: 'feed',
-    feedTab: 'latest',
+    feedTab: 'foryou',
     feedLoading: true,
     feedHasMore: false,
     feedLoadingMore: false,
@@ -144,7 +73,7 @@
     replyingTo: null,
     pushSubscribed: false,
     lastRealtimeTs: Date.now(),
-    followingHandles: new Set(['linhtran']),
+    followingHandles: new Set(),
     inlineMediaItems: [],
     profileMediaItems: [],
     modalMediaItems: [],
@@ -338,12 +267,7 @@
         }
       }
     } catch {
-      // Worker not deployed/reachable yet: run smoothly with local demo state
       state.workerOnline = false;
-      if (state.posts.length === 0) {
-        const cached = localStorage.getItem('orbit_demo_posts');
-        state.posts = cached ? JSON.parse(cached) : [...DEMO_POSTS];
-      }
     } finally {
       state.feedLoading = false;
     }
@@ -524,9 +448,7 @@
   }
 
   function saveDemoPosts() {
-    if (!state.workerOnline) {
-      localStorage.setItem('orbit_demo_posts', JSON.stringify(state.posts));
-    }
+    // No-op: demo preview data removed; posts persist via Cloudflare Worker D1
   }
 
   function updateNotifBadges() {
@@ -727,11 +649,11 @@
       markNotificationsReadAndUpdateBadges();
     }
     if (view === 'follow') {
-      loadFollowLists(state.followTargetHandle || (state.user ? state.user.handle : 'nhatanh'));
+      loadFollowLists(state.followTargetHandle || (state.user ? state.user.handle : null));
     }
     if (view === 'profile') {
       state.profileVisibleCount = 20;
-      loadProfilePage(state.profileHandle || (state.user ? state.user.handle : 'nhatanh'), 0);
+      loadProfilePage(state.profileHandle || (state.user ? state.user.handle : null), 0);
     }
     if (view === 'post' && state.activePostId) {
       state.replyingTo = null;
@@ -953,7 +875,7 @@
       return navigate('profile', { profileHandle: hash.slice('profile/'.length) });
     }
     if (hash === 'profile') {
-      return navigate('profile', { profileHandle: state.user ? state.user.handle : 'nhatanh' });
+      return navigate('profile', { profileHandle: state.user ? state.user.handle : null });
     }
     if (hash.startsWith('post/')) {
       return navigate('post', { postId: hash.slice('post/'.length) });
@@ -1140,9 +1062,9 @@
           </div>
         </div>
         <div class="tab-bar">
+          <button type="button" class="tab-btn ${state.feedTab === 'foryou' ? 'is-active' : ''}" data-feed-tab="foryou">For You</button>
           <button type="button" class="tab-btn ${state.feedTab === 'latest' ? 'is-active' : ''}" data-feed-tab="latest">Latest</button>
           <button type="button" class="tab-btn ${state.feedTab === 'following' ? 'is-active' : ''}" data-feed-tab="following">Following</button>
-          <button type="button" class="tab-btn ${state.feedTab === 'foryou' ? 'is-active' : ''}" data-feed-tab="foryou">For You</button>
         </div>
       </header>
 
@@ -1398,29 +1320,7 @@
 
   function renderNotificationsView() {
     const el = document.getElementById('view-notifications');
-    const demoNotifications = [
-      {
-        id: 'n-demo-1',
-        type: 'like',
-        actor_name: 'Linh Tran',
-        actor_handle: 'linhtran',
-        message: 'liked your post.',
-        created_at: Date.now() - 12 * 60 * 1000,
-        is_read: false,
-      },
-      {
-        id: 'n-demo-2',
-        type: 'follow',
-        actor_name: 'Minh Khoi',
-        actor_handle: 'minhkhoi',
-        message: 'started following you.',
-        created_at: Date.now() - 3 * 3600 * 1000,
-        is_read: true,
-      },
-    ];
-    const list = state.workerOnline && state.token
-      ? state.notifications
-      : (state.notifications.length ? state.notifications : demoNotifications);
+    const list = state.notifications;
 
     el.innerHTML = `
       <header class="view-topbar">
@@ -1484,54 +1384,11 @@
     }
   }
 
-  function buildDemoFollowLists(targetHandle) {
-    const knownUsers = new Map();
-    knownUsers.set('nhatanh', { handle: 'nhatanh', name: 'Nhat Anh', avatar_url: '', bio: 'Building Spac2.' });
-    knownUsers.set('linhtran', { handle: 'linhtran', name: 'Linh Tran', avatar_url: '', bio: 'Designer in Saigon.' });
-    knownUsers.set('minhkhoi', { handle: 'minhkhoi', name: 'Minh Khoi', avatar_url: '', bio: 'Exploring Orbit.' });
-    state.posts.forEach((p) => {
-      if (p.user && p.user.handle && !knownUsers.has(p.user.handle)) {
-        knownUsers.set(p.user.handle, {
-          handle: p.user.handle,
-          name: p.user.name || p.user.handle,
-          avatar_url: p.user.avatar_url || '',
-          bio: p.user.bio || '',
-        });
-      }
-    });
-
-    const demoFollowerHandles = new Set(['linhtran', 'minhkhoi']);
-    const followers = Array.from(demoFollowerHandles)
-      .filter((h) => h !== targetHandle)
-      .map((h) => {
-        const u = knownUsers.get(h) || { handle: h, name: h, avatar_url: '', bio: '' };
-        return {
-          ...u,
-          is_following: state.followingHandles.has(h),
-          follows_me: true,
-        };
-      });
-
-    const following = Array.from(state.followingHandles)
-      .filter((h) => h !== targetHandle)
-      .map((h) => {
-        const u = knownUsers.get(h) || { handle: h, name: h, avatar_url: '', bio: '' };
-        return {
-          ...u,
-          is_following: true,
-          follows_me: demoFollowerHandles.has(h),
-        };
-      });
-
-    return { followers, following };
-  }
-
   async function loadFollowLists(targetHandle) {
-    const handle = targetHandle || (state.user ? state.user.handle : 'nhatanh');
-    if (!state.workerOnline) {
-      const demo = buildDemoFollowLists(handle);
-      state.followersList = demo.followers;
-      state.followingList = demo.following;
+    const handle = targetHandle || (state.user ? state.user.handle : null);
+    if (!state.workerOnline || !handle) {
+      state.followersList = [];
+      state.followingList = [];
       state.followLoading = false;
       if (state.view === 'follow') renderFollowView();
       return;
@@ -1551,9 +1408,8 @@
         if (u.is_following) state.followingHandles.add(u.handle);
       });
     } catch {
-      const demo = buildDemoFollowLists(handle);
-      state.followersList = demo.followers;
-      state.followingList = demo.following;
+      state.followersList = [];
+      state.followingList = [];
     } finally {
       state.followLoading = false;
       if (state.view === 'follow') renderFollowView();
@@ -1565,13 +1421,24 @@
     if (!el) return;
 
     const myHandle = state.user ? state.user.handle : null;
-    const targetHandle = state.followTargetHandle || myHandle || 'nhatanh';
+    const targetHandle = state.followTargetHandle || myHandle;
     const isMe = !myHandle || targetHandle === myHandle;
 
-    if (!state.workerOnline) {
-      const demo = buildDemoFollowLists(targetHandle);
-      state.followersList = demo.followers;
-      state.followingList = demo.following;
+    if (!targetHandle) {
+      el.innerHTML = `
+        <header class="view-topbar">
+          <div class="topbar-row">
+            <h1 class="topbar-title">Follow</h1>
+          </div>
+        </header>
+        <div class="empty-state">
+          <h3>Sign in to see your followers</h3>
+          <p>Sign in with your Spac2 account to view who follows you and who you follow.</p>
+          <button type="button" class="btn-primary btn-sm" id="followLoginBtn" style="margin-top:12px;">Sign in with Spac2</button>
+        </div>
+      `;
+      document.getElementById('followLoginBtn')?.addEventListener('click', redirectToSpac2Login);
+      return;
     }
 
     const activeList = state.followTab === 'followers' ? state.followersList : state.followingList;
@@ -1641,7 +1508,26 @@
 
   function renderProfileView() {
     const el = document.getElementById('view-profile');
-    const targetHandle = state.profileHandle || (state.user ? state.user.handle : 'nhatanh');
+    const targetHandle = state.profileHandle || (state.user ? state.user.handle : null);
+    if (!targetHandle) {
+      el.innerHTML = `
+        <header class="view-topbar">
+          <div class="topbar-row">
+            <h1 class="topbar-title">Profile</h1>
+            <button type="button" class="icon-btn" data-nav="account" aria-label="Account settings">
+              ${ICONS.gear}
+            </button>
+          </div>
+        </header>
+        <div class="empty-state">
+          <h3>Sign in to view your profile</h3>
+          <p>Sign in with your Spac2 account to post, customize your profile, and connect with others.</p>
+          <button type="button" class="btn-primary btn-sm" id="profileLoginBtn" style="margin-top:12px;">Sign in with Spac2</button>
+        </div>
+      `;
+      document.getElementById('profileLoginBtn')?.addEventListener('click', redirectToSpac2Login);
+      return;
+    }
     const isMe = state.user && state.user.handle === targetHandle;
 
     // Resolve profile metadata from state.user, state.profileUser, or posts
@@ -1661,8 +1547,8 @@
       : (state.profileUser && state.profileUser.handle === targetHandle ? state.profileUser : null) ||
         (samplePost && samplePost.user) || {
           handle: targetHandle,
-          name: targetHandle === 'nhatanh' ? 'Nhat Anh' : targetHandle,
-          bio: 'Spac2 Orbit member.',
+          name: targetHandle,
+          bio: '',
           avatar_url: '',
           banner_url: '',
         };
@@ -1706,7 +1592,7 @@
             <strong>${profile.following_count ?? state.followingHandles.size}</strong> Following
           </button>
           <button type="button" class="profile-stat-btn" data-open-follow="${escapeHtml(targetHandle)}" data-follow-tab-target="followers">
-            <strong>${profile.followers_count ?? 128}</strong> Followers
+            <strong>${profile.followers_count ?? 0}</strong> Followers
           </button>
         </div>
       </div>
@@ -3215,7 +3101,7 @@
       if (navTarget) {
         const dest = navTarget.getAttribute('data-nav');
         if (dest === 'profile') {
-          navigate('profile', { profileHandle: state.user ? state.user.handle : 'nhatanh' });
+          navigate('profile', { profileHandle: state.user ? state.user.handle : null });
         } else if (dest === 'follow') {
           navigate('follow', { followTargetHandle: null });
         } else {
@@ -3528,21 +3414,28 @@
     window.addEventListener('hashchange', parseHashRoute);
 
     // Infinite scroll for Feed (10/page) & Profile (20/page)
+    let scrollTicking = false;
     window.addEventListener(
       'scroll',
       () => {
-        if (window.innerHeight + window.scrollY < document.body.offsetHeight - 400) return;
-        if (state.view === 'feed') {
-          loadMoreFeed();
-        } else if (state.view === 'profile' && state.profileTab === 'posts') {
-          const handle = state.profileHandle || (state.user ? state.user.handle : 'nhatanh');
-          if (state.workerOnline) {
-            loadProfilePage(handle, state.profilePosts.length);
-          } else if (state.profileVisibleCount < state.posts.length) {
-            state.profileVisibleCount += 20;
-            renderProfileView();
+        if (scrollTicking) return;
+        scrollTicking = true;
+        requestAnimationFrame(() => {
+          scrollTicking = false;
+          if (window.innerHeight + window.scrollY < document.body.offsetHeight - 400) return;
+          if (state.view === 'feed') {
+            loadMoreFeed();
+          } else if (state.view === 'profile' && state.profileTab === 'posts') {
+            const handle = state.profileHandle || (state.user ? state.user.handle : null);
+            if (!handle) return;
+            if (state.workerOnline) {
+              loadProfilePage(handle, state.profilePosts.length);
+            } else if (state.profileVisibleCount < state.posts.length) {
+              state.profileVisibleCount += 20;
+              renderProfileView();
+            }
           }
-        }
+        });
       },
       { passive: true }
     );
@@ -3567,7 +3460,7 @@
 
     const getLocalUsers = (q) => {
       const map = new Map();
-      [...DEMO_POSTS, ...state.posts].forEach((p) => {
+      state.posts.forEach((p) => {
         if (p && p.user && p.user.handle) {
           map.set(p.user.handle.toLowerCase(), p.user);
         }
