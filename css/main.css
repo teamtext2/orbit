@@ -1097,43 +1097,97 @@ video {
   color: var(--text-muted);
 }
 
-/* Account Profile Editor & Image Cropper */
-.account-editor-card {
+/* Account Profile Card & Image Cropper */
+.account-profile-card {
   margin: 16px;
-  padding: 16px;
   border-radius: var(--radius-md);
   border: 1px solid var(--border);
   background: var(--bg);
-}
-
-.account-editor-card h3 {
-  margin: 0 0 12px;
-  font-size: 16px;
-  font-weight: 700;
-}
-
-.account-banner-preview {
-  position: relative;
-  height: 120px;
-  border-radius: var(--radius-sm);
   overflow: hidden;
-  background: linear-gradient(135deg, #fff0e0, #ffe0c2);
-  border: 1px solid var(--border);
-  margin-bottom: 12px;
 }
 
-.account-banner-preview img {
+.account-cover-wrap {
+  position: relative;
+  height: 150px;
+  background: linear-gradient(135deg, #fff0e0, #ffe0c2);
+}
+
+.account-cover-wrap img {
   width: 100%;
   height: 100%;
   object-fit: cover;
+  display: block;
 }
 
-.account-avatar-edit-row {
-  display: flex;
+.account-cover-edit-btn {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  display: inline-flex;
   align-items: center;
-  gap: 14px;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: var(--radius-pill);
+  background: rgba(15, 20, 25, 0.72);
+  backdrop-filter: blur(8px);
+  color: #ffffff;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.account-cover-edit-btn:hover {
+  background: rgba(15, 20, 25, 0.88);
+}
+
+.account-profile-body {
+  padding: 0 18px 18px;
+}
+
+.account-avatar-overlap {
+  margin-top: -42px;
+  margin-bottom: 10px;
+  position: relative;
+  z-index: 2;
+}
+
+.account-avatar-ring {
+  position: relative;
+  display: inline-block;
+  border-radius: 50%;
+  border: 4px solid var(--bg);
+  background: var(--bg);
+}
+
+.account-avatar-cam-btn {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: #ffffff;
+  border: 2px solid var(--bg);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18);
+}
+
+.account-avatar-cam-btn:hover {
+  background: var(--accent-hover);
+}
+
+.account-identity {
   margin-bottom: 14px;
-  flex-wrap: wrap;
+}
+
+.account-form-divider {
+  height: 1px;
+  background: var(--border);
+  margin: 0 0 14px;
 }
 
 .account-readonly-hint {

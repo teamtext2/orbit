@@ -1483,55 +1483,62 @@
         </div>
       </header>
 
-      <div class="account-hero">
-        <div class="brand-logo">
-          <img class="orbit-mark" src="android-chrome-192x192.png?v=2" alt="Spac2 Orbit" />
-          <span class="brand-text">
-            <span class="brand-spac2">Spac2</span>
-            <strong class="brand-orbit">Orbit</strong>
-          </span>
-        </div>
-        ${renderAvatar(u, 'avatar-lg')}
-        <h2 class="account-hero-name">${escapeHtml(u.name)}</h2>
-        <div class="account-hero-handle">@${escapeHtml(u.handle)}</div>
-      </div>
-
       ${
         state.user
-          ? `<div class="account-editor-card">
-              <h3>Edit Orbit Profile</h3>
-              <div class="account-banner-preview">
-                ${u.banner_url ? `<img src="${escapeHtml(u.banner_url)}" alt="Cover preview" />` : ''}
-              </div>
-              <div class="account-avatar-edit-row">
-                ${renderAvatar(u, 'avatar-md')}
-                <label class="btn-secondary btn-sm" style="cursor:pointer;">
-                  <span>Change Avatar</span>
-                  <input type="file" id="accAvatarInput" accept="image/*" hidden />
-                </label>
-                <label class="btn-secondary btn-sm" style="cursor:pointer;">
+          ? `<div class="account-profile-card">
+              <div class="account-cover-wrap">
+                ${u.banner_url ? `<img src="${escapeHtml(u.banner_url)}" alt="Cover photo" />` : ''}
+                <label class="account-cover-edit-btn" title="Change Cover">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="15" height="15"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
                   <span>Change Cover</span>
                   <input type="file" id="accBannerInput" accept="image/*" hidden />
                 </label>
               </div>
-              <div class="form-field">
-                <label for="accHandleInput">Username (Spac2)</label>
-                <input type="text" id="accHandleInput" value="@${escapeHtml(u.handle)}" disabled />
-                <div class="account-readonly-hint">Synced from Spac2 and cannot be changed here.</div>
-              </div>
-              <div class="form-field">
-                <label for="accNameInput">Display Name</label>
-                <input type="text" id="accNameInput" value="${escapeHtml(u.name)}" maxlength="60" />
-              </div>
-              <div class="form-field">
-                <label for="accBioInput">Bio</label>
-                <textarea id="accBioInput" rows="3" maxlength="160">${escapeHtml(u.bio || '')}</textarea>
-              </div>
-              <div style="display:flex; justify-content:flex-end;">
-                <button type="button" class="btn-primary btn-sm" id="accSaveProfileBtn">Save Profile</button>
+              <div class="account-profile-body">
+                <div class="account-avatar-overlap">
+                  <div class="account-avatar-ring">
+                    ${renderAvatar(u, 'avatar-xl')}
+                    <label class="account-avatar-cam-btn" title="Change Avatar" aria-label="Change Avatar">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" width="15" height="15"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+                      <input type="file" id="accAvatarInput" accept="image/*" hidden />
+                    </label>
+                  </div>
+                </div>
+                <div class="account-identity">
+                  <h2 class="account-hero-name">${escapeHtml(u.name)}</h2>
+                  <div class="account-hero-handle">@${escapeHtml(u.handle)}</div>
+                </div>
+                <div class="account-form-divider"></div>
+                <div class="form-field">
+                  <label for="accHandleInput">Username (Spac2)</label>
+                  <input type="text" id="accHandleInput" value="@${escapeHtml(u.handle)}" disabled />
+                  <div class="account-readonly-hint">Synced from Spac2 and cannot be changed here.</div>
+                </div>
+                <div class="form-field">
+                  <label for="accNameInput">Display Name</label>
+                  <input type="text" id="accNameInput" value="${escapeHtml(u.name)}" maxlength="60" />
+                </div>
+                <div class="form-field">
+                  <label for="accBioInput">Bio</label>
+                  <textarea id="accBioInput" rows="3" maxlength="160" placeholder="Tell people about yourself...">${escapeHtml(u.bio || '')}</textarea>
+                </div>
+                <div style="display:flex; justify-content:flex-end;">
+                  <button type="button" class="btn-primary btn-sm" id="accSaveProfileBtn">Save Changes</button>
+                </div>
               </div>
             </div>`
-          : ''
+          : `<div class="account-hero">
+              <div class="brand-logo">
+                <img class="orbit-mark" src="android-chrome-192x192.png?v=2" alt="Spac2 Orbit" />
+                <span class="brand-text">
+                  <span class="brand-spac2">Spac2</span>
+                  <strong class="brand-orbit">Orbit</strong>
+                </span>
+              </div>
+              ${renderAvatar(u, 'avatar-lg')}
+              <h2 class="account-hero-name">${escapeHtml(u.name)}</h2>
+              <div class="account-hero-handle">@${escapeHtml(u.handle)}</div>
+            </div>`
       }
 
       <div class="account-menu">
