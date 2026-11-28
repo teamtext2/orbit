@@ -111,6 +111,11 @@
     view: 'feed',
     feedTab: 'latest',
     profileTab: 'posts',
+    followTab: 'followers',
+    followTargetHandle: null,
+    followersList: [],
+    followingList: [],
+    followLoading: false,
     profileHandle: null,
     activePostId: null,
     searchQuery: '',
@@ -121,12 +126,8 @@
     notifications: [],
     blockedUsers: [],
     followingHandles: new Set(['linhtran']),
-    inlineMediaFile: null,
-    inlineMediaPreview: null,
-    inlineMediaType: null,
-    modalMediaFile: null,
-    modalMediaPreview: null,
-    modalMediaType: null,
+    inlineMediaItems: [],
+    modalMediaItems: [],
     openMenuPostId: null,
     backgroundUploads: 0,
   };
@@ -364,11 +365,18 @@
     state.view = view;
     if (opts.profileHandle !== undefined) state.profileHandle = opts.profileHandle;
     if (opts.postId !== undefined) state.activePostId = opts.postId;
+    if (opts.followTab !== undefined) state.followTab = opts.followTab;
+    if (opts.followTargetHandle !== undefined) state.followTargetHandle = opts.followTargetHandle;
 
     // Update URL hash without reload
     let hash = `#${view}`;
     if (view === 'profile' && state.profileHandle) hash = `#profile/${state.profileHandle}`;
     if (view === 'post' && state.activePostId) hash = `#post/${state.activePostId}`;
+    if (view === 'follow') {
+      hash = state.followTargetHandle
+        ? `#follow/${state.followTargetHandle}/${state.followTab}`
+        : `#follow/${state.followTab}`;
+    }
     if (window.location.hash !== hash) {
       history.pushState(null, '', hash);
     }
@@ -383,6 +391,9 @@
     });
 
     window.scrollTo({ top: 0, behavior: 'instant' });
+    if (view === 'follow') {
+      loadFollowLists(state.followTargetHandle || (state.user ? state.user.handle : 'nhatanh'));
+    }
     renderActiveView();
   }
 
@@ -391,6 +402,19 @@
     if (!hash || hash === 'feed') return navigate('feed');
     if (hash === 'explore') return navigate('explore');
     if (hash === 'notifications') return navigate('notifications');
+    if (hash === 'follow') return navigate('follow', { followTab: 'followers', followTargetHandle: null });
+    if (hash.startsWith('follow/')) {
+      const parts = hash.slice('follow/'.length).split('/').filter(Boolean);
+      if (parts.length === 1 && (parts[0] === 'followers' || parts[0] === 'following')) {
+        return navigate('follow', { followTab: parts[0], followTargetHandle: null });
+      }
+      if (parts.length >= 1) {
+        return navigate('follow', {
+          followTargetHandle: parts[0],
+          followTab: parts[1] === 'following' ? 'following' : 'followers',
+        });
+      }
+    }
     if (hash === 'account') return navigate('account');
     if (hash.startsWith('profile/')) {
       return navigate('profile', { profileHandle: hash.slice('profile/'.length) });
@@ -405,16 +429,36 @@
   }
 
   // --- Render Components ---
+  function renderPostMedia(post) {
+    const mediaUrls = Array.isArray(post.media_urls) && post.media_urls.length
+      ? post.media_urls
+      : post.media_url
+      ? [post.media_url]
+      : [];
+    if (!mediaUrls.length) return '';
+
+    if (post.media_type === 'video') {
+      return `<div class="post-media"><video src="${escapeHtml(mediaUrls[0])}" controls playsinline preload="metadata"></video></div>`;
+    }
+    if (mediaUrls.length === 1) {
+      return `<div class="post-media"><img src="${escapeHtml(mediaUrls[0])}" alt="Post image" loading="lazy" /></div>`;
+    }
+    const gridClass = mediaUrls.length === 2 ? 'count-2' : mediaUrls.length === 3 ? 'count-3' : 'count-4';
+    return `
+      <div class="post-media post-media-grid ${gridClass}">
+        ${mediaUrls
+          .map(
+            (url) => `<div class="post-media-cell"><img src="${escapeHtml(url)}" alt="Post image" loading="lazy" /></div>`
+          )
+          .join('')}
+      </div>
+    `;
+  }
+
   function renderPostCard(post) {
     const u = post.user || { handle: 'spac2', name: 'Spac2' };
     const isOwner = state.user && state.user.handle === u.handle;
-    const mediaHtml = post.media_url
-      ? `<div class="post-media">${
-          post.media_type === 'video'
-            ? `<video src="${escapeHtml(post.media_url)}" controls playsinline preload="metadata"></video>`
-            : `<img src="${escapeHtml(post.media_url)}" alt="Post image" loading="lazy" />`
-        }</div>`
-      : '';
+    const mediaHtml = renderPostMedia(post);
 
     const menuOpen = state.openMenuPostId === post.id;
 
@@ -529,23 +573,36 @@
       <div class="inline-composer">
         ${renderAvatar(currentUser, 'avatar-md')}
         <div class="inline-composer-main">
-          <textarea id="inlinePostText" class="inline-composer-input" placeholder="What's new?" rows="2" maxlength="500"></textarea>
+          <textarea id="inlinePostText" class="inline-composer-input" placeholder="What's new?" rows="2" maxlength="1000"></textarea>
           ${
-            state.inlineMediaPreview
-              ? `<div class="inline-media-preview">
-                  ${
-                    state.inlineMediaType === 'video'
-                      ? `<video src="${state.inlineMediaPreview}" controls></video>`
-                      : `<img src="${state.inlineMediaPreview}" alt="Preview" />`
-                  }
-                  <button type="button" class="media-remove-btn" id="inlineRemoveMediaBtn" aria-label="Remove media">×</button>
-                </div>`
+            state.inlineMediaItems.length
+              ? state.inlineMediaItems[0].type === 'video'
+                ? `<div class="inline-media-preview">
+                    <video src="${state.inlineMediaItems[0].previewUrl}" controls></video>
+                    <button type="button" class="media-remove-btn" data-remove-inline-media="0" aria-label="Remove media">×</button>
+                  </div>`
+                : state.inlineMediaItems.length === 1
+                ? `<div class="inline-media-preview">
+                    <img src="${state.inlineMediaItems[0].previewUrl}" alt="Preview" />
+                    <button type="button" class="media-remove-btn" data-remove-inline-media="0" aria-label="Remove media">×</button>
+                  </div>`
+                : `<div class="inline-media-preview composer-media-grid">
+                    ${state.inlineMediaItems
+                      .map(
+                        (item, idx) => `
+                      <div class="composer-media-thumb">
+                        <img src="${item.previewUrl}" alt="Preview" />
+                        <button type="button" class="media-remove-btn" data-remove-inline-media="${idx}" aria-label="Remove media">×</button>
+                      </div>`
+                      )
+                      .join('')}
+                  </div>`
               : ''
           }
           <div class="inline-composer-actions">
             <div class="compose-tools-left">
-              <label class="icon-btn" title="Add photo" aria-label="Add photo">
-                <input type="file" id="inlineImageInput" accept="image/*" hidden />
+              <label class="icon-btn" title="Add photos" aria-label="Add photos">
+                <input type="file" id="inlineImageInput" accept="image/*" multiple hidden />
                 ${ICONS.image}
               </label>
               <label class="icon-btn" title="Add video" aria-label="Add video">
@@ -580,35 +637,29 @@
     const textarea = document.getElementById('inlinePostText');
     const submitBtn = document.getElementById('inlinePostSubmitBtn');
     const syncBtn = () => {
-      submitBtn.disabled = !textarea.value.trim() && !state.inlineMediaPreview;
+      submitBtn.disabled = !textarea.value.trim() && state.inlineMediaItems.length === 0;
     };
     textarea.addEventListener('input', syncBtn);
     syncBtn();
 
     document.getElementById('inlineImageInput').addEventListener('change', (e) => handleMediaSelect(e, 'inline', 'image'));
     document.getElementById('inlineVideoInput').addEventListener('change', (e) => handleMediaSelect(e, 'inline', 'video'));
-    const removeBtn = document.getElementById('inlineRemoveMediaBtn');
-    if (removeBtn) {
-      removeBtn.addEventListener('click', () => {
-        state.inlineMediaFile = null;
-        state.inlineMediaPreview = null;
-        state.inlineMediaType = null;
+    el.querySelectorAll('[data-remove-inline-media]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const idx = Number(btn.getAttribute('data-remove-inline-media'));
+        state.inlineMediaItems.splice(idx, 1);
         renderFeedView();
       });
-    }
+    });
 
     submitBtn.addEventListener('click', async () => {
       if (!requireAuth()) return;
       await publishPost({
         content: textarea.value.trim(),
-        file: state.inlineMediaFile,
-        previewUrl: state.inlineMediaPreview,
-        mediaType: state.inlineMediaType,
+        mediaItems: [...state.inlineMediaItems],
         visibility: 'public',
       });
-      state.inlineMediaFile = null;
-      state.inlineMediaPreview = null;
-      state.inlineMediaType = null;
+      state.inlineMediaItems = [];
       renderFeedView();
     });
 
@@ -723,6 +774,161 @@
     }
   }
 
+  function buildDemoFollowLists(targetHandle) {
+    const knownUsers = new Map();
+    knownUsers.set('nhatanh', { handle: 'nhatanh', name: 'Nhat Anh', avatar_url: '', bio: 'Building Spac2.' });
+    knownUsers.set('linhtran', { handle: 'linhtran', name: 'Linh Tran', avatar_url: '', bio: 'Designer in Saigon.' });
+    knownUsers.set('minhkhoi', { handle: 'minhkhoi', name: 'Minh Khoi', avatar_url: '', bio: 'Exploring Orbit.' });
+    state.posts.forEach((p) => {
+      if (p.user && p.user.handle && !knownUsers.has(p.user.handle)) {
+        knownUsers.set(p.user.handle, {
+          handle: p.user.handle,
+          name: p.user.name || p.user.handle,
+          avatar_url: p.user.avatar_url || '',
+          bio: p.user.bio || '',
+        });
+      }
+    });
+
+    const demoFollowerHandles = new Set(['linhtran', 'minhkhoi']);
+    const followers = Array.from(demoFollowerHandles)
+      .filter((h) => h !== targetHandle)
+      .map((h) => {
+        const u = knownUsers.get(h) || { handle: h, name: h, avatar_url: '', bio: '' };
+        return {
+          ...u,
+          is_following: state.followingHandles.has(h),
+          follows_me: true,
+        };
+      });
+
+    const following = Array.from(state.followingHandles)
+      .filter((h) => h !== targetHandle)
+      .map((h) => {
+        const u = knownUsers.get(h) || { handle: h, name: h, avatar_url: '', bio: '' };
+        return {
+          ...u,
+          is_following: true,
+          follows_me: demoFollowerHandles.has(h),
+        };
+      });
+
+    return { followers, following };
+  }
+
+  async function loadFollowLists(targetHandle) {
+    const handle = targetHandle || (state.user ? state.user.handle : 'nhatanh');
+    if (!state.workerOnline) {
+      const demo = buildDemoFollowLists(handle);
+      state.followersList = demo.followers;
+      state.followingList = demo.following;
+      state.followLoading = false;
+      if (state.view === 'follow') renderFollowView();
+      return;
+    }
+
+    state.followLoading = true;
+    if (state.view === 'follow') renderFollowView();
+
+    try {
+      const [followersRes, followingRes] = await Promise.all([
+        apiFetch(`/api/users/${encodeURIComponent(handle)}/followers`),
+        apiFetch(`/api/users/${encodeURIComponent(handle)}/following`),
+      ]);
+      state.followersList = Array.isArray(followersRes.users) ? followersRes.users : [];
+      state.followingList = Array.isArray(followingRes.users) ? followingRes.users : [];
+      state.followingList.forEach((u) => {
+        if (u.is_following) state.followingHandles.add(u.handle);
+      });
+    } catch {
+      const demo = buildDemoFollowLists(handle);
+      state.followersList = demo.followers;
+      state.followingList = demo.following;
+    } finally {
+      state.followLoading = false;
+      if (state.view === 'follow') renderFollowView();
+    }
+  }
+
+  function renderFollowView() {
+    const el = document.getElementById('view-follow');
+    if (!el) return;
+
+    const myHandle = state.user ? state.user.handle : null;
+    const targetHandle = state.followTargetHandle || myHandle || 'nhatanh';
+    const isMe = !myHandle || targetHandle === myHandle;
+
+    if (!state.workerOnline) {
+      const demo = buildDemoFollowLists(targetHandle);
+      state.followersList = demo.followers;
+      state.followingList = demo.following;
+    }
+
+    const activeList = state.followTab === 'followers' ? state.followersList : state.followingList;
+
+    el.innerHTML = `
+      <header class="view-topbar">
+        <div class="topbar-row">
+          <div class="topbar-title-group">
+            ${!isMe ? `<button type="button" class="icon-btn" data-open-profile="${escapeHtml(targetHandle)}" aria-label="Back">${ICONS.back}</button>` : ''}
+            <h1 class="topbar-title">${isMe ? 'Follow' : `@${escapeHtml(targetHandle)}`}</h1>
+          </div>
+        </div>
+        <div class="tab-bar">
+          <button type="button" class="tab-btn ${state.followTab === 'followers' ? 'is-active' : ''}" data-follow-tab="followers">
+            Followers (${state.followersList.length})
+          </button>
+          <button type="button" class="tab-btn ${state.followTab === 'following' ? 'is-active' : ''}" data-follow-tab="following">
+            Following (${state.followingList.length})
+          </button>
+        </div>
+      </header>
+
+      <div>
+        ${
+          state.followLoading
+            ? `<div class="empty-state"><p>Loading...</p></div>`
+            : activeList.length
+            ? activeList
+                .map((u) => {
+                  const isSelf = myHandle && u.handle === myHandle;
+                  const isFollowing = state.followingHandles.has(u.handle) || u.is_following;
+                  const btnLabel = isFollowing ? 'Following' : u.follows_me ? 'Follow back' : 'Follow';
+                  return `
+                    <div class="follow-user-item">
+                      <div class="follow-user-left" data-open-profile="${escapeHtml(u.handle)}">
+                        ${renderAvatar(u, 'avatar-md')}
+                        <div class="follow-user-meta">
+                          <div class="follow-user-name-row">
+                            <span class="follow-user-name">${escapeHtml(u.name || u.handle)}</span>
+                            <span class="follow-user-handle">@${escapeHtml(u.handle)}</span>
+                            ${u.follows_me ? '<span class="follow-badge">Follows you</span>' : ''}
+                          </div>
+                          ${u.bio ? `<p class="follow-user-bio">${escapeHtml(u.bio)}</p>` : ''}
+                        </div>
+                      </div>
+                      ${
+                        !isSelf
+                          ? `<button type="button" class="${isFollowing ? 'btn-secondary' : 'btn-primary'} btn-sm" data-toggle-follow="${escapeHtml(u.handle)}">${btnLabel}</button>`
+                          : ''
+                      }
+                    </div>
+                  `;
+                })
+                .join('')
+            : `<div class="empty-state">
+                <h3>${state.followTab === 'followers' ? 'No followers yet' : 'Not following anyone yet'}</h3>
+                <p>${
+                  state.followTab === 'followers'
+                    ? 'When someone follows you, they will appear here.'
+                    : 'Accounts you follow will appear here.'
+                }</p>
+              </div>`
+        }
+      </div>
+    `;
+  }
+
   function renderProfileView() {
     const el = document.getElementById('view-profile');
     const targetHandle = state.profileHandle || (state.user ? state.user.handle : 'nhatanh');
@@ -776,8 +982,12 @@
         <div class="profile-handle">@${escapeHtml(profile.handle)}</div>
         <p class="profile-bio">${escapeHtml(profile.bio || 'No bio yet.')}</p>
         <div class="profile-stats">
-          <span><strong>${profile.following_count ?? state.followingHandles.size}</strong> Following</span>
-          <span><strong>${profile.followers_count ?? 128}</strong> Followers</span>
+          <button type="button" class="profile-stat-btn" data-open-follow="${escapeHtml(targetHandle)}" data-follow-tab-target="following">
+            <strong>${profile.following_count ?? state.followingHandles.size}</strong> Following
+          </button>
+          <button type="button" class="profile-stat-btn" data-open-follow="${escapeHtml(targetHandle)}" data-follow-tab-target="followers">
+            <strong>${profile.followers_count ?? 128}</strong> Followers
+          </button>
         </div>
       </div>
 
@@ -869,6 +1079,14 @@
           <svg class="account-menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
           <div class="account-menu-text">
             <span class="account-menu-title">Notifications</span>
+          </div>
+          <span class="account-menu-chevron">${ICONS.chevron}</span>
+        </button>
+
+        <button type="button" class="account-menu-item" data-nav="follow">
+          <svg class="account-menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+          <div class="account-menu-text">
+            <span class="account-menu-title">Followers & Following</span>
           </div>
           <span class="account-menu-chevron">${ICONS.chevron}</span>
         </button>
@@ -1086,6 +1304,9 @@
       case 'notifications':
         renderNotificationsView();
         break;
+      case 'follow':
+        renderFollowView();
+        break;
       case 'profile':
         renderProfileView();
         break;
@@ -1216,29 +1437,41 @@
   }
 
   async function handleMediaSelect(event, target, mediaType) {
-    const file = event.target.files && event.target.files[0];
-    if (!file) return;
+    const files = Array.from(event.target.files || []);
+    event.target.value = '';
+    if (!files.length) return;
 
-    let previewUrl = '';
+    const newItems = [];
     if (mediaType === 'image') {
-      try {
-        previewUrl = await fileToBase64(file);
-      } catch {
-        previewUrl = URL.createObjectURL(file);
+      for (const file of files.slice(0, 9)) {
+        let previewUrl = '';
+        try {
+          previewUrl = await fileToBase64(file);
+        } catch {
+          previewUrl = URL.createObjectURL(file);
+        }
+        newItems.push({ file, previewUrl, type: 'image' });
       }
     } else {
-      previewUrl = URL.createObjectURL(file);
+      const file = files[0];
+      newItems.push({ file, previewUrl: URL.createObjectURL(file), type: 'video' });
     }
 
     if (target === 'inline') {
-      state.inlineMediaFile = file;
-      state.inlineMediaPreview = previewUrl;
-      state.inlineMediaType = mediaType;
+      if (mediaType === 'video') {
+        state.inlineMediaItems = newItems;
+      } else {
+        const existingImages = state.inlineMediaItems.filter((i) => i.type === 'image');
+        state.inlineMediaItems = [...existingImages, ...newItems].slice(0, 9);
+      }
       renderFeedView();
     } else {
-      state.modalMediaFile = file;
-      state.modalMediaPreview = previewUrl;
-      state.modalMediaType = mediaType;
+      if (mediaType === 'video') {
+        state.modalMediaItems = newItems;
+      } else {
+        const existingImages = state.modalMediaItems.filter((i) => i.type === 'image');
+        state.modalMediaItems = [...existingImages, ...newItems].slice(0, 9);
+      }
       updateComposeModalMedia();
       updateComposeCounter();
     }
@@ -1255,8 +1488,11 @@
     return res.url;
   }
 
-  async function publishPost({ content, file, previewUrl, mediaType, visibility }) {
-    if (!content && !previewUrl) return;
+  async function publishPost({ content, mediaItems = [], visibility }) {
+    if (!content && mediaItems.length === 0) return;
+
+    const previewUrls = mediaItems.map((m) => m.previewUrl).filter(Boolean);
+    const mediaType = mediaItems.length ? mediaItems[0].type : '';
 
     // 1. Show post IMMEDIATELY with Base64 / local preview
     const optimisticPost = {
@@ -1268,8 +1504,9 @@
         bio: state.user.bio,
       },
       content,
-      media_url: previewUrl || '',
-      media_type: mediaType || '',
+      media_url: previewUrls[0] || '',
+      media_urls: previewUrls,
+      media_type: mediaType,
       visibility: visibility || 'public',
       created_at: Date.now(),
       likes_count: 0,
@@ -1278,7 +1515,7 @@
       liked_by_me: false,
       reposted_by_me: false,
       comments: [],
-      _uploading: Boolean(file && state.workerOnline),
+      _uploading: Boolean(mediaItems.length && state.workerOnline),
       _uploadError: '',
     };
 
@@ -1297,33 +1534,42 @@
 
     (async () => {
       try {
-        let finalMediaUrl = previewUrl || '';
+        let finalUrls = [...previewUrls];
 
-        if (file) {
-          let fileToUpload = file;
-          if (mediaType === 'image') {
-            fileToUpload = await compressImageUnder200KB(file);
-          }
-          const r2Url = await uploadMediaToR2(fileToUpload);
-          if (!r2Url) throw new Error('Failed to get URL from R2.');
-          finalMediaUrl = r2Url;
+        if (mediaItems.length) {
+          finalUrls = await Promise.all(
+            mediaItems.map(async (item) => {
+              let fileToUpload = item.file;
+              if (item.type === 'image') {
+                fileToUpload = await compressImageUnder200KB(item.file);
+              }
+              const r2Url = await uploadMediaToR2(fileToUpload);
+              if (!r2Url) throw new Error('Failed to get URL from R2.');
+              return r2Url;
+            })
+          );
         }
 
         const res = await apiFetch('/api/posts', {
           method: 'POST',
           body: JSON.stringify({
             content,
-            media_url: finalMediaUrl,
-            media_type: mediaType || '',
+            media_url: finalUrls[0] || '',
+            media_urls: finalUrls,
+            media_type: mediaType,
             visibility: visibility || 'public',
           }),
         });
 
         if (res && res.post) {
           optimisticPost.id = res.post.id;
-          optimisticPost.media_url = res.post.media_url || finalMediaUrl;
+          optimisticPost.media_url = res.post.media_url || finalUrls[0] || '';
+          optimisticPost.media_urls = Array.isArray(res.post.media_urls) && res.post.media_urls.length
+            ? res.post.media_urls
+            : finalUrls;
         } else {
-          optimisticPost.media_url = finalMediaUrl;
+          optimisticPost.media_url = finalUrls[0] || '';
+          optimisticPost.media_urls = finalUrls;
         }
         optimisticPost._uploading = false;
         showToast('Post published successfully!');
@@ -1350,9 +1596,7 @@
 
     const textarea = document.getElementById('composeTextarea');
     textarea.value = '';
-    state.modalMediaFile = null;
-    state.modalMediaPreview = null;
-    state.modalMediaType = null;
+    state.modalMediaItems = [];
     updateComposeModalMedia();
     updateComposeCounter();
     modal.hidden = false;
@@ -1365,34 +1609,55 @@
 
   function updateComposeModalMedia() {
     const box = document.getElementById('composeMediaPreview');
-    if (!state.modalMediaPreview) {
+    if (!state.modalMediaItems.length) {
       box.hidden = true;
+      box.className = 'compose-media-preview';
       box.innerHTML = '';
-    } else {
-      box.hidden = false;
+      return;
+    }
+
+    box.hidden = false;
+    if (state.modalMediaItems[0].type === 'video') {
+      box.className = 'compose-media-preview';
       box.innerHTML = `
-        ${
-          state.modalMediaType === 'video'
-            ? `<video src="${state.modalMediaPreview}" controls></video>`
-            : `<img src="${state.modalMediaPreview}" alt="Preview" />`
-        }
-        <button type="button" class="media-remove-btn" id="modalRemoveMediaBtn" aria-label="Remove media">×</button>
+        <video src="${state.modalMediaItems[0].previewUrl}" controls></video>
+        <button type="button" class="media-remove-btn" data-remove-modal-media="0" aria-label="Remove media">×</button>
       `;
-      document.getElementById('modalRemoveMediaBtn').onclick = () => {
-        state.modalMediaFile = null;
-        state.modalMediaPreview = null;
-        state.modalMediaType = null;
+    } else if (state.modalMediaItems.length === 1) {
+      box.className = 'compose-media-preview';
+      box.innerHTML = `
+        <img src="${state.modalMediaItems[0].previewUrl}" alt="Preview" />
+        <button type="button" class="media-remove-btn" data-remove-modal-media="0" aria-label="Remove media">×</button>
+      `;
+    } else {
+      box.className = 'compose-media-preview composer-media-grid';
+      box.innerHTML = state.modalMediaItems
+        .map(
+          (item, idx) => `
+          <div class="composer-media-thumb">
+            <img src="${item.previewUrl}" alt="Preview" />
+            <button type="button" class="media-remove-btn" data-remove-modal-media="${idx}" aria-label="Remove media">×</button>
+          </div>`
+        )
+        .join('');
+    }
+
+    box.querySelectorAll('[data-remove-modal-media]').forEach((btn) => {
+      btn.onclick = () => {
+        const idx = Number(btn.getAttribute('data-remove-modal-media'));
+        state.modalMediaItems.splice(idx, 1);
         updateComposeModalMedia();
         updateComposeCounter();
       };
-    }
+    });
   }
 
   function updateComposeCounter() {
     const textarea = document.getElementById('composeTextarea');
-    const left = 500 - textarea.value.length;
+    const left = 1000 - textarea.value.length;
     document.getElementById('composeCharCount').textContent = String(left);
-    document.getElementById('composeSubmitBtn').disabled = !textarea.value.trim() && !state.modalMediaPreview;
+    document.getElementById('composeSubmitBtn').disabled =
+      !textarea.value.trim() && state.modalMediaItems.length === 0;
   }
 
   // --- Generic Modals ---
@@ -1483,8 +1748,49 @@
         const dest = navTarget.getAttribute('data-nav');
         if (dest === 'profile') {
           navigate('profile', { profileHandle: state.user ? state.user.handle : 'nhatanh' });
+        } else if (dest === 'follow') {
+          navigate('follow', { followTargetHandle: null });
         } else {
           navigate(dest);
+        }
+        return;
+      }
+
+      const followTabBtn = e.target.closest('[data-follow-tab]');
+      if (followTabBtn) {
+        state.followTab = followTabBtn.getAttribute('data-follow-tab');
+        renderFollowView();
+        return;
+      }
+
+      const openFollowBtn = e.target.closest('[data-open-follow]');
+      if (openFollowBtn) {
+        const target = openFollowBtn.getAttribute('data-open-follow');
+        const tab = openFollowBtn.getAttribute('data-follow-tab-target') || 'followers';
+        navigate('follow', { followTargetHandle: target, followTab: tab });
+        return;
+      }
+
+      const toggleFollowBtn = e.target.closest('[data-toggle-follow]');
+      if (toggleFollowBtn) {
+        e.stopPropagation();
+        if (!requireAuth()) return;
+        const targetHandle = toggleFollowBtn.getAttribute('data-toggle-follow');
+        const wasFollowing = state.followingHandles.has(targetHandle);
+        if (wasFollowing) {
+          state.followingHandles.delete(targetHandle);
+        } else {
+          state.followingHandles.add(targetHandle);
+        }
+        state.followersList = state.followersList.map((u) =>
+          u.handle === targetHandle ? { ...u, is_following: !wasFollowing } : u
+        );
+        state.followingList = state.followingList.map((u) =>
+          u.handle === targetHandle ? { ...u, is_following: !wasFollowing } : u
+        );
+        renderFollowView();
+        if (state.workerOnline) {
+          await apiFetch(`/api/users/${encodeURIComponent(targetHandle)}/follow`, { method: 'POST' }).catch(() => null);
         }
         return;
       }
@@ -1634,11 +1940,10 @@
       closeComposeModal();
       await publishPost({
         content,
-        file: state.modalMediaFile,
-        previewUrl: state.modalMediaPreview,
-        mediaType: state.modalMediaType,
+        mediaItems: [...state.modalMediaItems],
         visibility,
       });
+      state.modalMediaItems = [];
       renderActiveView();
     });
 

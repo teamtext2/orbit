@@ -244,12 +244,15 @@ export default {
         return json({ blocks: rows.results || [] }, 200, corsHeaders);
       }
 
-      const userMatch = url.pathname.match(/^\/api\/users\/([^/]+)(?:\/(follow|block))?$/);
+      const userMatch = url.pathname.match(/^\/api\/users\/([^/]+)(?:\/(follow|block|followers|following))?$/);
       if (userMatch) {
         const handle = decodeURIComponent(userMatch[1]).toLowerCase();
         const action = userMatch[2];
         if (!action && request.method === 'GET') {
           return await handleGetUserProfile(env, currentUser, handle, corsHeaders);
+        }
+        if ((action === 'followers' || action === 'following') && request.method === 'GET') {
+          return await handleGetUserFollows(env, currentUser, handle, action, corsHeaders);
         }
         if (action === 'follow' && request.method === 'POST') {
           if (!currentUser) return json({ error: 'Unauthorized' }, 401, corsHeaders);
@@ -462,26 +465,46 @@ async function handleServeMedia(key, env) {
 // ============================================================================
 // Feed, Posts & Interactions
 // ============================================================================
+function parseMediaUrls(rawMediaUrl) {
+  const raw = String(rawMediaUrl || '').trim();
+  if (!raw) return [];
+  if (raw.startsWith('[')) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        return parsed.map((u) => String(u || '').trim()).filter(Boolean);
+      }
+    } catch {
+      return [raw];
+    }
+  }
+  return [raw];
+}
+
 function mapPostRows(rows) {
-  return rows.map((r) => ({
-    id: r.id,
-    content: r.content,
-    media_url: r.media_url,
-    media_type: r.media_type,
-    visibility: r.visibility,
-    likes_count: r.likes_count,
-    comments_count: r.comments_count,
-    reposts_count: r.reposts_count,
-    liked_by_me: Boolean(r.liked_by_me),
-    reposted_by_me: Boolean(r.reposted_by_me),
-    created_at: r.created_at,
-    user: {
-      handle: r.handle,
-      name: r.name,
-      avatar_url: r.avatar_url,
-      bio: r.bio,
-    },
-  }));
+  return rows.map((r) => {
+    const mediaUrls = parseMediaUrls(r.media_url);
+    return {
+      id: r.id,
+      content: r.content,
+      media_url: mediaUrls[0] || '',
+      media_urls: mediaUrls,
+      media_type: r.media_type,
+      visibility: r.visibility,
+      likes_count: r.likes_count,
+      comments_count: r.comments_count,
+      reposts_count: r.reposts_count,
+      liked_by_me: Boolean(r.liked_by_me),
+      reposted_by_me: Boolean(r.reposted_by_me),
+      created_at: r.created_at,
+      user: {
+        handle: r.handle,
+        name: r.name,
+        avatar_url: r.avatar_url,
+        bio: r.bio,
+      },
+    };
+  });
 }
 
 async function handleGetFeed(env, currentUser, tab, limit, offset, corsHeaders) {
@@ -523,12 +546,17 @@ async function handleGetFeed(env, currentUser, tab, limit, offset, corsHeaders) 
 }
 
 async function handleCreatePost(env, currentUser, body, corsHeaders) {
-  const content = String(body.content || '').trim().slice(0, 500);
-  const mediaUrl = String(body.media_url || '').trim();
-  const mediaType = String(body.media_type || '').trim();
+  const content = String(body.content || '').trim().slice(0, 1000);
+  const rawUrls = Array.isArray(body.media_urls)
+    ? body.media_urls.map((u) => String(u || '').trim()).filter(Boolean)
+    : [];
+  const singleUrl = String(body.media_url || '').trim();
+  const mediaUrls = rawUrls.length ? rawUrls : (singleUrl ? [singleUrl] : []);
+  const storedMediaUrl = mediaUrls.length > 1 ? JSON.stringify(mediaUrls) : (mediaUrls[0] || '');
+  const mediaType = String(body.media_type || (mediaUrls.length ? 'image' : '')).trim();
   const visibility = ['public', 'followers', 'private'].includes(body.visibility) ? body.visibility : 'public';
 
-  if (!content && !mediaUrl) {
+  if (!content && mediaUrls.length === 0) {
     return json({ error: 'Post cannot be empty' }, 400, corsHeaders);
   }
 
@@ -539,7 +567,7 @@ async function handleCreatePost(env, currentUser, body, corsHeaders) {
     env.DB.prepare(
       `INSERT INTO posts (id, user_id, content, media_url, media_type, visibility, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?)`
-    ).bind(id, currentUser.id, content, mediaUrl, mediaType, visibility, now),
+    ).bind(id, currentUser.id, content, storedMediaUrl, mediaType, visibility, now),
     env.DB.prepare(`UPDATE users SET posts_count = posts_count + 1 WHERE id = ?`).bind(currentUser.id),
   ]);
 
@@ -548,7 +576,8 @@ async function handleCreatePost(env, currentUser, body, corsHeaders) {
       post: {
         id,
         content,
-        media_url: mediaUrl,
+        media_url: mediaUrls[0] || '',
+        media_urls: mediaUrls,
         media_type: mediaType,
         visibility,
         likes_count: 0,
@@ -739,9 +768,54 @@ async function handleToggleFollow(env, currentUser, handle, corsHeaders) {
     env.DB.prepare(`UPDATE users SET followers_count = followers_count + 1 WHERE id = ?`).bind(target.id),
     env.DB.prepare(
       `INSERT INTO notifications (id, user_id, actor_id, type, post_id, message, created_at) VALUES (?, ?, ?, 'follow', '', ?, ?)`
-    ).bind(crypto.randomUUID(), target.id, currentUser.id, 'đã bắt đầu theo dõi bạn.', Date.now()),
+    ).bind(crypto.randomUUID(), target.id, currentUser.id, 'started following you.', Date.now()),
   ]);
   return json({ following: true }, 200, corsHeaders);
+}
+
+async function handleGetUserFollows(env, currentUser, handle, mode, corsHeaders) {
+  const target = await env.DB.prepare(`SELECT id, handle, name FROM users WHERE handle = ? LIMIT 1`)
+    .bind(handle).first();
+  if (!target) return json({ error: 'User not found' }, 404, corsHeaders);
+
+  const query = mode === 'followers'
+    ? `SELECT u.id, u.handle, u.name, u.avatar_url, u.bio
+       FROM follows f
+       JOIN users u ON u.id = f.follower_id
+       WHERE f.following_id = ?
+       ORDER BY f.created_at DESC
+       LIMIT 100`
+    : `SELECT u.id, u.handle, u.name, u.avatar_url, u.bio
+       FROM follows f
+       JOIN users u ON u.id = f.following_id
+       WHERE f.follower_id = ?
+       ORDER BY f.created_at DESC
+       LIMIT 100`;
+
+  const rows = await env.DB.prepare(query).bind(target.id).all();
+  const users = rows.results || [];
+
+  let myFollowingIds = new Set();
+  let myFollowerIds = new Set();
+  if (currentUser && users.length) {
+    const [followingRes, followersRes] = await Promise.all([
+      env.DB.prepare(`SELECT following_id FROM follows WHERE follower_id = ?`).bind(currentUser.id).all(),
+      env.DB.prepare(`SELECT follower_id FROM follows WHERE following_id = ?`).bind(currentUser.id).all(),
+    ]);
+    myFollowingIds = new Set((followingRes.results || []).map((r) => r.following_id));
+    myFollowerIds = new Set((followersRes.results || []).map((r) => r.follower_id));
+  }
+
+  const list = users.map((u) => ({
+    handle: u.handle,
+    name: u.name,
+    avatar_url: u.avatar_url || '',
+    bio: u.bio || '',
+    is_following: myFollowingIds.has(u.id),
+    follows_me: myFollowerIds.has(u.id),
+  }));
+
+  return json({ users: list }, 200, corsHeaders);
 }
 
 async function handleToggleBlock(env, currentUser, handle, corsHeaders) {

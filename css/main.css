@@ -398,9 +398,12 @@ video {
 
 .inline-media-preview img,
 .inline-media-preview video {
+  display: block;
   width: 100%;
-  max-height: 280px;
-  object-fit: cover;
+  height: auto;
+  max-height: 360px;
+  object-fit: contain;
+  background: var(--bg-subtle);
 }
 
 /* Guest Banner */
@@ -543,9 +546,85 @@ video {
 
 .post-media img,
 .post-media video {
+  display: block;
   width: 100%;
-  max-height: 440px;
+  height: auto;
+  max-height: 75vh;
+  object-fit: contain;
+}
+
+.post-media-grid {
+  display: grid;
+  gap: 3px;
+  background: var(--border);
+}
+
+.post-media-grid.count-2 {
+  grid-template-columns: repeat(2, 1fr);
+}
+
+.post-media-grid.count-3 {
+  grid-template-columns: repeat(2, 1fr);
+}
+
+.post-media-grid.count-3 .post-media-cell:first-child {
+  grid-row: span 2;
+  aspect-ratio: auto;
+  height: 100%;
+}
+
+.post-media-grid.count-4 {
+  grid-template-columns: repeat(2, 1fr);
+}
+
+.post-media-cell {
+  position: relative;
+  aspect-ratio: 1 / 1;
+  overflow: hidden;
+  background: var(--bg-subtle);
+}
+
+.post-media-grid.count-2 .post-media-cell {
+  aspect-ratio: 4 / 5;
+}
+
+.post-media-cell img {
+  width: 100%;
+  height: 100%;
+  max-height: none;
   object-fit: cover;
+}
+
+.composer-media-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(110px, 1fr));
+  gap: 8px;
+  padding: 8px;
+  background: var(--bg-subtle);
+}
+
+.composer-media-thumb {
+  position: relative;
+  aspect-ratio: 1 / 1;
+  border-radius: 12px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  background: var(--bg);
+}
+
+.composer-media-thumb img {
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  object-fit: cover;
+}
+
+.composer-media-thumb .media-remove-btn {
+  top: 6px;
+  right: 6px;
+  width: 24px;
+  height: 24px;
+  font-size: 15px;
 }
 
 .post-actions {
@@ -817,6 +896,84 @@ video {
   background: var(--bg-hover);
 }
 
+/* Follow List */
+.follow-user-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--border);
+  transition: background 0.15s ease;
+}
+
+.follow-user-item:hover {
+  background: var(--bg-hover);
+}
+
+.follow-user-left {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  min-width: 0;
+  flex: 1;
+  cursor: pointer;
+}
+
+.follow-user-meta {
+  min-width: 0;
+  flex: 1;
+}
+
+.follow-user-name-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.follow-user-name {
+  font-weight: 700;
+  font-size: 15px;
+  color: var(--text);
+}
+
+.follow-user-handle {
+  font-size: 13.5px;
+  color: var(--text-muted);
+}
+
+.follow-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-strong);
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.follow-user-bio {
+  margin: 4px 0 0;
+  font-size: 13.5px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.profile-stat-btn {
+  padding: 0;
+  cursor: pointer;
+  color: inherit;
+}
+
+.profile-stat-btn:hover {
+  text-decoration: underline;
+}
+
 /* Mobile Bottom Nav (Floating iOS Pill Dock) */
 .mobile-bottom-nav {
   position: fixed;
@@ -991,9 +1148,12 @@ video {
 
 .compose-media-preview img,
 .compose-media-preview video {
+  display: block;
   width: 100%;
-  max-height: 320px;
-  object-fit: cover;
+  height: auto;
+  max-height: 360px;
+  object-fit: contain;
+  background: var(--bg-subtle);
 }
 
 .media-remove-btn {
