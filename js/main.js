@@ -127,6 +127,8 @@
     profileHandle: null,
     activePostId: null,
     searchQuery: '',
+    searchResults: null,
+    searchLoading: false,
     token: null,
     user: null,
     workerOnline: false,
@@ -139,6 +141,7 @@
     pushSubscribed: false,
     followingHandles: new Set(['linhtran']),
     inlineMediaItems: [],
+    profileMediaItems: [],
     modalMediaItems: [],
     openMenuPostId: null,
     backgroundUploads: 0,
@@ -269,17 +272,18 @@
         user_id: p.user_id || p.id || state.user?.user_id || 0,
         username: p.username,
         handle: p.username,
-        name: p.name || p.username,
+        name: state.user?.name || p.name || p.username,
         email: p.email || state.user?.email || '',
-        avatar: p.avatar || p.avatar_url || '',
-        avatar_url: p.avatar_url || p.avatar || '',
-        bio: p.bio ?? state.user?.bio ?? '',
+        avatar: state.user?.avatar_url || p.avatar || p.avatar_url || '',
+        avatar_url: state.user?.avatar_url || p.avatar_url || p.avatar || '',
+        banner_url: state.user?.banner_url || '',
+        bio: state.user?.bio !== undefined && state.user?.bio !== '' ? state.user.bio : (p.bio || ''),
         status: p.status || 'online',
       };
 
       state.user = { ...state.user, ...updatedUser };
-      localStorage.setItem('spac2_user', JSON.stringify(updatedUser));
-      localStorage.setItem('user-profile', JSON.stringify(updatedUser));
+      localStorage.setItem('spac2_user', JSON.stringify(state.user));
+      localStorage.setItem('user-profile', JSON.stringify(state.user));
       renderAll();
     } catch {
       // Keep existing local session if main API is unreachable
@@ -302,6 +306,8 @@
         }).catch(() => null);
         if (me && me.user) {
           state.user = { ...state.user, ...me.user };
+          localStorage.setItem('spac2_user', JSON.stringify(state.user));
+          localStorage.setItem('user-profile', JSON.stringify(state.user));
         }
         const [notifData, trendsData] = await Promise.all([
           apiFetch('/api/notifications').catch(() => null),
@@ -888,7 +894,7 @@
       <header class="view-topbar">
         <div class="topbar-row">
           <div class="brand-logo" data-nav="feed">
-            <img class="orbit-mark" src="android-chrome-192x192.png?v=4" alt="Spac2 Orbit" />
+            <img class="orbit-mark" src="android-chrome-192x192.png?v=5" alt="Spac2 Orbit" />
             <span class="brand-text">
               <span class="brand-spac2">Spac2</span>
               <strong class="brand-orbit">Orbit</strong>
@@ -1024,18 +1030,79 @@
     if (bannerLoginBtn) bannerLoginBtn.addEventListener('click', redirectToSpac2Login);
   }
 
+  let exploreSearchTimer = null;
+
+  async function runExploreSearch(query) {
+    const q = String(query || '').trim();
+    if (!q) {
+      state.searchResults = null;
+      state.searchLoading = false;
+      renderExploreResults();
+      return;
+    }
+    if (!state.workerOnline) {
+      state.searchResults = null;
+      state.searchLoading = false;
+      renderExploreResults();
+      return;
+    }
+    state.searchLoading = true;
+    renderExploreResults();
+    try {
+      const data = await apiFetch(`/api/search?q=${encodeURIComponent(q)}`);
+      if (state.searchQuery.trim() === q) {
+        state.searchResults = Array.isArray(data.posts) ? data.posts : [];
+      }
+    } catch {
+      state.searchResults = null;
+    } finally {
+      state.searchLoading = false;
+      if (state.view === 'explore') renderExploreResults();
+    }
+  }
+
+  function renderExploreResults() {
+    const resultsEl = document.getElementById('exploreResults');
+    if (!resultsEl) return;
+    const q = state.searchQuery.trim().toLowerCase();
+
+    document.querySelectorAll('#exploreTrendsRow .trend-chip').forEach((chip) => {
+      const tag = (chip.getAttribute('data-trend') || '').toLowerCase();
+      chip.classList.toggle('is-active', Boolean(q && q === tag));
+    });
+
+    if (state.searchLoading) {
+      resultsEl.innerHTML = `<div class="empty-state"><p>Searching...</p></div>`;
+      return;
+    }
+
+    const baseList = q && state.workerOnline && Array.isArray(state.searchResults)
+      ? state.searchResults
+      : state.posts;
+
+    const results = q && !Array.isArray(state.searchResults)
+      ? baseList.filter(
+          (p) =>
+            !state.hiddenPostIds.has(p.id) &&
+            !state.blockedUsers.includes(p.user?.handle) &&
+            ((p.content && p.content.toLowerCase().includes(q)) ||
+              (p.user?.name && p.user.name.toLowerCase().includes(q)) ||
+              (p.user?.handle && p.user.handle.toLowerCase().includes(q)))
+        )
+      : baseList.filter(
+          (p) => !state.hiddenPostIds.has(p.id) && !state.blockedUsers.includes(p.user?.handle)
+        );
+
+    resultsEl.innerHTML = results.length
+      ? results.map(renderPostCard).join('')
+      : `<div class="empty-state"><h3>No results found</h3><p>Try a different keyword.</p></div>`;
+    observePostImpressions();
+  }
+
   function renderExploreView() {
     const el = document.getElementById('view-explore');
     const q = state.searchQuery.trim().toLowerCase();
     const trends = getActiveTrends();
-    const results = q
-      ? state.posts.filter(
-          (p) =>
-            (p.content && p.content.toLowerCase().includes(q)) ||
-            (p.user?.name && p.user.name.toLowerCase().includes(q)) ||
-            (p.user?.handle && p.user.handle.toLowerCase().includes(q))
-        )
-      : state.posts;
 
     el.innerHTML = `
       <header class="view-topbar">
@@ -1045,12 +1112,12 @@
         <div style="padding: 0 16px 12px;">
           <div class="search-box">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-            <input type="search" id="exploreSearchInput" value="${escapeHtml(state.searchQuery)}" placeholder="Search posts, @handle, #hashtag..." />
+            <input type="search" id="exploreSearchInput" value="${escapeHtml(state.searchQuery)}" placeholder="Search posts, @handle, #hashtag..." autocomplete="off" />
           </div>
         </div>
         ${
           trends.length
-            ? `<div class="explore-trends" aria-label="Trending hashtags">
+            ? `<div class="explore-trends" id="exploreTrendsRow" aria-label="Trending hashtags">
                 ${trends
                   .map((t) => {
                     const isActive = q === t.tag.toLowerCase();
@@ -1066,22 +1133,21 @@
             : ''
         }
       </header>
-      <div>
-        ${
-          results.length
-            ? results.map(renderPostCard).join('')
-            : `<div class="empty-state"><h3>No results found</h3><p>Try a different keyword.</p></div>`
-        }
-      </div>
+      <div id="exploreResults"></div>
     `;
+
+    renderExploreResults();
+    if (q && state.workerOnline && state.searchResults === null && !state.searchLoading) {
+      runExploreSearch(state.searchQuery);
+    }
 
     const input = document.getElementById('exploreSearchInput');
     input.addEventListener('input', (e) => {
       state.searchQuery = e.target.value;
-      renderExploreView();
-      const restored = document.getElementById('exploreSearchInput');
-      restored.focus();
-      restored.setSelectionRange(restored.value.length, restored.value.length);
+      state.searchResults = null;
+      renderExploreResults();
+      clearTimeout(exploreSearchTimer);
+      exploreSearchTimer = setTimeout(() => runExploreSearch(state.searchQuery), 260);
     });
   }
 
@@ -1405,6 +1471,52 @@
         <button type="button" class="tab-btn ${state.profileTab === 'media' ? 'is-active' : ''}" data-profile-tab="media">Media</button>
       </div>
 
+      ${
+        isMe
+          ? `<div class="inline-composer">
+              ${renderAvatar(profile, 'avatar-md')}
+              <div class="inline-composer-main">
+                <textarea id="profilePostText" class="inline-composer-input" placeholder="Share something on your profile..." rows="2" maxlength="1000"></textarea>
+                ${
+                  state.profileMediaItems.length
+                    ? state.profileMediaItems.length === 1
+                      ? `<div class="inline-media-preview">
+                          <img src="${state.profileMediaItems[0].previewUrl}" alt="Preview" />
+                          <button type="button" class="media-remove-btn" data-remove-profile-media="0" aria-label="Remove media">×</button>
+                        </div>`
+                      : `<div class="inline-media-preview composer-media-grid">
+                          ${state.profileMediaItems
+                            .map(
+                              (item, idx) => `
+                            <div class="composer-media-thumb">
+                              <img src="${item.previewUrl}" alt="Preview" />
+                              <button type="button" class="media-remove-btn" data-remove-profile-media="${idx}" aria-label="Remove media">×</button>
+                            </div>`
+                            )
+                            .join('')}
+                        </div>`
+                    : ''
+                }
+                <div class="inline-composer-actions">
+                  <div class="compose-tools-left">
+                    <label class="icon-btn" title="Add photos" aria-label="Add photos">
+                      <input type="file" id="profileImageInput" accept="image/*" multiple hidden />
+                      ${ICONS.image}
+                    </label>
+                  </div>
+                  <div style="display:flex; align-items:center; gap:8px;">
+                    <span class="upload-status-pill" id="profileUploadStatus" ${state.backgroundUploads > 0 ? '' : 'hidden'}>
+                      <span class="mini-spinner" aria-hidden="true"></span>
+                      <span>Processing...</span>
+                    </span>
+                    <button type="button" class="btn-primary btn-sm" id="profilePostSubmitBtn" disabled>Post</button>
+                  </div>
+                </div>
+              </div>
+            </div>`
+          : ''
+      }
+
       <div>
         ${
           state.profileTab === 'posts'
@@ -1451,6 +1563,39 @@
 
     const editBtn = document.getElementById('editProfileBtn');
     if (editBtn) editBtn.addEventListener('click', () => navigate('account'));
+
+    if (isMe) {
+      const pTextarea = document.getElementById('profilePostText');
+      const pSubmitBtn = document.getElementById('profilePostSubmitBtn');
+      const pImgInput = document.getElementById('profileImageInput');
+      if (pTextarea && pSubmitBtn) {
+        const syncPBtn = () => {
+          pSubmitBtn.disabled = !pTextarea.value.trim() && state.profileMediaItems.length === 0;
+        };
+        pTextarea.addEventListener('input', syncPBtn);
+        syncPBtn();
+        pSubmitBtn.addEventListener('click', async () => {
+          if (!requireAuth()) return;
+          await publishPost({
+            content: pTextarea.value.trim(),
+            mediaItems: [...state.profileMediaItems],
+            visibility: 'public',
+          });
+          state.profileMediaItems = [];
+          renderProfileView();
+        });
+      }
+      if (pImgInput) {
+        pImgInput.addEventListener('change', (e) => handleMediaSelect(e, 'profile', 'image'));
+      }
+      el.querySelectorAll('[data-remove-profile-media]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const idx = Number(btn.getAttribute('data-remove-profile-media'));
+          state.profileMediaItems.splice(idx, 1);
+          renderProfileView();
+        });
+      });
+    }
 
     const followBtn = document.getElementById('followToggleBtn');
     if (followBtn) {
@@ -1529,7 +1674,7 @@
             </div>`
           : `<div class="account-hero">
               <div class="brand-logo">
-                <img class="orbit-mark" src="android-chrome-192x192.png?v=4" alt="Spac2 Orbit" />
+                <img class="orbit-mark" src="android-chrome-192x192.png?v=5" alt="Spac2 Orbit" />
                 <span class="brand-text">
                   <span class="brand-spac2">Spac2</span>
                   <strong class="brand-orbit">Orbit</strong>
@@ -1671,18 +1816,26 @@
             onConfirm: async (croppedFile, previewUrl) => {
               let finalUrl = previewUrl;
               if (state.workerOnline) {
-                showToast('Uploading avatar...');
-                const compressed = await compressImageUnder200KB(croppedFile);
-                const r2Url = await uploadMediaToR2(compressed, 'avatar');
-                if (r2Url) {
+                try {
+                  showToast('Uploading avatar...');
+                  const compressed = await compressImageUnder200KB(croppedFile);
+                  const r2Url = await uploadMediaToR2(compressed, 'avatar');
+                  if (!r2Url) throw new Error('R2 upload did not return URL');
                   finalUrl = r2Url;
-                  await apiFetch('/api/users/me', {
+                  const res = await apiFetch('/api/users/me', {
                     method: 'PATCH',
                     body: JSON.stringify({ avatar_url: finalUrl }),
-                  }).catch(() => null);
+                  });
+                  if (res && res.user) state.user = { ...state.user, ...res.user };
+                } catch (err) {
+                  showToast(`Avatar upload failed: ${err.message || 'Server error'}`);
+                  return;
                 }
               }
               state.user.avatar_url = finalUrl;
+              if (state.profileUser && state.profileUser.handle === state.user.handle) {
+                state.profileUser.avatar_url = finalUrl;
+              }
               localStorage.setItem('spac2_user', JSON.stringify(state.user));
               localStorage.setItem('user-profile', JSON.stringify(state.user));
               showToast('Avatar updated.');
@@ -1708,18 +1861,26 @@
             onConfirm: async (croppedFile, previewUrl) => {
               let finalUrl = previewUrl;
               if (state.workerOnline) {
-                showToast('Uploading cover photo...');
-                const compressed = await compressImageUnder200KB(croppedFile);
-                const r2Url = await uploadMediaToR2(compressed, 'banner');
-                if (r2Url) {
+                try {
+                  showToast('Uploading cover photo...');
+                  const compressed = await compressImageUnder200KB(croppedFile);
+                  const r2Url = await uploadMediaToR2(compressed, 'banner');
+                  if (!r2Url) throw new Error('R2 upload did not return URL');
                   finalUrl = r2Url;
-                  await apiFetch('/api/users/me', {
+                  const res = await apiFetch('/api/users/me', {
                     method: 'PATCH',
                     body: JSON.stringify({ banner_url: finalUrl }),
-                  }).catch(() => null);
+                  });
+                  if (res && res.user) state.user = { ...state.user, ...res.user };
+                } catch (err) {
+                  showToast(`Cover upload failed: ${err.message || 'Server error'}`);
+                  return;
                 }
               }
               state.user.banner_url = finalUrl;
+              if (state.profileUser && state.profileUser.handle === state.user.handle) {
+                state.profileUser.banner_url = finalUrl;
+              }
               localStorage.setItem('spac2_user', JSON.stringify(state.user));
               localStorage.setItem('user-profile', JSON.stringify(state.user));
               showToast('Cover photo updated.');
@@ -1998,7 +2159,7 @@
   function getImageWorker() {
     if (!imageWorker && typeof Worker !== 'undefined') {
       try {
-        imageWorker = new Worker('js/image-worker.js?v=4');
+        imageWorker = new Worker('js/image-worker.js?v=5');
         imageWorker.onmessage = (e) => {
           const { id, blob, fallback, error } = e.data || {};
           const cb = workerCallbacks.get(id);
@@ -2098,8 +2259,10 @@
   function updateUploadStatusUI() {
     const isBusy = state.backgroundUploads > 0;
     const inlinePill = document.getElementById('inlineUploadStatus');
+    const profilePill = document.getElementById('profileUploadStatus');
     const modalPill = document.getElementById('modalUploadStatus');
     if (inlinePill) inlinePill.hidden = !isBusy;
+    if (profilePill) profilePill.hidden = !isBusy;
     if (modalPill) modalPill.hidden = !isBusy;
   }
 
@@ -2132,6 +2295,10 @@
         state.inlineMediaItems = [...existingImages, ...newItems].slice(0, 20);
       }
       renderFeedView();
+    } else if (target === 'profile') {
+      const existingImages = state.profileMediaItems.filter((i) => i.type === 'image');
+      state.profileMediaItems = [...existingImages, ...newItems].slice(0, 20);
+      renderProfileView();
     } else {
       if (mediaType === 'video') {
         state.modalMediaItems = newItems;
@@ -2188,6 +2355,9 @@
     };
 
     state.posts.unshift(optimisticPost);
+    if (state.profilePosts.length || state.view === 'profile') {
+      state.profilePosts.unshift(optimisticPost);
+    }
     saveDemoPosts();
     renderActiveView();
 
@@ -2689,6 +2859,7 @@
         state.searchQuery = state.view === 'explore' && state.searchQuery.trim().toLowerCase() === tag.toLowerCase()
           ? ''
           : tag;
+        state.searchResults = null;
         navigate('explore');
         return;
       }
@@ -2731,6 +2902,10 @@
         }
 
         state.posts = state.posts.filter((p) => p.id !== pid);
+        state.profilePosts = state.profilePosts.filter((p) => p.id !== pid);
+        if (Array.isArray(state.searchResults)) {
+          state.searchResults = state.searchResults.filter((p) => p.id !== pid);
+        }
         saveDemoPosts();
         showToast('Post deleted.');
         if (state.view === 'post' && state.activePostId === pid) {

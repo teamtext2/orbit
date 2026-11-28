@@ -63,8 +63,8 @@ self.addEventListener('push', (event) => {
   const title = payload.title || 'Spac2 Orbit';
   const options = {
     body: payload.body || 'You have a new notification.',
-    icon: payload.icon || '/android-chrome-192x192.png?v=4',
-    badge: '/favicon-48x48.png?v=4',
+    icon: payload.icon || '/android-chrome-192x192.png?v=5',
+    badge: '/favicon-48x48.png?v=5',
     tag: payload.tag || 'orbit-notif',
     renotify: true,
     data: {

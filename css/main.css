@@ -90,6 +90,8 @@ video {
 .orbit-main {
   width: 100%;
   max-width: 600px;
+  min-width: 0;
+  overflow-x: hidden;
   min-height: 100vh;
   min-height: 100dvh;
   padding-bottom: calc(var(--nav-height) + env(safe-area-inset-bottom, 0px) + 26px);
@@ -431,6 +433,8 @@ video {
   border-bottom: 1px solid var(--border);
   transition: background 0.12s;
   cursor: pointer;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .post-card:hover {
@@ -529,6 +533,7 @@ video {
   line-height: 1.48;
   white-space: pre-wrap;
   word-break: break-word;
+  overflow-wrap: anywhere;
 }
 
 .post-text .hashtag {
@@ -997,11 +1002,15 @@ video {
   gap: 10px;
   padding: 12px 16px;
   border-bottom: 1px solid var(--border);
-  align-items: flex-start;
+  align-items: center;
+  max-width: 100%;
+  overflow: hidden;
 }
 
 .comment-input {
   flex: 1;
+  min-width: 0;
+  width: 100%;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-pill);
   padding: 10px 16px;
@@ -1020,6 +1029,8 @@ video {
   gap: 12px;
   padding: 12px 16px;
   border-bottom: 1px solid var(--border);
+  min-width: 0;
+  max-width: 100%;
 }
 
 /* Notifications */
@@ -1055,8 +1066,10 @@ video {
 }
 
 .comment-replies {
-  margin-left: 36px;
+  margin-left: 20px;
   border-left: 2px solid var(--border);
+  min-width: 0;
+  overflow: hidden;
 }
 
 .comment-replies .comment-item {
