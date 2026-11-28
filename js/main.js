@@ -1006,7 +1006,7 @@
       <header class="view-topbar">
         <div class="topbar-row">
           <div class="brand-logo" data-nav="feed">
-            <img class="orbit-mark" src="android-chrome-192x192.png?v=5" alt="Spac2 Orbit" />
+            <img class="orbit-mark" src="android-chrome-192x192.png?v=6" alt="Spac2 Orbit" />
             <span class="brand-text">
               <span class="brand-spac2">Spac2</span>
               <strong class="brand-orbit">Orbit</strong>
@@ -1786,7 +1786,7 @@
             </div>`
           : `<div class="account-hero">
               <div class="brand-logo">
-                <img class="orbit-mark" src="android-chrome-192x192.png?v=5" alt="Spac2 Orbit" />
+                <img class="orbit-mark" src="android-chrome-192x192.png?v=6" alt="Spac2 Orbit" />
                 <span class="brand-text">
                   <span class="brand-spac2">Spac2</span>
                   <strong class="brand-orbit">Orbit</strong>
@@ -2271,7 +2271,7 @@
   function getImageWorker() {
     if (!imageWorker && typeof Worker !== 'undefined') {
       try {
-        imageWorker = new Worker('js/image-worker.js?v=5');
+        imageWorker = new Worker('js/image-worker.js?v=6');
         imageWorker.onmessage = (e) => {
           const { id, blob, fallback, error } = e.data || {};
           const cb = workerCallbacks.get(id);
