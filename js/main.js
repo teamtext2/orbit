@@ -41,11 +41,11 @@
       id: 'demo-1',
       user: {
         handle: 'nhatanh',
-        name: 'Nhật Anh',
+        name: 'Nhat Anh',
         avatar_url: '',
-        bio: 'Đang xây Spac2.',
+        bio: 'Building Spac2.',
       },
-      content: 'Orbit hôm nay có gì mới? #Spac2 #Orbit',
+      content: "What's new on Orbit today? #Spac2 #Orbit",
       media_url: '',
       media_type: '',
       visibility: 'public',
@@ -58,8 +58,8 @@
       comments: [
         {
           id: 'c-1',
-          user: { handle: 'linhtran', name: 'Linh Trần', avatar_url: '' },
-          content: 'Giao diện mượt và nhẹ lắm luôn!',
+          user: { handle: 'linhtran', name: 'Linh Tran', avatar_url: '' },
+          content: 'The interface is so smooth and lightweight!',
           created_at: Date.now() - 2 * 60 * 1000,
         },
       ],
@@ -68,11 +68,11 @@
       id: 'demo-2',
       user: {
         handle: 'linhtran',
-        name: 'Linh Trần',
+        name: 'Linh Tran',
         avatar_url: '',
-        bio: 'Designer tại Sài Gòn.',
+        bio: 'Designer in Saigon.',
       },
-      content: 'Sài Gòn vừa tạnh mưa.',
+      content: 'The rain just stopped in Saigon.',
       media_url: 'https://images.unsplash.com/photo-1583417319070-4a69db38a482?auto=format&fit=crop&w=900&q=80',
       media_type: 'image',
       visibility: 'public',
@@ -88,11 +88,11 @@
       id: 'demo-3',
       user: {
         handle: 'nhatanh',
-        name: 'Nhật Anh',
+        name: 'Nhat Anh',
         avatar_url: '',
-        bio: 'Đang xây Spac2.',
+        bio: 'Building Spac2.',
       },
-      content: 'Làm việc ở một quán quen.',
+      content: 'Working from my favorite cafe.',
       media_url: 'https://images.unsplash.com/photo-1495474472287-4d71bcdd2085?auto=format&fit=crop&w=900&q=80',
       media_type: 'image',
       visibility: 'public',
@@ -213,7 +213,7 @@
 
   function requireAuth() {
     if (state.token && state.user) return true;
-    showToast('Vui lòng đăng nhập tài khoản Spac2 để tiếp tục.');
+    showToast('Please sign in with your Spac2 account to continue.');
     setTimeout(redirectToSpac2Login, 650);
     return false;
   }
@@ -328,14 +328,14 @@
 
   function formatRelativeTime(ts) {
     const diffSec = Math.max(1, Math.floor((Date.now() - Number(ts)) / 1000));
-    if (diffSec < 60) return 'vừa xong';
+    if (diffSec < 60) return 'just now';
     const min = Math.floor(diffSec / 60);
-    if (min < 60) return `${min} phút`;
+    if (min < 60) return `${min}m`;
     const hr = Math.floor(min / 60);
-    if (hr < 24) return `${hr} giờ`;
+    if (hr < 24) return `${hr}h`;
     const day = Math.floor(hr / 24);
-    if (day < 30) return `${day} ngày`;
-    return new Date(Number(ts)).toLocaleDateString('vi-VN');
+    if (day < 30) return `${day}d`;
+    return new Date(Number(ts)).toLocaleDateString('en-US');
   }
 
   function renderAvatar(user, sizeClass = 'avatar-md') {
@@ -412,7 +412,7 @@
       ? `<div class="post-media">${
           post.media_type === 'video'
             ? `<video src="${escapeHtml(post.media_url)}" controls playsinline preload="metadata"></video>`
-            : `<img src="${escapeHtml(post.media_url)}" alt="Ảnh bài viết" loading="lazy" />`
+            : `<img src="${escapeHtml(post.media_url)}" alt="Post image" loading="lazy" />`
         }</div>`
       : '';
 
@@ -426,7 +426,7 @@
         <div class="post-body">
           ${
             post.reposted_by_me
-              ? `<div class="post-repost-label">${ICONS.repost}<span>Bạn đã đăng lại</span></div>`
+              ? `<div class="post-repost-label">${ICONS.repost}<span>You reposted</span></div>`
               : ''
           }
           <div class="post-header">
@@ -436,24 +436,24 @@
               <span class="post-time">· ${formatRelativeTime(post.created_at)}</span>
               ${
                 post._uploading
-                  ? '<span class="post-status-badge">· Đang xử lý...</span>'
+                  ? '<span class="post-status-badge">· Processing...</span>'
                   : post._uploadError
-                  ? `<span class="post-status-badge is-error" title="${escapeHtml(post._uploadError)}">· Lỗi tải lên</span>`
+                  ? `<span class="post-status-badge is-error" title="${escapeHtml(post._uploadError)}">· Upload failed</span>`
                   : ''
               }
             </div>
             <div class="post-menu-wrap">
-              <button type="button" class="icon-btn" data-post-menu="${escapeHtml(post.id)}" aria-label="Tùy chọn">
+              <button type="button" class="icon-btn" data-post-menu="${escapeHtml(post.id)}" aria-label="Options">
                 ${ICONS.dots}
               </button>
               ${
                 menuOpen
                   ? `<div class="post-dropdown">
-                      <button type="button" data-copy-link="${escapeHtml(post.id)}">Sao chép liên kết</button>
+                      <button type="button" data-copy-link="${escapeHtml(post.id)}">Copy link</button>
                       ${
                         isOwner
-                          ? `<button type="button" class="danger" data-delete-post="${escapeHtml(post.id)}">Xóa bài viết</button>`
-                          : `<button type="button" class="danger" data-block-user="${escapeHtml(u.handle)}">Chặn @${escapeHtml(u.handle)}</button>`
+                          ? `<button type="button" class="danger" data-delete-post="${escapeHtml(post.id)}">Delete post</button>`
+                          : `<button type="button" class="danger" data-block-user="${escapeHtml(u.handle)}">Block @${escapeHtml(u.handle)}</button>`
                       }
                     </div>`
                   : ''
@@ -463,19 +463,19 @@
           <p class="post-text">${formatPostText(post.content)}</p>
           ${mediaHtml}
           <div class="post-actions">
-            <button type="button" class="action-btn" data-action="comment" data-post-id="${escapeHtml(post.id)}" aria-label="Bình luận">
+            <button type="button" class="action-btn" data-action="comment" data-post-id="${escapeHtml(post.id)}" aria-label="Comment">
               ${ICONS.comment}
               <span>${post.comments_count || ''}</span>
             </button>
-            <button type="button" class="action-btn ${post.reposted_by_me ? 'is-reposted' : ''}" data-action="repost" data-post-id="${escapeHtml(post.id)}" aria-label="Đăng lại">
+            <button type="button" class="action-btn ${post.reposted_by_me ? 'is-reposted' : ''}" data-action="repost" data-post-id="${escapeHtml(post.id)}" aria-label="Repost">
               ${ICONS.repost}
               <span>${post.reposts_count || ''}</span>
             </button>
-            <button type="button" class="action-btn ${post.liked_by_me ? 'is-liked' : ''}" data-action="like" data-post-id="${escapeHtml(post.id)}" aria-label="Thích">
+            <button type="button" class="action-btn ${post.liked_by_me ? 'is-liked' : ''}" data-action="like" data-post-id="${escapeHtml(post.id)}" aria-label="Like">
               ${post.liked_by_me ? ICONS.heartFilled : ICONS.heart}
               <span>${post.likes_count || ''}</span>
             </button>
-            <button type="button" class="action-btn" data-action="share" data-post-id="${escapeHtml(post.id)}" aria-label="Chia sẻ">
+            <button type="button" class="action-btn" data-action="share" data-post-id="${escapeHtml(post.id)}" aria-label="Share">
               ${ICONS.share}
             </button>
           </div>
@@ -486,7 +486,7 @@
 
   function renderFeedView() {
     const el = document.getElementById('view-feed');
-    const currentUser = state.user || { name: 'Khách', handle: 'guest', avatar_url: '' };
+    const currentUser = state.user || { name: 'Guest', handle: 'guest', avatar_url: '' };
 
     const visiblePosts = state.posts.filter((p) => {
       const h = p.user?.handle;
@@ -501,27 +501,27 @@
       <header class="view-topbar">
         <div class="topbar-row">
           <div class="brand-logo" data-nav="feed">
-            <img class="orbit-mark" src="android-chrome-192x192.png" alt="Spac2 Orbit" />
+            <img class="orbit-mark" src="android-chrome-192x192.png?v=1" alt="Spac2 Orbit" />
             <span class="brand-text">
               <span class="brand-spac2">Spac2</span>
               <strong class="brand-orbit">Orbit</strong>
             </span>
           </div>
-          <button type="button" data-nav="account" aria-label="Tài khoản">
+          <button type="button" data-nav="account" aria-label="Account">
             ${renderAvatar(currentUser, 'avatar-sm')}
           </button>
         </div>
         <div class="tab-bar">
-          <button type="button" class="tab-btn ${state.feedTab === 'latest' ? 'is-active' : ''}" data-feed-tab="latest">Mới nhất</button>
-          <button type="button" class="tab-btn ${state.feedTab === 'following' ? 'is-active' : ''}" data-feed-tab="following">Đang theo dõi</button>
+          <button type="button" class="tab-btn ${state.feedTab === 'latest' ? 'is-active' : ''}" data-feed-tab="latest">Latest</button>
+          <button type="button" class="tab-btn ${state.feedTab === 'following' ? 'is-active' : ''}" data-feed-tab="following">Following</button>
         </div>
       </header>
 
       ${
         !state.user
           ? `<div class="guest-banner">
-               <p>Đăng nhập bằng tài khoản <strong>Spac2</strong> để đăng bài, thích và bình luận.</p>
-               <button type="button" class="btn-primary btn-sm" id="bannerLoginBtn">Đăng nhập</button>
+               <p>Sign in with your <strong>Spac2</strong> account to post, like, and comment.</p>
+               <button type="button" class="btn-primary btn-sm" id="bannerLoginBtn">Sign in</button>
              </div>`
           : ''
       }
@@ -529,26 +529,26 @@
       <div class="inline-composer">
         ${renderAvatar(currentUser, 'avatar-md')}
         <div class="inline-composer-main">
-          <textarea id="inlinePostText" class="inline-composer-input" placeholder="Có gì mới vậy?" rows="2" maxlength="500"></textarea>
+          <textarea id="inlinePostText" class="inline-composer-input" placeholder="What's new?" rows="2" maxlength="500"></textarea>
           ${
             state.inlineMediaPreview
               ? `<div class="inline-media-preview">
                   ${
                     state.inlineMediaType === 'video'
                       ? `<video src="${state.inlineMediaPreview}" controls></video>`
-                      : `<img src="${state.inlineMediaPreview}" alt="Xem trước" />`
+                      : `<img src="${state.inlineMediaPreview}" alt="Preview" />`
                   }
-                  <button type="button" class="media-remove-btn" id="inlineRemoveMediaBtn" aria-label="Xóa tệp">×</button>
+                  <button type="button" class="media-remove-btn" id="inlineRemoveMediaBtn" aria-label="Remove media">×</button>
                 </div>`
               : ''
           }
           <div class="inline-composer-actions">
             <div class="compose-tools-left">
-              <label class="icon-btn" title="Thêm ảnh" aria-label="Thêm ảnh">
+              <label class="icon-btn" title="Add photo" aria-label="Add photo">
                 <input type="file" id="inlineImageInput" accept="image/*" hidden />
                 ${ICONS.image}
               </label>
-              <label class="icon-btn" title="Thêm video" aria-label="Thêm video">
+              <label class="icon-btn" title="Add video" aria-label="Add video">
                 <input type="file" id="inlineVideoInput" accept="video/*" hidden />
                 ${ICONS.video}
               </label>
@@ -556,9 +556,9 @@
             <div style="display:flex; align-items:center; gap:8px;">
               <span class="upload-status-pill" id="inlineUploadStatus" ${state.backgroundUploads > 0 ? '' : 'hidden'}>
                 <span class="mini-spinner" aria-hidden="true"></span>
-                <span>Đang xử lý...</span>
+                <span>Processing...</span>
               </span>
-              <button type="button" class="btn-primary btn-sm" id="inlinePostSubmitBtn" disabled>Đăng</button>
+              <button type="button" class="btn-primary btn-sm" id="inlinePostSubmitBtn" disabled>Post</button>
             </div>
           </div>
         </div>
@@ -569,8 +569,8 @@
           visiblePosts.length
             ? visiblePosts.map(renderPostCard).join('')
             : `<div class="empty-state">
-                <h3>Chưa có bài viết nào</h3>
-                <p>Hãy theo dõi thêm mọi người hoặc đăng bài viết đầu tiên của bạn.</p>
+                <h3>No posts yet</h3>
+                <p>Follow more people or publish your first post.</p>
               </div>`
         }
       </div>
@@ -631,12 +631,12 @@
     el.innerHTML = `
       <header class="view-topbar">
         <div class="topbar-row">
-          <h1 class="topbar-title">Khám phá</h1>
+          <h1 class="topbar-title">Explore</h1>
         </div>
         <div style="padding: 0 16px 12px;">
           <div class="search-box">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-            <input type="search" id="exploreSearchInput" value="${escapeHtml(state.searchQuery)}" placeholder="Tìm kiếm bài viết, @handle, #hashtag..." />
+            <input type="search" id="exploreSearchInput" value="${escapeHtml(state.searchQuery)}" placeholder="Search posts, @handle, #hashtag..." />
           </div>
         </div>
       </header>
@@ -644,7 +644,7 @@
         ${
           results.length
             ? results.map(renderPostCard).join('')
-            : `<div class="empty-state"><h3>Không tìm thấy kết quả</h3><p>Thử từ khóa khác nhé.</p></div>`
+            : `<div class="empty-state"><h3>No results found</h3><p>Try a different keyword.</p></div>`
         }
       </div>
     `;
@@ -667,18 +667,18 @@
           {
             id: 'n-demo-1',
             type: 'like',
-            actor_name: 'Linh Trần',
+            actor_name: 'Linh Tran',
             actor_handle: 'linhtran',
-            message: 'đã thích bài viết của bạn.',
+            message: 'liked your post.',
             created_at: Date.now() - 12 * 60 * 1000,
             is_read: false,
           },
           {
             id: 'n-demo-2',
             type: 'follow',
-            actor_name: 'Minh Khôi',
+            actor_name: 'Minh Khoi',
             actor_handle: 'minhkhoi',
-            message: 'đã bắt đầu theo dõi bạn.',
+            message: 'started following you.',
             created_at: Date.now() - 3 * 3600 * 1000,
             is_read: true,
           },
@@ -688,10 +688,10 @@
       <header class="view-topbar">
         <div class="topbar-row">
           <div class="topbar-title-group">
-            <button type="button" class="icon-btn" data-nav="feed" aria-label="Quay lại">${ICONS.back}</button>
-            <h1 class="topbar-title">Thông báo</h1>
+            <button type="button" class="icon-btn" data-nav="feed" aria-label="Back">${ICONS.back}</button>
+            <h1 class="topbar-title">Notifications</h1>
           </div>
-          <button type="button" class="text-btn" id="markReadNotifBtn">Đánh dấu đã đọc</button>
+          <button type="button" class="text-btn" id="markReadNotifBtn">Mark all read</button>
         </div>
       </header>
       <div>
@@ -717,7 +717,7 @@
         if (state.workerOnline && state.token) {
           await apiFetch('/api/notifications/read', { method: 'POST' }).catch(() => null);
         }
-        showToast('Đã đánh dấu tất cả thông báo là đã đọc.');
+        showToast('All notifications marked as read.');
         renderNotificationsView();
       });
     }
@@ -734,8 +734,8 @@
       ? state.user
       : (samplePost && samplePost.user) || {
           handle: targetHandle,
-          name: targetHandle === 'nhatanh' ? 'Nhật Anh' : targetHandle,
-          bio: 'Thành viên Spac2 Orbit.',
+          name: targetHandle === 'nhatanh' ? 'Nhat Anh' : targetHandle,
+          bio: 'Spac2 Orbit member.',
           avatar_url: '',
           banner_url: '',
         };
@@ -748,17 +748,17 @@
       <header class="view-topbar">
         <div class="topbar-row">
           <div class="topbar-title-group">
-            ${!isMe ? `<button type="button" class="icon-btn" data-nav="feed" aria-label="Quay lại">${ICONS.back}</button>` : ''}
-            <h1 class="topbar-title">Hồ sơ</h1>
+            ${!isMe ? `<button type="button" class="icon-btn" data-nav="feed" aria-label="Back">${ICONS.back}</button>` : ''}
+            <h1 class="topbar-title">Profile</h1>
           </div>
-          <button type="button" class="icon-btn" data-nav="account" aria-label="Cài đặt tài khoản">
+          <button type="button" class="icon-btn" data-nav="account" aria-label="Account settings">
             ${ICONS.gear}
           </button>
         </div>
       </header>
 
       <div class="profile-banner">
-        ${profile.banner_url ? `<img src="${escapeHtml(profile.banner_url)}" alt="Ảnh bìa" />` : ''}
+        ${profile.banner_url ? `<img src="${escapeHtml(profile.banner_url)}" alt="Cover photo" />` : ''}
       </div>
 
       <div class="profile-info">
@@ -766,24 +766,24 @@
           ${renderAvatar(profile, 'avatar-xl')}
           ${
             isMe
-              ? `<button type="button" class="btn-secondary btn-sm" id="editProfileBtn">Chỉnh sửa hồ sơ</button>`
+              ? `<button type="button" class="btn-secondary btn-sm" id="editProfileBtn">Edit profile</button>`
               : `<button type="button" class="${isFollowing ? 'btn-secondary' : 'btn-primary'} btn-sm" id="followToggleBtn">${
-                  isFollowing ? 'Đang theo dõi' : 'Theo dõi'
+                  isFollowing ? 'Following' : 'Follow'
                 }</button>`
           }
         </div>
         <h2 class="profile-name">${escapeHtml(profile.name)}</h2>
         <div class="profile-handle">@${escapeHtml(profile.handle)}</div>
-        <p class="profile-bio">${escapeHtml(profile.bio || 'Chưa có tiểu sử.')}</p>
+        <p class="profile-bio">${escapeHtml(profile.bio || 'No bio yet.')}</p>
         <div class="profile-stats">
-          <span><strong>${profile.following_count ?? state.followingHandles.size}</strong> Đang theo dõi</span>
-          <span><strong>${profile.followers_count ?? 128}</strong> Người theo dõi</span>
+          <span><strong>${profile.following_count ?? state.followingHandles.size}</strong> Following</span>
+          <span><strong>${profile.followers_count ?? 128}</strong> Followers</span>
         </div>
       </div>
 
       <div class="tab-bar">
-        <button type="button" class="tab-btn ${state.profileTab === 'posts' ? 'is-active' : ''}" data-profile-tab="posts">Bài viết</button>
-        <button type="button" class="tab-btn ${state.profileTab === 'media' ? 'is-active' : ''}" data-profile-tab="media">Đa phương tiện</button>
+        <button type="button" class="tab-btn ${state.profileTab === 'posts' ? 'is-active' : ''}" data-profile-tab="posts">Posts</button>
+        <button type="button" class="tab-btn ${state.profileTab === 'media' ? 'is-active' : ''}" data-profile-tab="media">Media</button>
       </div>
 
       <div>
@@ -791,7 +791,7 @@
           state.profileTab === 'posts'
             ? userPosts.length
               ? userPosts.map(renderPostCard).join('')
-              : `<div class="empty-state"><h3>Chưa có bài viết</h3><p>Các bài viết của @${escapeHtml(targetHandle)} sẽ hiển thị tại đây.</p></div>`
+              : `<div class="empty-state"><h3>No posts yet</h3><p>Posts by @${escapeHtml(targetHandle)} will appear here.</p></div>`
             : mediaPosts.length
             ? `<div class="media-grid">
                 ${mediaPosts
@@ -803,7 +803,7 @@
                   )
                   .join('')}
               </div>`
-            : `<div class="empty-state"><h3>Chưa có ảnh hoặc video</h3></div>`
+            : `<div class="empty-state"><h3>No photos or videos yet</h3></div>`
         }
       </div>
     `;
@@ -830,21 +830,21 @@
 
   function renderAccountView() {
     const el = document.getElementById('view-account');
-    const u = state.user || { name: 'Chưa đăng nhập', handle: 'guest', avatar_url: '' };
+    const u = state.user || { name: 'Not signed in', handle: 'guest', avatar_url: '' };
 
     el.innerHTML = `
       <header class="view-topbar">
         <div class="topbar-row">
           <div class="topbar-title-group">
-            <button type="button" class="icon-btn" data-nav="profile" aria-label="Quay lại">${ICONS.back}</button>
-            <h1 class="topbar-title">Tài khoản</h1>
+            <button type="button" class="icon-btn" data-nav="profile" aria-label="Back">${ICONS.back}</button>
+            <h1 class="topbar-title">Account</h1>
           </div>
         </div>
       </header>
 
       <div class="account-hero">
         <div class="brand-logo">
-          <img class="orbit-mark" src="android-chrome-192x192.png" alt="Spac2 Orbit" />
+          <img class="orbit-mark" src="android-chrome-192x192.png?v=1" alt="Spac2 Orbit" />
           <span class="brand-text">
             <span class="brand-spac2">Spac2</span>
             <strong class="brand-orbit">Orbit</strong>
@@ -859,8 +859,8 @@
         <a href="${CONFIG.ACCOUNT_PROFILE_URL}" class="account-menu-item">
           <svg class="account-menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="8" r="4"/><path d="M4 20c0-4 3.6-7 8-7s8 3 8 7"/></svg>
           <div class="account-menu-text">
-            <span class="account-menu-title">Quản lý tài khoản Spac2</span>
-            <span class="account-menu-sub">Tên và ảnh đại diện dùng chung trên Spac2.</span>
+            <span class="account-menu-title">Manage Spac2 Account</span>
+            <span class="account-menu-sub">Display name and avatar shared across Spac2.</span>
           </div>
           <span class="account-menu-chevron">${ICONS.chevron}</span>
         </a>
@@ -868,7 +868,7 @@
         <button type="button" class="account-menu-item" data-nav="notifications">
           <svg class="account-menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
           <div class="account-menu-text">
-            <span class="account-menu-title">Thông báo</span>
+            <span class="account-menu-title">Notifications</span>
           </div>
           <span class="account-menu-chevron">${ICONS.chevron}</span>
         </button>
@@ -876,7 +876,7 @@
         <button type="button" class="account-menu-item" id="openBlockedBtn">
           <svg class="account-menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="12" r="9"/><path d="m5.6 5.6 12.8 12.8"/></svg>
           <div class="account-menu-text">
-            <span class="account-menu-title">Tài khoản đã chặn</span>
+            <span class="account-menu-title">Blocked accounts</span>
           </div>
           <span class="account-menu-chevron">${ICONS.chevron}</span>
         </button>
@@ -884,7 +884,7 @@
         <button type="button" class="account-menu-item" id="openHelpBtn">
           <svg class="account-menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="12" r="9"/><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
           <div class="account-menu-text">
-            <span class="account-menu-title">Trợ giúp</span>
+            <span class="account-menu-title">Help</span>
           </div>
           <span class="account-menu-chevron">${ICONS.chevron}</span>
         </button>
@@ -894,13 +894,13 @@
             ? `<button type="button" class="account-menu-item is-danger" id="orbitLogoutBtn">
                 <svg class="account-menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
                 <div class="account-menu-text">
-                  <span class="account-menu-title">Đăng xuất</span>
+                  <span class="account-menu-title">Sign out</span>
                 </div>
               </button>`
             : `<button type="button" class="account-menu-item" id="orbitLoginBtn">
                 <svg class="account-menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/><polyline points="10 17 15 12 10 7"/><line x1="15" y1="12" x2="3" y2="12"/></svg>
                 <div class="account-menu-text">
-                  <span class="account-menu-title" style="color: var(--accent);">Đăng nhập tài khoản Spac2</span>
+                  <span class="account-menu-title" style="color: var(--accent);">Sign in with Spac2</span>
                 </div>
               </button>`
         }
@@ -911,7 +911,7 @@
     if (logoutBtn) {
       logoutBtn.addEventListener('click', () => {
         clearSharedSpac2Session();
-        showToast('Đã đăng xuất khỏi phiên Spac2.');
+        showToast('Signed out of Spac2 session.');
         renderAll();
       });
     }
@@ -932,11 +932,11 @@
           <div class="topbar-row">
             <div class="topbar-title-group">
               <button type="button" class="icon-btn" data-nav="feed">${ICONS.back}</button>
-              <h1 class="topbar-title">Bài viết</h1>
+              <h1 class="topbar-title">Post</h1>
             </div>
           </div>
         </header>
-        <div class="empty-state"><h3>Không tìm thấy bài viết</h3></div>
+        <div class="empty-state"><h3>Post not found</h3></div>
       `;
       return;
     }
@@ -946,16 +946,16 @@
       <header class="view-topbar">
         <div class="topbar-row">
           <div class="topbar-title-group">
-            <button type="button" class="icon-btn" data-nav="feed" aria-label="Quay lại">${ICONS.back}</button>
-            <h1 class="topbar-title">Bài viết</h1>
+            <button type="button" class="icon-btn" data-nav="feed" aria-label="Back">${ICONS.back}</button>
+            <h1 class="topbar-title">Post</h1>
           </div>
         </div>
       </header>
       ${renderPostCard(post)}
       <div class="comment-composer">
-        ${renderAvatar(state.user || { name: 'K' }, 'avatar-sm')}
-        <input type="text" id="commentInput" class="comment-input" placeholder="Viết bình luận..." maxlength="300" />
-        <button type="button" class="btn-primary btn-sm" id="commentSubmitBtn">Gửi</button>
+        ${renderAvatar(state.user || { name: 'G' }, 'avatar-sm')}
+        <input type="text" id="commentInput" class="comment-input" placeholder="Write a comment..." maxlength="300" />
+        <button type="button" class="btn-primary btn-sm" id="commentSubmitBtn">Send</button>
       </div>
       <div>
         ${
@@ -976,7 +976,7 @@
               </div>`
                 )
                 .join('')
-            : `<div class="empty-state"><p>Chưa có bình luận nào. Hãy là người đầu tiên!</p></div>`
+            : `<div class="empty-state"><p>No comments yet. Be the first!</p></div>`
         }
       </div>
     `;
@@ -1020,7 +1020,7 @@
   function renderSidebars() {
     const sideCard = document.getElementById('sidebarUserCard');
     if (sideCard) {
-      const u = state.user || { name: 'Đăng nhập Spac2', handle: 'account', avatar_url: '' };
+      const u = state.user || { name: 'Sign in to Spac2', handle: 'account', avatar_url: '' };
       sideCard.innerHTML = `
         ${renderAvatar(u, 'avatar-md')}
         <div style="min-width:0; flex:1;">
@@ -1035,19 +1035,19 @@
     if (rightAuth) {
       if (state.user) {
         rightAuth.innerHTML = `
-          <h3 class="right-card-title">Tài khoản Spac2</h3>
+          <h3 class="right-card-title">Spac2 Account</h3>
           <p style="margin:0 0 12px; font-size:13.5px; color:var(--text-muted);">
-            Đang dùng chung phiên đăng nhập với trung tâm tài khoản Spac2.
+            Sharing unified login session with Spac2 Account Center.
           </p>
-          <a href="${CONFIG.ACCOUNT_PROFILE_URL}" class="btn-secondary btn-sm" style="width:100%;">Mở trung tâm tài khoản</a>
+          <a href="${CONFIG.ACCOUNT_PROFILE_URL}" class="btn-secondary btn-sm" style="width:100%;">Open Account Center</a>
         `;
       } else {
         rightAuth.innerHTML = `
-          <h3 class="right-card-title">Tham gia Spac2 Orbit</h3>
+          <h3 class="right-card-title">Join Spac2 Orbit</h3>
           <p style="margin:0 0 12px; font-size:13.5px; color:var(--text-muted);">
-            Một tài khoản Spac2 duy nhất cho toàn bộ hệ sinh thái.
+            One Spac2 account for the entire ecosystem.
           </p>
-          <button type="button" class="btn-primary btn-sm" style="width:100%;" id="rightLoginBtn">Đăng nhập Spac2</button>
+          <button type="button" class="btn-primary btn-sm" style="width:100%;" id="rightLoginBtn">Sign in with Spac2</button>
         `;
         const btn = document.getElementById('rightLoginBtn');
         if (btn) btn.addEventListener('click', redirectToSpac2Login);
@@ -1057,9 +1057,9 @@
     const trendList = document.getElementById('trendList');
     if (trendList) {
       const trends = [
-        { tag: '#Spac2Orbit', count: '1.2K bài viết' },
-        { tag: '#CloudflareD1', count: '540 bài viết' },
-        { tag: '#SaiGon', count: '380 bài viết' },
+        { tag: '#Spac2Orbit', count: '1.2K posts' },
+        { tag: '#CloudflareD1', count: '540 posts' },
+        { tag: '#SaiGon', count: '380 posts' },
       ];
       trendList.innerHTML = trends
         .map(
@@ -1110,7 +1110,7 @@
   function getImageWorker() {
     if (!imageWorker && typeof Worker !== 'undefined') {
       try {
-        imageWorker = new Worker('js/image-worker.js');
+        imageWorker = new Worker('js/image-worker.js?v=1');
         imageWorker.onmessage = (e) => {
           const { id, blob, fallback, error } = e.data || {};
           const cb = workerCallbacks.get(id);
@@ -1133,7 +1133,7 @@
     return new Promise((resolve, reject) => {
       const reader = new FileReader();
       reader.onload = () => resolve(String(reader.result || ''));
-      reader.onerror = () => reject(new Error('Không thể đọc ảnh.'));
+      reader.onerror = () => reject(new Error('Failed to read image.'));
       reader.readAsDataURL(file);
     });
   }
@@ -1143,7 +1143,7 @@
     const img = await new Promise((resolve, reject) => {
       const i = new Image();
       i.onload = () => resolve(i);
-      i.onerror = () => reject(new Error('Ảnh không hợp lệ.'));
+      i.onerror = () => reject(new Error('Invalid image.'));
       i.src = dataUrl;
     });
 
@@ -1287,7 +1287,7 @@
     renderActiveView();
 
     if (!state.workerOnline) {
-      showToast('Đã đăng bài viết!');
+      showToast('Post published!');
       return;
     }
 
@@ -1305,7 +1305,7 @@
             fileToUpload = await compressImageUnder200KB(file);
           }
           const r2Url = await uploadMediaToR2(fileToUpload);
-          if (!r2Url) throw new Error('Không nhận được URL từ R2.');
+          if (!r2Url) throw new Error('Failed to get URL from R2.');
           finalMediaUrl = r2Url;
         }
 
@@ -1326,11 +1326,11 @@
           optimisticPost.media_url = finalMediaUrl;
         }
         optimisticPost._uploading = false;
-        showToast('Đã đăng bài viết thành công!');
+        showToast('Post published successfully!');
       } catch (err) {
         optimisticPost._uploading = false;
-        optimisticPost._uploadError = err.message || 'Lỗi xử lý tải lên';
-        showToast(`Lỗi đăng bài: ${optimisticPost._uploadError}`);
+        optimisticPost._uploadError = err.message || 'Upload failed';
+        showToast(`Post failed: ${optimisticPost._uploadError}`);
       } finally {
         state.backgroundUploads = Math.max(0, state.backgroundUploads - 1);
         updateUploadStatusUI();
@@ -1374,9 +1374,9 @@
         ${
           state.modalMediaType === 'video'
             ? `<video src="${state.modalMediaPreview}" controls></video>`
-            : `<img src="${state.modalMediaPreview}" alt="Xem trước" />`
+            : `<img src="${state.modalMediaPreview}" alt="Preview" />`
         }
-        <button type="button" class="media-remove-btn" id="modalRemoveMediaBtn" aria-label="Xóa tệp">×</button>
+        <button type="button" class="media-remove-btn" id="modalRemoveMediaBtn" aria-label="Remove media">×</button>
       `;
       document.getElementById('modalRemoveMediaBtn').onclick = () => {
         state.modalMediaFile = null;
@@ -1400,14 +1400,14 @@
     const modal = document.getElementById('genericModal');
     const content = document.getElementById('genericModalContent');
     content.innerHTML = `
-      <h3>Chỉnh sửa hồ sơ Orbit</h3>
+      <h3>Edit Orbit Profile</h3>
       <div class="form-field">
-        <label for="editBioInput">Tiểu sử</label>
+        <label for="editBioInput">Bio</label>
         <textarea id="editBioInput" rows="3" maxlength="160">${escapeHtml(state.user?.bio || '')}</textarea>
       </div>
       <div style="display:flex; justify-content:flex-end; gap:10px;">
-        <button type="button" class="btn-secondary btn-sm" id="closeGenericModalBtn">Hủy</button>
-        <button type="button" class="btn-primary btn-sm" id="saveProfileBtn">Lưu</button>
+        <button type="button" class="btn-secondary btn-sm" id="closeGenericModalBtn">Cancel</button>
+        <button type="button" class="btn-primary btn-sm" id="saveProfileBtn">Save</button>
       </div>
     `;
     modal.hidden = false;
@@ -1419,7 +1419,7 @@
         await apiFetch('/api/users/me', { method: 'PATCH', body: JSON.stringify({ bio }) }).catch(() => null);
       }
       modal.hidden = true;
-      showToast('Đã cập nhật hồ sơ.');
+      showToast('Profile updated.');
       renderProfileView();
     };
   }
@@ -1428,7 +1428,7 @@
     const modal = document.getElementById('genericModal');
     const content = document.getElementById('genericModalContent');
     content.innerHTML = `
-      <h3>Tài khoản đã chặn</h3>
+      <h3>Blocked accounts</h3>
       ${
         state.blockedUsers.length
           ? state.blockedUsers
@@ -1436,14 +1436,14 @@
                 (h) => `
             <div style="display:flex; align-items:center; justify-content:space-between; padding:10px 0; border-bottom:1px solid var(--border);">
               <span>@${escapeHtml(h)}</span>
-              <button type="button" class="btn-secondary btn-sm" data-unblock="${escapeHtml(h)}">Bỏ chặn</button>
+              <button type="button" class="btn-secondary btn-sm" data-unblock="${escapeHtml(h)}">Unblock</button>
             </div>`
               )
               .join('')
-          : '<p style="color:var(--text-muted); font-size:14px;">Bạn chưa chặn tài khoản nào.</p>'
+          : '<p style="color:var(--text-muted); font-size:14px;">You have not blocked any accounts.</p>'
       }
       <div style="display:flex; justify-content:flex-end; margin-top:16px;">
-        <button type="button" class="btn-primary btn-sm" id="closeBlockedBtn">Đóng</button>
+        <button type="button" class="btn-primary btn-sm" id="closeBlockedBtn">Close</button>
       </div>
     `;
     modal.hidden = false;
@@ -1462,13 +1462,13 @@
     const modal = document.getElementById('genericModal');
     const content = document.getElementById('genericModalContent');
     content.innerHTML = `
-      <h3>Trợ giúp Spac2 Orbit</h3>
+      <h3>Spac2 Orbit Help</h3>
       <p style="font-size:14px; color:var(--text-muted);">
-        Spac2 Orbit sử dụng chung tài khoản và phiên đăng nhập với hệ sinh thái Spac2.
-        Mọi thay đổi về tên hiển thị và ảnh đại diện có thể quản lý tại Trung tâm tài khoản Spac2.
+        Spac2 Orbit shares your account and login session with the Spac2 ecosystem.
+        Display name and avatar changes can be managed in Spac2 Account Center.
       </p>
       <div style="display:flex; justify-content:flex-end; margin-top:16px;">
-        <button type="button" class="btn-primary btn-sm" id="closeHelpBtn">Đã hiểu</button>
+        <button type="button" class="btn-primary btn-sm" id="closeHelpBtn">Got it</button>
       </div>
     `;
     modal.hidden = false;
@@ -1525,7 +1525,7 @@
         const pid = copyBtn.getAttribute('data-copy-link');
         navigator.clipboard?.writeText(`${window.location.origin}${window.location.pathname}#post/${pid}`);
         state.openMenuPostId = null;
-        showToast('Đã sao chép liên kết bài viết.');
+        showToast('Post link copied.');
         renderActiveView();
         return;
       }
@@ -1540,7 +1540,7 @@
         if (state.workerOnline) {
           apiFetch(`/api/posts/${encodeURIComponent(pid)}`, { method: 'DELETE' }).catch(() => null);
         }
-        showToast('Đã xóa bài viết.');
+        showToast('Post deleted.');
         renderActiveView();
         return;
       }
@@ -1551,7 +1551,7 @@
         const h = blockBtn.getAttribute('data-block-user');
         if (!state.blockedUsers.includes(h)) state.blockedUsers.push(h);
         state.openMenuPostId = null;
-        showToast(`Đã chặn @${h}.`);
+        showToast(`Blocked @${h}.`);
         renderActiveView();
         return;
       }
@@ -1603,7 +1603,7 @@
             navigator.share({ title: 'Spac2 Orbit', url }).catch(() => {});
           } else {
             navigator.clipboard?.writeText(url);
-            showToast('Đã sao chép liên kết bài viết.');
+            showToast('Post link copied.');
           }
         }
         return;
