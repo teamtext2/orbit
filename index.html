@@ -90,7 +90,7 @@
   }
   </script>
 
-  <link rel="stylesheet" href="css/main.css?v=13" />
+  <link rel="stylesheet" href="css/main.css?v=14" />
 </head>
 
 <body>
@@ -324,10 +324,10 @@
   <!-- Toast Notification -->
   <div class="orbit-toast" id="orbitToast" role="status" aria-live="polite" hidden></div>
 
-  <script src="js/main.js?v=13"></script>
+  <script src="js/main.js?v=14"></script>
   <script>
     (function () {
-      const APP_BUILD = '20261128-v13';
+      const APP_BUILD = '20261128-v14';
       const prevBuild = localStorage.getItem('orbit_app_build');
       const isNewBuild = prevBuild !== APP_BUILD;
 
@@ -348,7 +348,7 @@
 
         window.addEventListener('load', () => {
           navigator.serviceWorker
-            .register('/sw.js?v=13', { scope: '/', updateViaCache: 'none' })
+            .register('/sw.js?v=14', { scope: '/', updateViaCache: 'none' })
             .then((reg) => {
               reg.update().catch(() => { });
               if (reg.waiting) {

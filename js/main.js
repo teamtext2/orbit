@@ -40,6 +40,8 @@
   const state = {
     view: 'feed',
     feedTab: 'foryou',
+    forYouSeed: String(Math.floor(Math.random() * 1e9)),
+    feedAutoLoadBlocked: false,
     feedCache: {},
     feedLoading: true,
     feedHasMore: false,
@@ -229,9 +231,14 @@
     }
   }
 
+  function rotateForYouSeed() {
+    state.forYouSeed = `${Date.now()}-${Math.floor(Math.random() * 1e9)}`;
+  }
+
   async function fetchFeedWithFallback(tab, limit = 10, offset = 0) {
+    const seedParam = tab === 'foryou' ? `&seed=${encodeURIComponent(state.forYouSeed)}` : '';
     try {
-      return await apiFetch(`/api/feed?tab=${encodeURIComponent(tab)}&limit=${limit}&offset=${offset}`);
+      return await apiFetch(`/api/feed?tab=${encodeURIComponent(tab)}&limit=${limit}&offset=${offset}${seedParam}`);
     } catch (err) {
       if (tab === 'foryou') {
         return await apiFetch(`/api/feed?tab=latest&limit=${limit}&offset=${offset}`);
@@ -698,6 +705,10 @@
   async function loadFeedTab(tab) {
     state.feedTab = tab;
     state.feedVisibleCount = 10;
+    state.feedAutoLoadBlocked = false;
+    if (tab === 'foryou') {
+      rotateForYouSeed();
+    }
     const cached = state.feedCache[tab];
     if (cached && Array.isArray(cached.posts) && cached.posts.length > 0) {
       state.posts = cached.posts;
@@ -727,6 +738,25 @@
     }
   }
 
+  async function refreshCurrentFeed() {
+    state.feedAutoLoadBlocked = false;
+    if (state.feedTab === 'foryou') {
+      rotateForYouSeed();
+    }
+    try {
+      const data = await fetchFeedWithFallback(state.feedTab, 10, 0);
+      state.workerOnline = true;
+      if (Array.isArray(data.posts)) {
+        state.posts = data.posts;
+        state.feedHasMore = Boolean(data.has_more);
+        state.feedCache[state.feedTab] = { posts: data.posts, hasMore: state.feedHasMore };
+        if (state.view === 'feed') renderFeedView();
+      }
+    } catch {
+      showToast('Could not refresh feed.');
+    }
+  }
+
   async function loadMoreFeed() {
     if (state.feedLoadingMore) return;
     if (!state.workerOnline) {
@@ -749,6 +779,7 @@
         const fresh = data.posts.filter((p) => !existingIds.has(p.id));
         state.posts = [...state.posts, ...fresh];
         state.feedHasMore = fresh.length > 0 && Boolean(data.has_more);
+        state.feedCache[state.feedTab] = { posts: state.posts, hasMore: state.feedHasMore };
         if (slot && fresh.length && state.view === 'feed') {
           slot.insertAdjacentHTML('beforebegin', fresh.map(renderPostCard).join(''));
           observePostImpressions();
@@ -757,7 +788,7 @@
         state.feedHasMore = false;
       }
     } catch {
-      // Keep current list
+      state.feedAutoLoadBlocked = true;
     } finally {
       state.feedLoadingMore = false;
       if (slot && state.view === 'feed') {
@@ -3360,6 +3391,54 @@
     }
 
     window.addEventListener('hashchange', parseHashRoute);
+
+    // Smooth auto-load at bottom for Feed (only when hasMore & not blocked)
+    let scrollTicking = false;
+    window.addEventListener(
+      'scroll',
+      () => {
+        if (scrollTicking) return;
+        scrollTicking = true;
+        requestAnimationFrame(() => {
+          scrollTicking = false;
+          if (state.view !== 'feed') return;
+          if (!state.workerOnline || !state.feedHasMore || state.feedLoading || state.feedLoadingMore || state.feedAutoLoadBlocked) return;
+          if (!state.posts.length) return;
+          if (window.innerHeight + window.scrollY >= document.body.offsetHeight - 360) {
+            loadMoreFeed();
+          }
+        });
+      },
+      { passive: true }
+    );
+
+    // Pull-to-refresh at top of Feed (touch devices)
+    let ptrStartY = 0;
+    let ptrPulling = false;
+    const orbitMain = document.getElementById('orbitMain');
+    if (orbitMain) {
+      orbitMain.addEventListener(
+        'touchstart',
+        (e) => {
+          if (state.view !== 'feed' || window.scrollY > 2 || e.touches.length !== 1) return;
+          ptrStartY = e.touches[0].clientY;
+          ptrPulling = true;
+        },
+        { passive: true }
+      );
+      orbitMain.addEventListener(
+        'touchend',
+        (e) => {
+          if (!ptrPulling) return;
+          ptrPulling = false;
+          const endY = e.changedTouches && e.changedTouches[0] ? e.changedTouches[0].clientY : ptrStartY;
+          if (window.scrollY <= 2 && endY - ptrStartY >= 72) {
+            refreshCurrentFeed();
+          }
+        },
+        { passive: true }
+      );
+    }
   }
 
   // --- @username Mention Autocomplete ---

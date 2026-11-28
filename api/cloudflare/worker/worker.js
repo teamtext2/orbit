@@ -288,7 +288,8 @@ export default {
         const tab = url.searchParams.get('tab') || 'latest';
         const limit = Math.min(50, Math.max(1, Number(url.searchParams.get('limit') || 10)));
         const offset = Math.max(0, Number(url.searchParams.get('offset') || 0));
-        return await handleGetFeed(env, currentUser, tab, limit, offset, corsHeaders);
+        const seed = (url.searchParams.get('seed') || '').trim() || String(Math.floor(Date.now() / 60000));
+        return await handleGetFeed(request, env, currentUser, tab, limit, offset, seed, corsHeaders);
       }
 
       // Realtime Delta Sync (new posts, new comments on active post, new notifications)
@@ -793,11 +794,11 @@ function mapPostRows(rows) {
   });
 }
 
-async function handleGetFeed(env, currentUser, tab, limit, offset, corsHeaders) {
+async function handleGetFeed(request, env, currentUser, tab, limit, offset, seed, corsHeaders) {
   const viewerId = currentUser ? currentUser.id : -1;
 
   if (tab === 'foryou') {
-    return await handleGetForYouFeed(env, currentUser, limit, offset, corsHeaders);
+    return await handleGetForYouFeed(request, env, currentUser, limit, offset, seed, corsHeaders);
   }
 
   let sql;
@@ -849,8 +850,20 @@ async function handleGetFeed(env, currentUser, tab, limit, offset, corsHeaders) 
   return json({ posts: mapPostRows(results.slice(0, limit)), has_more: hasMore }, 200, corsHeaders);
 }
 
-async function handleGetForYouFeed(env, currentUser, limit, offset, corsHeaders) {
+function hashSeedToUnit(seedStr, postId) {
+  const input = `${seedStr}:${postId}`;
+  let h = 2166136261;
+  for (let i = 0; i < input.length; i++) {
+    h ^= input.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return (h >>> 0) / 4294967296;
+}
+
+async function handleGetForYouFeed(request, env, currentUser, limit, offset, seed, corsHeaders) {
   const viewerId = currentUser ? currentUser.id : -1;
+  const ip = request.headers.get('CF-Connecting-IP') || 'anon';
+  const viewerKey = currentUser ? `u:${currentUser.id}` : `ip:${ip}`;
   const now = Date.now();
   const thirtyDaysAgo = now - 30 * 24 * 3600 * 1000;
 
@@ -862,6 +875,7 @@ async function handleGetForYouFeed(env, currentUser, limit, offset, corsHeaders)
             COALESCE(NULLIF(op.bio, ''), u.bio) AS bio,
             EXISTS(SELECT 1 FROM likes l WHERE l.post_id = p.id AND l.user_id = ?) AS liked_by_me,
             EXISTS(SELECT 1 FROM reposts r WHERE r.post_id = p.id AND r.user_id = ?) AS reposted_by_me,
+            EXISTS(SELECT 1 FROM post_impressions pi WHERE pi.post_id = p.id AND pi.viewer_key = ?) AS seen_by_me,
             (SELECT COUNT(*) FROM post_impressions pi WHERE pi.post_id = p.id) AS impressions_count
      FROM posts p
      JOIN users u ON u.id = p.user_id
@@ -874,7 +888,7 @@ async function handleGetForYouFeed(env, currentUser, limit, offset, corsHeaders)
        AND p.id NOT IN (SELECT post_id FROM hidden_posts WHERE user_id = ?)
      ORDER BY p.created_at DESC
      LIMIT 150`
-  ).bind(viewerId, viewerId, viewerId, viewerId, viewerId, viewerId, viewerId).all();
+  ).bind(viewerId, viewerId, viewerKey, viewerId, viewerId, viewerId, viewerId, viewerId).all();
 
   const candidates = candidatesRes.results || [];
   if (!candidates.length) {
@@ -972,16 +986,20 @@ async function handleGetForYouFeed(env, currentUser, limit, offset, corsHeaders)
     sortedRates[i].feedback = n === 1 ? 0.5 : i / (n - 1);
   }
 
-  // Final score = 0.50 * recency + 0.30 * relationship + 0.20 * feedback
+  // Final score = 0.50 * recency + 0.30 * relationship + 0.20 * feedback + seeded variety - seen penalty
   for (const item of enriched) {
-    item.score = 0.50 * item.recency + 0.30 * item.relationship + 0.20 * item.feedback;
+    const baseScore = 0.50 * item.recency + 0.30 * item.relationship + 0.20 * item.feedback;
+    const jitter = hashSeedToUnit(seed, item.row.id);
+    const seenPenalty = item.row.seen_by_me ? 0.12 : 0;
+    item.jitter = jitter;
+    item.score = baseScore + 0.16 * (jitter - 0.5) - seenPenalty;
   }
 
   // Sort main pool & exploration pool (new, low-impression posts from unknown authors)
   const mainPool = [...enriched].sort((a, b) => b.score - a.score);
   const explorePool = [...enriched]
     .filter((item) => item.relationship === 0 && item.ageHours <= 72 && item.impressions < 25)
-    .sort((a, b) => a.impressions - b.impressions || b.recency - a.recency);
+    .sort((a, b) => (a.row.seen_by_me ? 1 : 0) - (b.row.seen_by_me ? 1 : 0) || b.jitter - a.jitter || a.impressions - b.impressions);
 
   // Build ordered list: 2 exploration slots per 20 posts + avoid consecutive same-author posts
   const ordered = [];
