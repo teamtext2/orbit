@@ -886,41 +886,64 @@ async function handleGetForYouFeed(env, currentUser, limit, offset, corsHeaders)
   const interacted30dIds = new Set();
 
   if (currentUser) {
-    const [followRows, interactRows] = await Promise.all([
-      env.DB.prepare(`SELECT following_id FROM follows WHERE follower_id = ?`).bind(currentUser.id).all(),
-      env.DB.prepare(
-        `SELECT DISTINCT p.user_id AS author_id
-         FROM comments c JOIN posts p ON p.id = c.post_id
-         WHERE c.user_id = ? AND c.created_at >= ?
-         UNION
-         SELECT DISTINCT p.user_id AS author_id
-         FROM reposts r JOIN posts p ON p.id = r.post_id
-         WHERE r.user_id = ? AND r.created_at >= ?`
-      ).bind(currentUser.id, thirtyDaysAgo, currentUser.id, thirtyDaysAgo).all(),
-    ]);
-    (followRows.results || []).forEach((r) => followingIds.add(r.following_id));
-    (interactRows.results || []).forEach((r) => interacted30dIds.add(r.author_id));
+    try {
+      const [followRows, interactRows] = await Promise.all([
+        env.DB.prepare(`SELECT following_id FROM follows WHERE follower_id = ?`).bind(currentUser.id).all(),
+        env.DB.prepare(
+          `SELECT DISTINCT p.user_id AS author_id
+           FROM comments c JOIN posts p ON p.id = c.post_id
+           WHERE c.user_id = ? AND c.created_at >= ?
+           UNION
+           SELECT DISTINCT p.user_id AS author_id
+           FROM reposts r JOIN posts p ON p.id = r.post_id
+           WHERE r.user_id = ? AND r.created_at >= ?`
+        ).bind(currentUser.id, thirtyDaysAgo, currentUser.id, thirtyDaysAgo).all(),
+      ]);
+      (followRows.results || []).forEach((r) => followingIds.add(r.following_id));
+      (interactRows.results || []).forEach((r) => interacted30dIds.add(r.author_id));
+    } catch {
+      // Fallback gracefully without relationship boost
+    }
   }
 
-  // 3. Unique engaged users per candidate post
+  // 3. Unique engaged users per candidate post (chunked to stay within D1's 100-param limit)
   const postIds = candidates.map((c) => c.id);
-  const placeholders = postIds.map(() => '?').join(',');
-  const engagedRes = await env.DB.prepare(
-    `SELECT post_id, COUNT(DISTINCT user_id) AS engaged_users FROM (
-       SELECT post_id, user_id FROM likes WHERE post_id IN (${placeholders})
-       UNION ALL
-       SELECT post_id, user_id FROM comments WHERE post_id IN (${placeholders})
-       UNION ALL
-       SELECT post_id, user_id FROM reposts WHERE post_id IN (${placeholders})
-     ) GROUP BY post_id`
-  ).bind(...postIds, ...postIds, ...postIds).all();
-
   const engagedMap = new Map();
   let totalEngaged = 0;
   let totalImpressions = 0;
-  for (const row of engagedRes.results || []) {
-    engagedMap.set(row.post_id, row.engaged_users || 0);
-    totalEngaged += row.engaged_users || 0;
+
+  try {
+    const CHUNK_SIZE = 30; // 30 * 3 = 90 bound params <= 100 D1 limit
+    const chunkPromises = [];
+    for (let i = 0; i < postIds.length; i += CHUNK_SIZE) {
+      const chunk = postIds.slice(i, i + CHUNK_SIZE);
+      const placeholders = chunk.map(() => '?').join(',');
+      chunkPromises.push(
+        env.DB.prepare(
+          `SELECT post_id, COUNT(DISTINCT user_id) AS engaged_users FROM (
+             SELECT post_id, user_id FROM likes WHERE post_id IN (${placeholders})
+             UNION ALL
+             SELECT post_id, user_id FROM comments WHERE post_id IN (${placeholders})
+             UNION ALL
+             SELECT post_id, user_id FROM reposts WHERE post_id IN (${placeholders})
+           ) GROUP BY post_id`
+        ).bind(...chunk, ...chunk, ...chunk).all()
+      );
+    }
+    const chunkResults = await Promise.all(chunkPromises);
+    for (const res of chunkResults) {
+      for (const row of res.results || []) {
+        engagedMap.set(row.post_id, row.engaged_users || 0);
+        totalEngaged += row.engaged_users || 0;
+      }
+    }
+  } catch {
+    // Fallback gracefully using post counts on candidate rows
+    for (const c of candidates) {
+      const approx = (c.likes_count || 0) + (c.comments_count || 0) + (c.reposts_count || 0);
+      engagedMap.set(c.id, approx);
+      totalEngaged += approx;
+    }
   }
   for (const c of candidates) {
     totalImpressions += c.impressions_count || 0;

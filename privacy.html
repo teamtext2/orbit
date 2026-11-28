@@ -5,7 +5,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Privacy Policy — Spac2 Orbit</title>
-  <meta name="description" content="Privacy Policy for Spac2 Orbit." />
+  <meta name="description" content="Privacy Policy for Spac2 Orbit explaining what data we collect, how it is used, stored on Cloudflare, and your privacy controls." />
   <meta name="theme-color" content="#FC8424" />
   <link rel="icon" href="/favicon.ico?v=7" sizes="any" />
   <style>
@@ -25,18 +25,18 @@
       color: var(--text);
       font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
       font-size: 14.5px;
-      line-height: 1.6;
+      line-height: 1.65;
     }
     .wrap {
-      max-width: 680px;
-      margin: 40px auto;
+      max-width: 760px;
+      margin: 36px auto;
       padding: 0 16px;
     }
     .card {
       background: var(--bg);
       border: 1px solid var(--border);
       border-radius: 20px;
-      padding: 28px 24px;
+      padding: 32px 28px;
     }
     .badge {
       display: inline-block;
@@ -49,25 +49,63 @@
       margin-bottom: 12px;
     }
     h1 {
-      margin: 0 0 10px;
-      font-size: 24px;
+      margin: 0 0 6px;
+      font-size: 26px;
       font-weight: 800;
       letter-spacing: -0.02em;
     }
-    p {
-      margin: 0 0 18px;
+    .updated {
+      margin: 0 0 22px;
+      font-size: 13px;
       color: var(--muted);
+    }
+    h2 {
+      margin: 26px 0 8px;
+      font-size: 17px;
+      font-weight: 700;
+      color: var(--text);
+      letter-spacing: -0.01em;
+    }
+    p {
+      margin: 0 0 12px;
+      color: var(--muted);
+    }
+    ul {
+      margin: 0 0 14px;
+      padding-left: 20px;
+      color: var(--muted);
+    }
+    li {
+      margin-bottom: 6px;
+    }
+    li strong {
+      color: var(--text);
+      font-weight: 600;
+    }
+    a.inline-link {
+      color: var(--accent);
+      text-decoration: none;
+      font-weight: 500;
+    }
+    a.inline-link:hover {
+      text-decoration: underline;
+    }
+    .divider {
+      height: 1px;
+      background: var(--border);
+      margin: 24px 0;
     }
     .actions {
       display: flex;
       align-items: center;
       gap: 12px;
       flex-wrap: wrap;
+      margin-top: 8px;
     }
     .btn {
       display: inline-flex;
       align-items: center;
-      padding: 8px 16px;
+      padding: 9px 18px;
       border-radius: 999px;
       background: var(--accent);
       color: #ffffff;
@@ -82,22 +120,131 @@
       font-weight: 600;
     }
     .link:hover { color: var(--text); text-decoration: underline; }
+    @media (max-width: 540px) {
+      .wrap { margin: 16px auto; }
+      .card { padding: 22px 18px; border-radius: 16px; }
+      h1 { font-size: 22px; }
+    }
   </style>
 </head>
 
 <body>
   <main class="wrap">
-    <section class="card">
+    <article class="card">
       <span class="badge">Spac2 Orbit</span>
       <h1>Privacy Policy</h1>
+      <p class="updated">Last updated: November 28, 2026</p>
+
       <p>
-        This Privacy Policy page is currently being updated. Please check back soon for the latest details on how Spac2 Orbit handles your data and privacy.
+        Spac2 Orbit (<strong>"Orbit"</strong>, available at <a class="inline-link" href="https://orbit.spac2.com/">orbit.spac2.com</a>) is a social networking web application within the <strong>Spac2</strong> ecosystem (<a class="inline-link" href="https://spac2.com/">spac2.com</a>). This Privacy Policy explains how we collect, use, store, and protect your information when you browse or use Orbit.
       </p>
+
+      <h2>1. Information We Collect</h2>
+      <ul>
+        <li>
+          <strong>Spac2 Account &amp; Profile Data:</strong> When you sign in via the Spac2 Unified Account Center, Orbit receives and indexes your Spac2 user ID, username (<code>@handle</code>), email address, display name, avatar, banner image, and bio. You can customize your Orbit display name, bio, avatar, and cover image independently in the Account view while your handle remains synced with Spac2.
+        </li>
+        <li>
+          <strong>Posts, Media &amp; Social Interactions:</strong> We store the content you create and interactions you perform on Orbit, including text posts (up to 1,000 characters), visibility settings (<em>Public</em>, <em>Followers</em>, or <em>Only me</em>), sensitive-content (<code>18+</code>) flags, uploaded photos or videos, comments and replies, likes, reposts, follows, blocked accounts, hidden posts, and content moderation reports (reason and optional details).
+        </li>
+        <li>
+          <strong>Media Processing &amp; Storage:</strong> Photos selected for upload may be compressed locally in your browser (using a Web Worker and <code>OffscreenCanvas</code> to WebP format) before being uploaded. Uploaded images and videos (up to 15 MB) are stored in Cloudflare R2 object storage and served via <code>cdn.orbit.spac2.com</code>.
+        </li>
+        <li>
+          <strong>Feed Impressions &amp; Network Data:</strong> To deduplicate post views and rank the <em>For You</em> feed, Orbit records post impressions using your Orbit user ID if signed in, or your IP address (from Cloudflare's <code>CF-Connecting-IP</code> header) if browsing as a guest.
+        </li>
+        <li>
+          <strong>Web Push Notification Subscriptions:</strong> If you explicitly enable Push Notifications (on iOS 16.4+ PWA, Android, or Desktop), we store your browser push subscription endpoint, cryptographic keys (<code>p256dh</code> and <code>auth</code>), and a truncated <code>User-Agent</code> string so we can deliver real-time alerts for new posts, comments, likes, reposts, and follows.
+        </li>
+      </ul>
+
+      <h2>2. Browser Storage, Cookies &amp; Service Worker</h2>
+      <ul>
+        <li>
+          <strong>Authentication Cookies &amp; Local Storage:</strong> Orbit shares your Spac2 login session across <code>.spac2.com</code> using browser cookies (<code>auth_token</code>, <code>spac2_jwt</code>, <code>user-profile</code> with <code>SameSite=Lax</code>) and <code>localStorage</code> keys (such as <code>auth_token</code>, <code>spac2_jwt</code>, <code>spac2_user</code>, <code>user-profile</code>, and <code>orbit_app_build</code>).
+        </li>
+        <li>
+          <strong>PWA Service Worker:</strong> Orbit registers a Service Worker (<code>/sw.js</code>) to support Progressive Web App installation, deliver Web Push notifications, and ensure you receive the latest application files without stale caches.
+        </li>
+      </ul>
+
+      <h2>3. How We Use Your Information</h2>
+      <ul>
+        <li>Authenticate your Spac2 account and synchronize your Orbit profile.</li>
+        <li>Publish and display your posts, media, comments, and profile according to the visibility settings you choose.</li>
+        <li>Rank and personalize feeds (<em>For You</em> and <em>Following</em>), compute trending topics, and power search.</li>
+        <li>Send in-app notifications and opt-in Web Push alerts.</li>
+        <li>Enforce user blocks, hidden-post preferences, and review reported content for community safety.</li>
+        <li>Monitor service health, traffic, and performance.</li>
+      </ul>
+
+      <h2>4. Third-Party Infrastructure &amp; Analytics</h2>
+      <p>We do not sell your personal information. Orbit relies on the following infrastructure and analytics services:</p>
+      <ul>
+        <li>
+          <strong>Cloudflare (Workers, D1, R2):</strong> Hosts Orbit's API (<code>api.orbit.spac2.com</code>), relational database, and media storage (<code>cdn.orbit.spac2.com</code>). Cloudflare processes standard HTTP request metadata (such as IP addresses) for security, routing, and rate/impression handling.
+        </li>
+        <li>
+          <strong>Spac2 Ecosystem Services:</strong> Account authentication and profile synchronization communicate with Spac2's account API (<code>api1.spac2.com</code>) and pageview tracker (<code>team.spac2.com</code>).
+        </li>
+        <li>
+          <strong>Google Analytics (<code>gtag.js</code>):</strong> Orbit uses Google Analytics (<code>G-JCMEMFLZ14</code>) to understand aggregate usage patterns and page views. Google may set analytics cookies subject to <a class="inline-link" href="https://policies.google.com/privacy" target="_blank" rel="noopener noreferrer">Google's Privacy Policy</a>.
+        </li>
+        <li>
+          <strong>Google Fonts:</strong> Loads the <code>Inter</code> typeface from <code>fonts.googleapis.com</code> and <code>fonts.gstatic.com</code>.
+        </li>
+      </ul>
+
+      <h2>5. Sharing &amp; Visibility of Content</h2>
+      <ul>
+        <li>Posts marked <strong>Public</strong>, along with your public profile (display name, <code>@handle</code>, avatar, banner, bio, and follower/following counts), can be viewed by anyone visiting Orbit.</li>
+        <li>Posts marked <strong>Followers</strong> are restricted to your followers and yourself; posts marked <strong>Only me</strong> are visible only to you.</li>
+        <li>When you interact with public posts (liking, commenting, reposting, or following), those interactions may be visible to other users and trigger notifications to the relevant author.</li>
+      </ul>
+
+      <h2>6. Data Retention &amp; Your Controls</h2>
+      <ul>
+        <li>
+          <strong>Edit Profile:</strong> Update your Orbit display name, bio, avatar, or banner anytime in <strong>Account</strong>, or manage your core Spac2 account at <a class="inline-link" href="https://spac2.com/account/profile.html">Spac2 Account Center</a>.
+        </li>
+        <li>
+          <strong>Delete Posts:</strong> You can delete any post you created directly in Orbit. Deleting a post removes it along with its associated comments, likes, reposts, and impression records.
+        </li>
+        <li>
+          <strong>Block &amp; Hide Controls:</strong> You can block accounts (and manage your blocked list under <strong>Account → Blocked accounts</strong>) or hide specific posts from your feed.
+        </li>
+        <li>
+          <strong>Push Notifications:</strong> You can enable or turn off Push Notifications anytime in <strong>Account → Push Notifications</strong>, from the Notifications tab, or in your device/browser settings.
+        </li>
+        <li>
+          <strong>Sign Out:</strong> Signing out clears your shared Spac2 session tokens and cookies from your browser.
+        </li>
+        <li>
+          <strong>Account Deletion &amp; Data Requests:</strong> To request access to, correction of, or permanent deletion of your Spac2 account and associated Orbit data, please manage your account through <a class="inline-link" href="https://spac2.com/">Spac2</a> or contact Spac2 support.
+        </li>
+      </ul>
+
+      <h2>7. Children's Privacy</h2>
+      <p>
+        Spac2 Orbit is not intended for children under 13 years of age (or the minimum age required in your jurisdiction). Orbit also provides an <code>18+</code> sensitive-content flag for mature posts. If you believe a child has provided personal information without appropriate consent, please contact us so we can remove it.
+      </p>
+
+      <h2>8. Changes to This Policy</h2>
+      <p>
+        We may update this Privacy Policy as Orbit evolves. Any changes will be posted on this page with an updated "Last updated" date. Continued use of Orbit after changes take effect constitutes acceptance of the updated policy.
+      </p>
+
+      <h2>9. Contact</h2>
+      <p>
+        If you have questions or requests regarding this Privacy Policy or your data on Spac2 Orbit, please reach out via the Spac2 platform at <a class="inline-link" href="https://spac2.com/">spac2.com</a>.
+      </p>
+
+      <div class="divider"></div>
       <div class="actions">
         <a href="/" class="btn">Back to Spac2 Orbit</a>
         <a href="/terms.html" class="link">Terms of Service</a>
       </div>
-    </section>
+    </article>
   </main>
 </body>
 

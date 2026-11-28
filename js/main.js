@@ -228,49 +228,80 @@
     }
   }
 
+  async function fetchFeedWithFallback(tab, limit = 10, offset = 0) {
+    try {
+      return await apiFetch(`/api/feed?tab=${encodeURIComponent(tab)}&limit=${limit}&offset=${offset}`);
+    } catch (err) {
+      if (tab === 'foryou') {
+        return await apiFetch(`/api/feed?tab=latest&limit=${limit}&offset=${offset}`);
+      }
+      throw err;
+    }
+  }
+
   async function syncWithWorker() {
     await refreshSpac2ProfileFromMainApi();
     try {
-      const data = await apiFetch(`/api/feed?tab=${encodeURIComponent(state.feedTab)}&limit=10&offset=0`);
+      let data = null;
+      try {
+        data = await fetchFeedWithFallback(state.feedTab, 10, 0);
+      } catch {
+        // Retry once after brief delay for transient cold-start/network glitches
+        await new Promise((r) => setTimeout(r, 450));
+        data = await fetchFeedWithFallback(state.feedTab, 10, 0);
+      }
       state.workerOnline = true;
-      if (Array.isArray(data.posts)) {
+      if (data && Array.isArray(data.posts)) {
         state.posts = data.posts;
         state.feedHasMore = Boolean(data.has_more);
-      }
-      if (state.token) {
-        const me = await apiFetch('/api/auth/sync', {
-          method: 'POST',
-          body: JSON.stringify({ user: state.user }),
-        }).catch(() => null);
-        if (me && me.user) {
-          state.user = { ...state.user, ...me.user };
-          localStorage.setItem('spac2_user', JSON.stringify(state.user));
-          localStorage.setItem('user-profile', JSON.stringify(state.user));
-        }
-        const [notifData, trendsData] = await Promise.all([
-          apiFetch('/api/notifications').catch(() => null),
-          apiFetch('/api/trends').catch(() => null),
-        ]);
-        if (notifData && Array.isArray(notifData.notifications)) {
-          state.notifications = notifData.notifications.slice(0, 10);
-          if (state.view === 'notifications') {
-            markNotificationsReadAndUpdateBadges();
-          }
-        }
-        if (trendsData && Array.isArray(trendsData.trends)) {
-          state.trends = trendsData.trends;
-        }
-      } else {
-        const trendsData = await apiFetch('/api/trends').catch(() => null);
-        if (trendsData && Array.isArray(trendsData.trends)) {
-          state.trends = trendsData.trends;
-        }
       }
     } catch {
       state.workerOnline = false;
     } finally {
       state.feedLoading = false;
     }
+
+    // Load auth sync, notifications & trends independently so feed errors never block them
+    const auxTasks = [
+      apiFetch('/api/trends')
+        .then((trendsData) => {
+          if (trendsData && Array.isArray(trendsData.trends)) {
+            state.trends = trendsData.trends;
+            state.workerOnline = true;
+          }
+        })
+        .catch(() => null),
+    ];
+
+    if (state.token) {
+      auxTasks.push(
+        apiFetch('/api/auth/sync', {
+          method: 'POST',
+          body: JSON.stringify({ user: state.user }),
+        })
+          .then((me) => {
+            if (me && me.user) {
+              state.user = { ...state.user, ...me.user };
+              localStorage.setItem('spac2_user', JSON.stringify(state.user));
+              localStorage.setItem('user-profile', JSON.stringify(state.user));
+              state.workerOnline = true;
+            }
+          })
+          .catch(() => null),
+        apiFetch('/api/notifications')
+          .then((notifData) => {
+            if (notifData && Array.isArray(notifData.notifications)) {
+              state.notifications = notifData.notifications.slice(0, 10);
+              if (state.view === 'notifications') {
+                markNotificationsReadAndUpdateBadges();
+              }
+            }
+          })
+          .catch(() => null)
+      );
+    }
+
+    await Promise.all(auxTasks);
     syncPushStatus();
     renderAll();
     startRealtimeSync();
@@ -665,15 +696,12 @@
   async function loadFeedTab(tab) {
     state.feedTab = tab;
     state.feedVisibleCount = 10;
-    if (!state.workerOnline) {
-      renderFeedView();
-      return;
-    }
     state.feedLoading = true;
     state.posts = [];
     renderFeedView();
     try {
-      const data = await apiFetch(`/api/feed?tab=${encodeURIComponent(tab)}&limit=10&offset=0`);
+      const data = await fetchFeedWithFallback(tab, 10, 0);
+      state.workerOnline = true;
       if (Array.isArray(data.posts)) {
         state.posts = data.posts;
         state.feedHasMore = Boolean(data.has_more);
@@ -702,9 +730,7 @@
       slot.innerHTML = `<div class="loading-more-row"><span class="mini-spinner" aria-hidden="true"></span><span>Loading more posts...</span></div>`;
     }
     try {
-      const data = await apiFetch(
-        `/api/feed?tab=${encodeURIComponent(state.feedTab)}&limit=10&offset=${state.posts.length}`
-      );
+      const data = await fetchFeedWithFallback(state.feedTab, 10, state.posts.length);
       if (Array.isArray(data.posts) && data.posts.length) {
         const existingIds = new Set(state.posts.map((p) => p.id));
         const fresh = data.posts.filter((p) => !existingIds.has(p.id));
@@ -1097,6 +1123,12 @@
             ? renderPostSkeletons(3, true)
             : visiblePosts.length
             ? visiblePosts.map(renderPostCard).join('')
+            : !state.workerOnline
+            ? `<div class="empty-state">
+                <h3>Unable to load feed</h3>
+                <p>Could not reach Orbit servers. Please try again.</p>
+                <button type="button" class="btn-primary btn-sm" id="retryFeedBtn" style="margin-top:10px;">Retry</button>
+              </div>`
             : `<div class="empty-state">
                 <h3>No posts yet</h3>
                 <p>Follow more people or publish your first post.</p>
@@ -1117,6 +1149,14 @@
     `;
     const loadMoreBtn = document.getElementById('loadMoreFeedBtn');
     if (loadMoreBtn) loadMoreBtn.addEventListener('click', loadMoreFeed);
+    const retryFeedBtn = document.getElementById('retryFeedBtn');
+    if (retryFeedBtn) {
+      retryFeedBtn.addEventListener('click', () => {
+        state.feedLoading = true;
+        renderFeedView();
+        syncWithWorker();
+      });
+    }
     observePostImpressions();
 
     el.querySelectorAll('[data-open-compose]').forEach((node) => {
