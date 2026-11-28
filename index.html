@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="vi">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, viewport-fit=cover" />
+  <title>Spac2 Orbit</title>
+  <meta name="description" content="Spac2 Orbit — Mạng xã hội kết nối nhanh trên hệ sinh thái Spac2." />
+  <meta name="theme-color" content="#ffffff" />
+  <link rel="icon" href="favicon.ico" sizes="any" />
+  <link rel="icon" href="favicon-48x48.png" type="image/png" sizes="48x48" />
+  <link rel="icon" href="favicon-32x32.png" type="image/png" sizes="32x32" />
+  <link rel="icon" href="favicon-16x16.png" type="image/png" sizes="16x16" />
+  <link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png" />
+  <link rel="manifest" href="manifest.json" />
+  <meta name="msapplication-config" content="browserconfig.xml" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="css/main.css" />
+</head>
+
+<body>
+  <div id="orbit-app" class="orbit-shell">
+    <!-- Desktop Left Navigation Rail -->
+    <aside class="desktop-sidebar" aria-label="Điều hướng chính">
+      <div class="desktop-sidebar-inner">
+        <a href="#feed" class="brand-logo brand-logo-lg" data-nav="feed" aria-label="Spac2 Orbit">
+          <svg class="orbit-mark" viewBox="0 0 36 28" fill="none" aria-hidden="true">
+            <ellipse cx="18" cy="14" rx="15" ry="7.5" transform="rotate(-24 18 14)" stroke="currentColor" stroke-width="2.2" />
+            <circle cx="10.5" cy="9.5" r="2.2" fill="currentColor" />
+          </svg>
+          <span class="brand-text">
+            <span class="brand-spac2">Spac2</span>
+            <strong class="brand-orbit">Orbit</strong>
+          </span>
+        </a>
+
+        <nav class="side-nav">
+          <button type="button" class="side-nav-item is-active" data-nav="feed">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1v-9.5Z"/></svg>
+            <span>Trang chủ</span>
+          </button>
+          <button type="button" class="side-nav-item" data-nav="explore">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+            <span>Khám phá</span>
+          </button>
+          <button type="button" class="side-nav-item" data-nav="notifications">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+            <span>Thông báo</span>
+            <span class="nav-badge" id="sideNotifBadge" hidden>0</span>
+          </button>
+          <button type="button" class="side-nav-item" data-nav="profile">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 20c0-4 3.6-7 8-7s8 3 8 7"/></svg>
+            <span>Hồ sơ</span>
+          </button>
+          <button type="button" class="side-nav-item" data-nav="account">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
+            <span>Tài khoản</span>
+          </button>
+        </nav>
+
+        <button type="button" class="btn-primary btn-compose-side" id="openComposeSideBtn">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+          <span>Đăng bài</span>
+        </button>
+
+        <div class="sidebar-user-card" id="sidebarUserCard"></div>
+      </div>
+    </aside>
+
+    <!-- Main Center Column -->
+    <main class="orbit-main" id="orbitMain">
+      <!-- Dynamic SPA views mount here instantaneously -->
+      <section id="view-feed" class="spa-view is-active" aria-label="Bảng tin"></section>
+      <section id="view-explore" class="spa-view" aria-label="Khám phá"></section>
+      <section id="view-notifications" class="spa-view" aria-label="Thông báo"></section>
+      <section id="view-profile" class="spa-view" aria-label="Hồ sơ"></section>
+      <section id="view-account" class="spa-view" aria-label="Tài khoản"></section>
+      <section id="view-post" class="spa-view" aria-label="Chi tiết bài viết"></section>
+    </main>
+
+    <!-- Desktop Right Sidebar -->
+    <aside class="desktop-rightbar" aria-label="Tìm kiếm và gợi ý">
+      <div class="desktop-rightbar-inner">
+        <div class="search-box">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+          <input type="search" id="rightSearchInput" placeholder="Tìm kiếm trên Orbit..." autocomplete="off" />
+        </div>
+
+        <div class="right-card" id="rightAuthCard"></div>
+
+        <div class="right-card">
+          <h3 class="right-card-title">Đang nổi bật trên Orbit</h3>
+          <div class="trend-list" id="trendList"></div>
+        </div>
+
+        <footer class="right-footer">
+          <a href="https://spac2.com/">Spac2 OS</a> · <a href="https://spac2.com/account/profile.html">Tài khoản Spac2</a> · <span>Orbit v1.0</span>
+        </footer>
+      </div>
+    </aside>
+
+    <!-- Mobile Bottom Navigation -->
+    <nav class="mobile-bottom-nav" id="mobileBottomNav" aria-label="Thanh điều hướng dưới">
+      <button type="button" class="bottom-nav-btn is-active" data-nav="feed" aria-label="Trang chủ">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1v-9.5Z"/></svg>
+      </button>
+      <button type="button" class="bottom-fab" id="openComposeMobileBtn" aria-label="Soạn bài mới">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+      </button>
+      <button type="button" class="bottom-nav-btn" data-nav="profile" aria-label="Hồ sơ">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 20c0-4 3.6-7 8-7s8 3 8 7"/></svg>
+      </button>
+    </nav>
+  </div>
+
+  <!-- Compose Modal / Fullscreen Sheet -->
+  <div class="modal-backdrop" id="composeModal" hidden aria-modal="true" role="dialog" aria-labelledby="composeModalTitle">
+    <div class="compose-sheet">
+      <header class="compose-header">
+        <button type="button" class="text-btn" id="composeCancelBtn">Hủy</button>
+        <h2 id="composeModalTitle" class="compose-title">Soạn bài</h2>
+        <button type="button" class="btn-primary btn-sm" id="composeSubmitBtn" disabled>Đăng</button>
+      </header>
+      <div class="compose-body">
+        <div class="compose-user-row">
+          <div class="avatar avatar-md" id="composeAvatar"></div>
+          <div class="compose-user-meta">
+            <strong id="composeDisplayName">Người dùng Spac2</strong>
+            <span id="composeHandle">@spac2</span>
+          </div>
+        </div>
+        <textarea id="composeTextarea" class="compose-textarea" placeholder="Có gì mới vậy?" rows="5" maxlength="500"></textarea>
+        <div id="composeMediaPreview" class="compose-media-preview" hidden></div>
+        <div class="compose-toolbar">
+          <div class="compose-tools-left">
+            <label class="icon-btn" title="Thêm ảnh" aria-label="Thêm ảnh">
+              <input type="file" id="composeImageInput" accept="image/*" hidden />
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="m21 16-5-5-6 6-3-3-4 4"/></svg>
+            </label>
+            <label class="icon-btn" title="Thêm video" aria-label="Thêm video">
+              <input type="file" id="composeVideoInput" accept="video/*" hidden />
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="2.5" y="6" width="14" height="12" rx="2.5"/><path d="m16.5 10 5-3v10l-5-3Z"/></svg>
+            </label>
+          </div>
+          <div class="compose-tools-right">
+            <span class="char-counter" id="composeCharCount">500</span>
+            <select id="composeVisibility" class="visibility-select" aria-label="Quyền riêng tư">
+              <option value="public">Công khai</option>
+              <option value="followers">Người theo dõi</option>
+              <option value="private">Chỉ mình tôi</option>
+            </select>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Generic Lightweight Modal (Edit Profile, Help, Blocked List) -->
+  <div class="modal-backdrop" id="genericModal" hidden aria-modal="true" role="dialog">
+    <div class="generic-sheet" id="genericModalContent"></div>
+  </div>
+
+  <!-- Toast Notification -->
+  <div class="orbit-toast" id="orbitToast" role="status" aria-live="polite" hidden></div>
+
+  <script src="js/main.js"></script>
+</body>
+
+</html>

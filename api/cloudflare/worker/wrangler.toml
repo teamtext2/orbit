@@ -1,0 +1,23 @@
+name = "spac2-orbit-worker"
+main = "worker.js"
+compatibility_date = "2024-11-01"
+
+[vars]
+ALLOWED_ORIGINS = "https://orbit.spac2.com,https://spac2.com,https://www.spac2.com,http://localhost:8000,http://127.0.0.1:8000,http://localhost:5500"
+R2_PUBLIC_URL = ""
+
+# Bind Cloudflare D1 Database
+# Run: npx wrangler d1 create spac2-orbit-db
+[[d1_databases]]
+binding = "DB"
+database_name = "spac2-orbit-db"
+database_id = "<YOUR_D1_DATABASE_ID>"
+
+# Bind Cloudflare R2 Bucket
+# Run: npx wrangler r2 bucket create spac2-orbit-media
+[[r2_buckets]]
+binding = "MEDIA_BUCKET"
+bucket_name = "spac2-orbit-media"
+
+# Secret (must match SPAC2_JWT_SECRET in /api/config.py):
+# Run: npx wrangler secret put SPAC2_JWT_SECRET
