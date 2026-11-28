@@ -59,6 +59,9 @@ async function ensureSchema(env) {
           id TEXT PRIMARY KEY,
           post_id TEXT NOT NULL,
           user_id INTEGER NOT NULL,
+          parent_id TEXT NOT NULL DEFAULT '',
+          reply_to_handle TEXT NOT NULL DEFAULT '',
+          reply_to_name TEXT NOT NULL DEFAULT '',
           content TEXT NOT NULL,
           created_at INTEGER NOT NULL,
           FOREIGN KEY (post_id) REFERENCES posts(id) ON DELETE CASCADE,
@@ -128,9 +131,92 @@ async function ensureSchema(env) {
           FOREIGN KEY (actor_id) REFERENCES users(id) ON DELETE CASCADE
         )`,
         `CREATE INDEX IF NOT EXISTS idx_notifications_user_unread ON notifications(user_id, is_read, created_at DESC)`,
+
+        // 9. Web Push Subscriptions (iOS, Android, Desktop)
+        `CREATE TABLE IF NOT EXISTS push_subscriptions (
+          id TEXT PRIMARY KEY,
+          user_id INTEGER NOT NULL,
+          endpoint TEXT NOT NULL UNIQUE,
+          p256dh TEXT NOT NULL,
+          auth TEXT NOT NULL,
+          user_agent TEXT DEFAULT '',
+          created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL,
+          FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+        )`,
+        `CREATE INDEX IF NOT EXISTS idx_push_user ON push_subscriptions(user_id)`,
+
+        // 10. App Settings (VAPID fallback keys)
+        `CREATE TABLE IF NOT EXISTS app_settings (
+          key TEXT PRIMARY KEY,
+          value TEXT NOT NULL
+        )`,
+
+        // 11. Post Impressions (deduplicated viewport views for For You ranking)
+        `CREATE TABLE IF NOT EXISTS post_impressions (
+          post_id TEXT NOT NULL,
+          viewer_key TEXT NOT NULL,
+          created_at INTEGER NOT NULL,
+          PRIMARY KEY (post_id, viewer_key),
+          FOREIGN KEY (post_id) REFERENCES posts(id) ON DELETE CASCADE
+        )`,
+        `CREATE INDEX IF NOT EXISTS idx_impressions_post ON post_impressions(post_id)`,
+
+        // 12. Hidden Posts (explicit negative feedback)
+        `CREATE TABLE IF NOT EXISTS hidden_posts (
+          user_id INTEGER NOT NULL,
+          post_id TEXT NOT NULL,
+          created_at INTEGER NOT NULL,
+          PRIMARY KEY (user_id, post_id),
+          FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+          FOREIGN KEY (post_id) REFERENCES posts(id) ON DELETE CASCADE
+        )`,
+        `CREATE INDEX IF NOT EXISTS idx_hidden_user ON hidden_posts(user_id)`,
+
+        // 13. Orbit User Profiles (per-user Orbit customizations overriding Spac2 defaults; handle stays immutable)
+        `CREATE TABLE IF NOT EXISTS orbit_user_profiles (
+          user_id INTEGER PRIMARY KEY,
+          display_name TEXT NOT NULL DEFAULT '',
+          avatar_url TEXT NOT NULL DEFAULT '',
+          banner_url TEXT NOT NULL DEFAULT '',
+          bio TEXT NOT NULL DEFAULT '',
+          updated_at INTEGER NOT NULL,
+          FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+        )`,
+
+        // 14. Post Reports (User reports reviewed in /hero/ admin)
+        `CREATE TABLE IF NOT EXISTS post_reports (
+          id TEXT PRIMARY KEY,
+          post_id TEXT NOT NULL,
+          reporter_id INTEGER NOT NULL,
+          reason TEXT NOT NULL DEFAULT '',
+          details TEXT NOT NULL DEFAULT '',
+          status TEXT NOT NULL DEFAULT 'pending',
+          reviewed_by INTEGER DEFAULT NULL,
+          reviewed_at INTEGER DEFAULT NULL,
+          created_at INTEGER NOT NULL,
+          FOREIGN KEY (post_id) REFERENCES posts(id) ON DELETE CASCADE,
+          FOREIGN KEY (reporter_id) REFERENCES users(id) ON DELETE CASCADE
+        )`,
+        `CREATE UNIQUE INDEX IF NOT EXISTS idx_reports_unique ON post_reports(post_id, reporter_id)`,
+        `CREATE INDEX IF NOT EXISTS idx_reports_status ON post_reports(status, created_at DESC)`,
       ];
 
       await env.DB.batch(statements.map((sql) => env.DB.prepare(sql)));
+
+      // Safe column migrations for existing D1 databases (must run BEFORE indexing new columns)
+      const migrations = [
+        `ALTER TABLE comments ADD COLUMN parent_id TEXT NOT NULL DEFAULT ''`,
+        `ALTER TABLE comments ADD COLUMN reply_to_handle TEXT NOT NULL DEFAULT ''`,
+        `ALTER TABLE comments ADD COLUMN reply_to_name TEXT NOT NULL DEFAULT ''`,
+      ];
+      for (const sql of migrations) {
+        await env.DB.prepare(sql).run().catch(() => null);
+      }
+
+      await env.DB.prepare(
+        `CREATE INDEX IF NOT EXISTS idx_comments_parent ON comments(parent_id, created_at ASC)`
+      ).run();
     })().catch((err) => {
       schemaReadyPromise = null;
       throw err;
@@ -157,7 +243,7 @@ export default {
       // Auto-create D1 tables & indexes once per isolate if not yet initialized
       await ensureSchema(env);
 
-      if (url.pathname === '/api/health') {
+      if (url.pathname === '/' || url.pathname === '/api/health') {
         return json({ status: 'ok', service: 'spac2-orbit-worker', db_ready: true, ts: Date.now() }, 200, corsHeaders);
       }
 
@@ -184,23 +270,37 @@ export default {
         return await handleMediaUpload(request, url, env, currentUser, corsHeaders);
       }
 
-      // Feed
+      // Feed (10 posts per page by default)
       if (url.pathname === '/api/feed' && request.method === 'GET') {
         const tab = url.searchParams.get('tab') || 'latest';
-        const limit = Math.min(50, Math.max(1, Number(url.searchParams.get('limit') || 25)));
+        const limit = Math.min(50, Math.max(1, Number(url.searchParams.get('limit') || 10)));
         const offset = Math.max(0, Number(url.searchParams.get('offset') || 0));
         return await handleGetFeed(env, currentUser, tab, limit, offset, corsHeaders);
+      }
+
+      // Realtime Delta Sync (new posts, new comments on active post, new notifications)
+      if (url.pathname === '/api/realtime' && request.method === 'GET') {
+        const since = Math.max(0, Number(url.searchParams.get('since') || 0));
+        const postId = (url.searchParams.get('post_id') || '').trim();
+        const tab = url.searchParams.get('tab') || 'latest';
+        return await handleRealtimeSync(env, currentUser, since, postId, tab, corsHeaders);
+      }
+
+      // Impression Event Tracking
+      if (url.pathname === '/api/events/impression' && request.method === 'POST') {
+        const body = await request.json().catch(() => ({}));
+        return await handleTrackImpressions(request, env, currentUser, body, corsHeaders);
       }
 
       // Create Post
       if (url.pathname === '/api/posts' && request.method === 'POST') {
         if (!currentUser) return json({ error: 'Unauthorized' }, 401, corsHeaders);
         const body = await request.json().catch(() => ({}));
-        return await handleCreatePost(env, currentUser, body, corsHeaders);
+        return await handleCreatePost(env, currentUser, body, corsHeaders, ctx);
       }
 
-      // Post Detail / Delete / Like / Repost / Comments
-      const postMatch = url.pathname.match(/^\/api\/posts\/([^/]+)(?:\/(like|repost|comments))?$/);
+      // Post Detail / Delete / Like / Repost / Hide / Report / Comments
+      const postMatch = url.pathname.match(/^\/api\/posts\/([^/]+)(?:\/(like|repost|hide|report|comments))?$/);
       if (postMatch) {
         const postId = decodeURIComponent(postMatch[1]);
         const subAction = postMatch[2];
@@ -214,16 +314,28 @@ export default {
         }
         if (subAction === 'like' && request.method === 'POST') {
           if (!currentUser) return json({ error: 'Unauthorized' }, 401, corsHeaders);
-          return await handleToggleLike(env, currentUser, postId, corsHeaders);
+          return await handleToggleLike(env, currentUser, postId, corsHeaders, ctx);
         }
         if (subAction === 'repost' && request.method === 'POST') {
           if (!currentUser) return json({ error: 'Unauthorized' }, 401, corsHeaders);
           return await handleToggleRepost(env, currentUser, postId, corsHeaders);
         }
+        if (subAction === 'hide' && request.method === 'POST') {
+          if (!currentUser) return json({ error: 'Unauthorized' }, 401, corsHeaders);
+          await env.DB.prepare(
+            `INSERT OR IGNORE INTO hidden_posts (user_id, post_id, created_at) VALUES (?, ?, ?)`
+          ).bind(currentUser.id, postId, Date.now()).run();
+          return json({ hidden: true }, 200, corsHeaders);
+        }
+        if (subAction === 'report' && request.method === 'POST') {
+          if (!currentUser) return json({ error: 'Unauthorized' }, 401, corsHeaders);
+          const body = await request.json().catch(() => ({}));
+          return await handleReportPost(env, currentUser, postId, body, corsHeaders);
+        }
         if (subAction === 'comments' && request.method === 'POST') {
           if (!currentUser) return json({ error: 'Unauthorized' }, 401, corsHeaders);
           const body = await request.json().catch(() => ({}));
-          return await handleAddComment(env, currentUser, postId, body, corsHeaders);
+          return await handleAddComment(env, currentUser, postId, body, corsHeaders, ctx);
         }
       }
 
@@ -244,19 +356,45 @@ export default {
         return json({ blocks: rows.results || [] }, 200, corsHeaders);
       }
 
+      if (url.pathname === '/api/users/search' && request.method === 'GET') {
+        const q = (url.searchParams.get('q') || '').trim().toLowerCase();
+        const likeQ = `%${q}%`;
+        const rows = q
+          ? await env.DB.prepare(
+              `SELECT u.handle,
+                      COALESCE(NULLIF(op.display_name, ''), u.name) AS name,
+                      COALESCE(NULLIF(op.avatar_url, ''), u.avatar_url) AS avatar_url
+               FROM users u
+               LEFT JOIN orbit_user_profiles op ON op.user_id = u.id
+               WHERE u.handle LIKE ? OR u.name LIKE ? OR op.display_name LIKE ?
+               ORDER BY u.followers_count DESC, u.created_at DESC LIMIT 8`
+            ).bind(likeQ, likeQ, likeQ).all()
+          : await env.DB.prepare(
+              `SELECT u.handle,
+                      COALESCE(NULLIF(op.display_name, ''), u.name) AS name,
+                      COALESCE(NULLIF(op.avatar_url, ''), u.avatar_url) AS avatar_url
+               FROM users u
+               LEFT JOIN orbit_user_profiles op ON op.user_id = u.id
+               ORDER BY u.followers_count DESC, u.created_at DESC LIMIT 8`
+            ).all();
+        return json({ users: rows.results || [] }, 200, corsHeaders);
+      }
+
       const userMatch = url.pathname.match(/^\/api\/users\/([^/]+)(?:\/(follow|block|followers|following))?$/);
       if (userMatch) {
         const handle = decodeURIComponent(userMatch[1]).toLowerCase();
         const action = userMatch[2];
         if (!action && request.method === 'GET') {
-          return await handleGetUserProfile(env, currentUser, handle, corsHeaders);
+          const limit = Math.min(50, Math.max(1, Number(url.searchParams.get('limit') || 20)));
+          const offset = Math.max(0, Number(url.searchParams.get('offset') || 0));
+          return await handleGetUserProfile(env, currentUser, handle, limit, offset, corsHeaders);
         }
         if ((action === 'followers' || action === 'following') && request.method === 'GET') {
           return await handleGetUserFollows(env, currentUser, handle, action, corsHeaders);
         }
         if (action === 'follow' && request.method === 'POST') {
           if (!currentUser) return json({ error: 'Unauthorized' }, 401, corsHeaders);
-          return await handleToggleFollow(env, currentUser, handle, corsHeaders);
+          return await handleToggleFollow(env, currentUser, handle, corsHeaders, ctx);
         }
         if (action === 'block' && request.method === 'POST') {
           if (!currentUser) return json({ error: 'Unauthorized' }, 401, corsHeaders);
@@ -264,15 +402,21 @@ export default {
         }
       }
 
-      // Notifications
+      // Notifications (keep latest 10 & prune once per day if > 10)
       if (url.pathname === '/api/notifications' && request.method === 'GET') {
         if (!currentUser) return json({ error: 'Unauthorized' }, 401, corsHeaders);
+        if (ctx && typeof ctx.waitUntil === 'function') {
+          ctx.waitUntil(pruneNotificationsDaily(env, currentUser.id));
+        }
         const rows = await env.DB.prepare(
-          `SELECT n.*, u.handle AS actor_handle, u.name AS actor_name, u.avatar_url AS actor_avatar
+          `SELECT n.*, u.handle AS actor_handle,
+                  COALESCE(NULLIF(op.display_name, ''), u.name) AS actor_name,
+                  COALESCE(NULLIF(op.avatar_url, ''), u.avatar_url) AS actor_avatar
            FROM notifications n
            JOIN users u ON u.id = n.actor_id
+           LEFT JOIN orbit_user_profiles op ON op.user_id = u.id
            WHERE n.user_id = ?
-           ORDER BY n.created_at DESC LIMIT 50`
+           ORDER BY n.created_at DESC LIMIT 10`
         ).bind(currentUser.id).all();
         return json({ notifications: rows.results || [] }, 200, corsHeaders);
       }
@@ -281,7 +425,33 @@ export default {
         if (!currentUser) return json({ error: 'Unauthorized' }, 401, corsHeaders);
         await env.DB.prepare(`UPDATE notifications SET is_read = 1 WHERE user_id = ? AND is_read = 0`)
           .bind(currentUser.id).run();
+        if (ctx && typeof ctx.waitUntil === 'function') {
+          ctx.waitUntil(pruneNotificationsDaily(env, currentUser.id));
+        }
         return json({ status: 'ok' }, 200, corsHeaders);
+      }
+
+      // Web Push Routes (iOS / Android / Desktop)
+      if (url.pathname === '/api/push/vapid-public-key' && request.method === 'GET') {
+        const vapid = await getOrCreateVapidKeys(env);
+        return json({ publicKey: vapid.publicKey }, 200, corsHeaders);
+      }
+
+      if (url.pathname === '/api/push/subscribe' && request.method === 'POST') {
+        if (!currentUser) return json({ error: 'Unauthorized' }, 401, corsHeaders);
+        const body = await request.json().catch(() => ({}));
+        return await handlePushSubscribe(request, env, currentUser, body, corsHeaders);
+      }
+
+      if (url.pathname === '/api/push/unsubscribe' && request.method === 'POST') {
+        if (!currentUser) return json({ error: 'Unauthorized' }, 401, corsHeaders);
+        const body = await request.json().catch(() => ({}));
+        const endpoint = String(body.endpoint || '').trim();
+        if (endpoint) {
+          await env.DB.prepare(`DELETE FROM push_subscriptions WHERE endpoint = ? AND user_id = ?`)
+            .bind(endpoint, currentUser.id).run();
+        }
+        return json({ status: 'unsubscribed' }, 200, corsHeaders);
       }
 
       // Trending Hashtags
@@ -326,15 +496,49 @@ export default {
         const viewerId = currentUser ? currentUser.id : -1;
         const likeQ = `%${q}%`;
         const rows = await env.DB.prepare(
-          `SELECT p.*, u.handle, u.name, u.avatar_url, u.bio,
+          `SELECT p.*, u.handle,
+                  COALESCE(NULLIF(op.display_name, ''), u.name) AS name,
+                  COALESCE(NULLIF(op.avatar_url, ''), u.avatar_url) AS avatar_url,
+                  COALESCE(NULLIF(op.bio, ''), u.bio) AS bio,
                   EXISTS(SELECT 1 FROM likes l WHERE l.post_id = p.id AND l.user_id = ?) AS liked_by_me,
                   EXISTS(SELECT 1 FROM reposts r WHERE r.post_id = p.id AND r.user_id = ?) AS reposted_by_me
            FROM posts p
            JOIN users u ON u.id = p.user_id
-           WHERE p.visibility = 'public' AND (p.content LIKE ? OR u.handle LIKE ? OR u.name LIKE ?)
+           LEFT JOIN orbit_user_profiles op ON op.user_id = u.id
+           WHERE p.visibility = 'public'
+             AND (p.content LIKE ? OR u.handle LIKE ? OR u.name LIKE ? OR op.display_name LIKE ?)
            ORDER BY p.created_at DESC LIMIT 30`
-        ).bind(viewerId, viewerId, likeQ, likeQ, likeQ).all();
+        ).bind(viewerId, viewerId, likeQ, likeQ, likeQ, likeQ).all();
         return json({ posts: mapPostRows(rows.results || []) }, 200, corsHeaders);
+      }
+
+      // Admin Routes (/hero/)
+      if (url.pathname.startsWith('/api/admin/')) {
+        if (!isAdminAuthorized(request, env, currentUser)) {
+          return json({ error: 'Admin access denied' }, 403, corsHeaders);
+        }
+        if (url.pathname === '/api/admin/stats' && request.method === 'GET') {
+          return await handleAdminStats(env, corsHeaders);
+        }
+        if (url.pathname === '/api/admin/posts' && request.method === 'GET') {
+          const q = (url.searchParams.get('q') || '').trim();
+          const limit = Math.min(100, Math.max(1, Number(url.searchParams.get('limit') || 30)));
+          const offset = Math.max(0, Number(url.searchParams.get('offset') || 0));
+          return await handleAdminListPosts(env, q, limit, offset, corsHeaders);
+        }
+        const adminPostMatch = url.pathname.match(/^\/api\/admin\/posts\/([^/]+)$/);
+        if (adminPostMatch && request.method === 'DELETE') {
+          return await handleAdminDeletePost(env, decodeURIComponent(adminPostMatch[1]), corsHeaders);
+        }
+        if (url.pathname === '/api/admin/reports' && request.method === 'GET') {
+          const status = url.searchParams.get('status') || 'pending';
+          return await handleAdminListReports(env, status, corsHeaders);
+        }
+        const adminReportMatch = url.pathname.match(/^\/api\/admin\/reports\/([^/]+)\/resolve$/);
+        if (adminReportMatch && request.method === 'POST') {
+          const body = await request.json().catch(() => ({}));
+          return await handleAdminResolveReport(env, currentUser, decodeURIComponent(adminReportMatch[1]), body, corsHeaders);
+        }
       }
 
       return json({ error: 'Not Found' }, 404, corsHeaders);
@@ -354,7 +558,7 @@ function buildCorsHeaders(request, env) {
   return {
     'Access-Control-Allow-Origin': allowOrigin,
     'Access-Control-Allow-Methods': 'GET, POST, PATCH, DELETE, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Admin-Key',
     'Access-Control-Max-Age': '86400',
   };
 }
@@ -362,7 +566,11 @@ function buildCorsHeaders(request, env) {
 function json(data, status = 200, extraHeaders = {}) {
   return new Response(JSON.stringify(data), {
     status,
-    headers: { 'Content-Type': 'application/json; charset=utf-8', ...extraHeaders },
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      'X-Robots-Tag': 'noindex, nofollow',
+      ...extraHeaders,
+    },
   });
 }
 
@@ -421,6 +629,21 @@ function b64UrlDecodeStr(str) {
 // ============================================================================
 // Auto-Sync & Index Spac2 User in D1
 // ============================================================================
+async function mergeOrbitProfile(env, user) {
+  if (!user) return null;
+  const custom = await env.DB.prepare(
+    `SELECT display_name, avatar_url, banner_url, bio FROM orbit_user_profiles WHERE user_id = ? LIMIT 1`
+  ).bind(user.id).first();
+  if (!custom) return user;
+  return {
+    ...user,
+    name: custom.display_name || user.name,
+    avatar_url: custom.avatar_url || user.avatar_url,
+    banner_url: custom.banner_url || user.banner_url,
+    bio: custom.bio !== '' ? custom.bio : user.bio,
+  };
+}
+
 async function ensureOrbitUser(jwtPayload, env, profileHint = null) {
   const spac2UserId = Number(jwtPayload.user_id || 0);
   const email = (jwtPayload.email || (profileHint && profileHint.email) || '').trim().toLowerCase();
@@ -447,9 +670,9 @@ async function ensureOrbitUser(jwtPayload, env, profileHint = null) {
       await env.DB.prepare(
         `UPDATE users SET handle = ?, name = ?, avatar_url = ?, bio = ?, updated_at = ? WHERE id = ?`
       ).bind(exactUsername, nextName, nextAvatar, nextBio, now, existing.id).run();
-      return { ...existing, handle: exactUsername, name: nextName, avatar_url: nextAvatar, bio: nextBio };
+      return await mergeOrbitProfile(env, { ...existing, handle: exactUsername, name: nextName, avatar_url: nextAvatar, bio: nextBio });
     }
-    return existing;
+    return await mergeOrbitProfile(env, existing);
   }
 
   await env.DB.prepare(
@@ -457,7 +680,8 @@ async function ensureOrbitUser(jwtPayload, env, profileHint = null) {
      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
   ).bind(spac2UserId || null, exactUsername, email || null, displayName, avatarUrl, bio, now, now).run();
 
-  return env.DB.prepare(`SELECT * FROM users WHERE handle = ? LIMIT 1`).bind(exactUsername).first();
+  const created = await env.DB.prepare(`SELECT * FROM users WHERE handle = ? LIMIT 1`).bind(exactUsername).first();
+  return await mergeOrbitProfile(env, created);
 }
 
 // ============================================================================
@@ -475,8 +699,10 @@ async function handleMediaUpload(request, url, env, currentUser, corsHeaders) {
     return json({ error: 'File too large (max 15MB)' }, 413, corsHeaders);
   }
 
+  const rawFolder = String(formData.get('folder') || 'orbit').trim().toLowerCase();
+  const folder = rawFolder === 'avatar' ? 'avatar' : rawFolder === 'banner' ? 'banner' : 'orbit';
   const ext = (file.name && file.name.split('.').pop()) || 'bin';
-  const key = `orbit/${currentUser.id}/${Date.now()}-${crypto.randomUUID().slice(0, 8)}.${ext}`;
+  const key = `${folder}/${currentUser.id}/${Date.now()}-${crypto.randomUUID().slice(0, 8)}.${ext}`;
 
   await env.MEDIA_BUCKET.put(key, file.stream(), {
     httpMetadata: { contentType: file.type || 'application/octet-stream' },
@@ -497,6 +723,7 @@ async function handleServeMedia(key, env) {
   obj.writeHttpMetadata(headers);
   headers.set('etag', obj.httpEtag);
   headers.set('Cache-Control', 'public, max-age=31536000, immutable');
+  headers.set('X-Robots-Tag', 'noindex, noimageindex, noarchive');
   return new Response(obj.body, { headers });
 }
 
@@ -547,43 +774,335 @@ function mapPostRows(rows) {
 
 async function handleGetFeed(env, currentUser, tab, limit, offset, corsHeaders) {
   const viewerId = currentUser ? currentUser.id : -1;
+
+  if (tab === 'foryou') {
+    return await handleGetForYouFeed(env, currentUser, limit, offset, corsHeaders);
+  }
+
   let sql;
   let params;
+  const fetchLimit = limit + 1;
 
   if (tab === 'following' && currentUser) {
     sql = `
-      SELECT p.*, u.handle, u.name, u.avatar_url, u.bio,
+      SELECT p.*, u.handle,
+             COALESCE(NULLIF(op.display_name, ''), u.name) AS name,
+             COALESCE(NULLIF(op.avatar_url, ''), u.avatar_url) AS avatar_url,
+             COALESCE(NULLIF(op.bio, ''), u.bio) AS bio,
              EXISTS(SELECT 1 FROM likes l WHERE l.post_id = p.id AND l.user_id = ?) AS liked_by_me,
              EXISTS(SELECT 1 FROM reposts r WHERE r.post_id = p.id AND r.user_id = ?) AS reposted_by_me
       FROM posts p
       JOIN users u ON u.id = p.user_id
+      LEFT JOIN orbit_user_profiles op ON op.user_id = u.id
       WHERE (p.user_id = ? OR p.user_id IN (SELECT following_id FROM follows WHERE follower_id = ?))
         AND p.user_id NOT IN (SELECT blocked_id FROM blocks WHERE blocker_id = ?)
+        AND p.id NOT IN (SELECT post_id FROM hidden_posts WHERE user_id = ?)
         AND p.visibility IN ('public', 'followers')
       ORDER BY p.created_at DESC
       LIMIT ? OFFSET ?
     `;
-    params = [viewerId, viewerId, viewerId, viewerId, viewerId, limit, offset];
+    params = [viewerId, viewerId, viewerId, viewerId, viewerId, viewerId, fetchLimit, offset];
   } else {
     sql = `
-      SELECT p.*, u.handle, u.name, u.avatar_url, u.bio,
+      SELECT p.*, u.handle,
+             COALESCE(NULLIF(op.display_name, ''), u.name) AS name,
+             COALESCE(NULLIF(op.avatar_url, ''), u.avatar_url) AS avatar_url,
+             COALESCE(NULLIF(op.bio, ''), u.bio) AS bio,
              EXISTS(SELECT 1 FROM likes l WHERE l.post_id = p.id AND l.user_id = ?) AS liked_by_me,
              EXISTS(SELECT 1 FROM reposts r WHERE r.post_id = p.id AND r.user_id = ?) AS reposted_by_me
       FROM posts p
       JOIN users u ON u.id = p.user_id
+      LEFT JOIN orbit_user_profiles op ON op.user_id = u.id
       WHERE p.visibility = 'public'
         AND p.user_id NOT IN (SELECT blocked_id FROM blocks WHERE blocker_id = ?)
+        AND p.id NOT IN (SELECT post_id FROM hidden_posts WHERE user_id = ?)
       ORDER BY p.created_at DESC
       LIMIT ? OFFSET ?
     `;
-    params = [viewerId, viewerId, viewerId, limit, offset];
+    params = [viewerId, viewerId, viewerId, viewerId, fetchLimit, offset];
   }
 
   const rows = await env.DB.prepare(sql).bind(...params).all();
-  return json({ posts: mapPostRows(rows.results || []) }, 200, corsHeaders);
+  const results = rows.results || [];
+  const hasMore = results.length > limit;
+  return json({ posts: mapPostRows(results.slice(0, limit)), has_more: hasMore }, 200, corsHeaders);
 }
 
-async function handleCreatePost(env, currentUser, body, corsHeaders) {
+async function handleGetForYouFeed(env, currentUser, limit, offset, corsHeaders) {
+  const viewerId = currentUser ? currentUser.id : -1;
+  const now = Date.now();
+  const thirtyDaysAgo = now - 30 * 24 * 3600 * 1000;
+
+  // 1. Fetch candidate pool excluding blocked users & hidden posts
+  const candidatesRes = await env.DB.prepare(
+    `SELECT p.*, u.handle,
+            COALESCE(NULLIF(op.display_name, ''), u.name) AS name,
+            COALESCE(NULLIF(op.avatar_url, ''), u.avatar_url) AS avatar_url,
+            COALESCE(NULLIF(op.bio, ''), u.bio) AS bio,
+            EXISTS(SELECT 1 FROM likes l WHERE l.post_id = p.id AND l.user_id = ?) AS liked_by_me,
+            EXISTS(SELECT 1 FROM reposts r WHERE r.post_id = p.id AND r.user_id = ?) AS reposted_by_me,
+            (SELECT COUNT(*) FROM post_impressions pi WHERE pi.post_id = p.id) AS impressions_count
+     FROM posts p
+     JOIN users u ON u.id = p.user_id
+     LEFT JOIN orbit_user_profiles op ON op.user_id = u.id
+     WHERE (
+       p.visibility = 'public'
+       OR (p.visibility = 'followers' AND (? > 0) AND (p.user_id = ? OR p.user_id IN (SELECT following_id FROM follows WHERE follower_id = ?)))
+     )
+       AND p.user_id NOT IN (SELECT blocked_id FROM blocks WHERE blocker_id = ?)
+       AND p.id NOT IN (SELECT post_id FROM hidden_posts WHERE user_id = ?)
+     ORDER BY p.created_at DESC
+     LIMIT 150`
+  ).bind(viewerId, viewerId, viewerId, viewerId, viewerId, viewerId, viewerId).all();
+
+  const candidates = candidatesRes.results || [];
+  if (!candidates.length) {
+    return json({ posts: [], has_more: false }, 200, corsHeaders);
+  }
+
+  // 2. Relationship signals: following (1.0) & active reply/repost in last 30 days (0.5)
+  const followingIds = new Set();
+  const interacted30dIds = new Set();
+
+  if (currentUser) {
+    const [followRows, interactRows] = await Promise.all([
+      env.DB.prepare(`SELECT following_id FROM follows WHERE follower_id = ?`).bind(currentUser.id).all(),
+      env.DB.prepare(
+        `SELECT DISTINCT p.user_id AS author_id
+         FROM comments c JOIN posts p ON p.id = c.post_id
+         WHERE c.user_id = ? AND c.created_at >= ?
+         UNION
+         SELECT DISTINCT p.user_id AS author_id
+         FROM reposts r JOIN posts p ON p.id = r.post_id
+         WHERE r.user_id = ? AND r.created_at >= ?`
+      ).bind(currentUser.id, thirtyDaysAgo, currentUser.id, thirtyDaysAgo).all(),
+    ]);
+    (followRows.results || []).forEach((r) => followingIds.add(r.following_id));
+    (interactRows.results || []).forEach((r) => interacted30dIds.add(r.author_id));
+  }
+
+  // 3. Unique engaged users per candidate post
+  const postIds = candidates.map((c) => c.id);
+  const placeholders = postIds.map(() => '?').join(',');
+  const engagedRes = await env.DB.prepare(
+    `SELECT post_id, COUNT(DISTINCT user_id) AS engaged_users FROM (
+       SELECT post_id, user_id FROM likes WHERE post_id IN (${placeholders})
+       UNION ALL
+       SELECT post_id, user_id FROM comments WHERE post_id IN (${placeholders})
+       UNION ALL
+       SELECT post_id, user_id FROM reposts WHERE post_id IN (${placeholders})
+     ) GROUP BY post_id`
+  ).bind(...postIds, ...postIds, ...postIds).all();
+
+  const engagedMap = new Map();
+  let totalEngaged = 0;
+  let totalImpressions = 0;
+  for (const row of engagedRes.results || []) {
+    engagedMap.set(row.post_id, row.engaged_users || 0);
+    totalEngaged += row.engaged_users || 0;
+  }
+  for (const c of candidates) {
+    totalImpressions += c.impressions_count || 0;
+  }
+  const orbitAvgRate = totalImpressions > 0 ? Math.min(1, totalEngaged / totalImpressions) : 0.05;
+
+  // 4. Compute raw smoothed engagement rates for percentile ranking
+  const enriched = candidates.map((c) => {
+    const ageHours = Math.max(0, (now - Number(c.created_at)) / 3600000);
+    const recency = Math.pow(2, -ageHours / 12);
+    const relationship = followingIds.has(c.user_id)
+      ? 1.0
+      : interacted30dIds.has(c.user_id)
+      ? 0.5
+      : 0.0;
+    const impressions = c.impressions_count || 0;
+    const engaged = engagedMap.get(c.id) || 0;
+    const smoothedRate = (engaged + 20 * orbitAvgRate) / (impressions + 20);
+    return { row: c, ageHours, impressions, recency, relationship, smoothedRate };
+  });
+
+  // Convert smoothedRate to percentile rank (0..1)
+  const sortedRates = [...enriched].sort((a, b) => a.smoothedRate - b.smoothedRate);
+  const n = sortedRates.length;
+  for (let i = 0; i < n; i++) {
+    sortedRates[i].feedback = n === 1 ? 0.5 : i / (n - 1);
+  }
+
+  // Final score = 0.50 * recency + 0.30 * relationship + 0.20 * feedback
+  for (const item of enriched) {
+    item.score = 0.50 * item.recency + 0.30 * item.relationship + 0.20 * item.feedback;
+  }
+
+  // Sort main pool & exploration pool (new, low-impression posts from unknown authors)
+  const mainPool = [...enriched].sort((a, b) => b.score - a.score);
+  const explorePool = [...enriched]
+    .filter((item) => item.relationship === 0 && item.ageHours <= 72 && item.impressions < 25)
+    .sort((a, b) => a.impressions - b.impressions || b.recency - a.recency);
+
+  // Build ordered list: 2 exploration slots per 20 posts + avoid consecutive same-author posts
+  const ordered = [];
+  const usedIds = new Set();
+  const exploreSlots = new Set([5, 14]); // 2 slots per 20-post block
+
+  const pickNextFromPool = (pool, lastAuthorId) => {
+    let fallback = null;
+    for (const item of pool) {
+      if (usedIds.has(item.row.id)) continue;
+      if (item.row.user_id !== lastAuthorId) return item;
+      if (!fallback) fallback = item;
+    }
+    return fallback;
+  };
+
+  while (ordered.length < candidates.length) {
+    const posInBlock = ordered.length % 20;
+    const lastAuthorId = ordered.length ? ordered[ordered.length - 1].user_id : -1;
+    let picked = null;
+    if (exploreSlots.has(posInBlock)) {
+      picked = pickNextFromPool(explorePool, lastAuthorId);
+    }
+    if (!picked) {
+      picked = pickNextFromPool(mainPool, lastAuthorId);
+    }
+    if (!picked) break;
+    usedIds.add(picked.row.id);
+    ordered.push(picked.row);
+  }
+
+  const pageRows = ordered.slice(offset, offset + limit);
+  const hasMore = offset + limit < ordered.length;
+  return json({ posts: mapPostRows(pageRows), has_more: hasMore }, 200, corsHeaders);
+}
+
+async function handleTrackImpressions(request, env, currentUser, body, corsHeaders) {
+  const postIds = Array.isArray(body.post_ids)
+    ? body.post_ids.map((id) => String(id || '').trim()).filter(Boolean).slice(0, 30)
+    : [];
+  if (!postIds.length) return json({ recorded: 0 }, 200, corsHeaders);
+
+  const ip = request.headers.get('CF-Connecting-IP') || 'anon';
+  const viewerKey = currentUser ? `u:${currentUser.id}` : `ip:${ip}`;
+  const now = Date.now();
+
+  await env.DB.batch(
+    postIds.map((pid) =>
+      env.DB.prepare(
+        `INSERT OR IGNORE INTO post_impressions (post_id, viewer_key, created_at)
+         SELECT id, ?, ? FROM posts WHERE id = ?`
+      ).bind(viewerKey, now, pid)
+    )
+  );
+  return json({ recorded: postIds.length }, 200, corsHeaders);
+}
+
+async function handleRealtimeSync(env, currentUser, since, postId, tab, corsHeaders) {
+  const viewerId = currentUser ? currentUser.id : -1;
+  const serverTs = Date.now();
+  const safeSince = since > 0 ? since : serverTs - 10000;
+
+  let newPostsSql;
+  let newPostsParams;
+  if (tab === 'following' && currentUser) {
+    newPostsSql = `
+      SELECT p.*, u.handle,
+             COALESCE(NULLIF(op.display_name, ''), u.name) AS name,
+             COALESCE(NULLIF(op.avatar_url, ''), u.avatar_url) AS avatar_url,
+             COALESCE(NULLIF(op.bio, ''), u.bio) AS bio,
+             EXISTS(SELECT 1 FROM likes l WHERE l.post_id = p.id AND l.user_id = ?) AS liked_by_me,
+             EXISTS(SELECT 1 FROM reposts r WHERE r.post_id = p.id AND r.user_id = ?) AS reposted_by_me
+      FROM posts p
+      JOIN users u ON u.id = p.user_id
+      LEFT JOIN orbit_user_profiles op ON op.user_id = u.id
+      WHERE p.created_at > ?
+        AND (p.user_id = ? OR p.user_id IN (SELECT following_id FROM follows WHERE follower_id = ?))
+        AND p.user_id NOT IN (SELECT blocked_id FROM blocks WHERE blocker_id = ?)
+        AND p.id NOT IN (SELECT post_id FROM hidden_posts WHERE user_id = ?)
+        AND p.visibility IN ('public', 'followers')
+      ORDER BY p.created_at DESC LIMIT 20
+    `;
+    newPostsParams = [viewerId, viewerId, safeSince, viewerId, viewerId, viewerId, viewerId];
+  } else {
+    newPostsSql = `
+      SELECT p.*, u.handle,
+             COALESCE(NULLIF(op.display_name, ''), u.name) AS name,
+             COALESCE(NULLIF(op.avatar_url, ''), u.avatar_url) AS avatar_url,
+             COALESCE(NULLIF(op.bio, ''), u.bio) AS bio,
+             EXISTS(SELECT 1 FROM likes l WHERE l.post_id = p.id AND l.user_id = ?) AS liked_by_me,
+             EXISTS(SELECT 1 FROM reposts r WHERE r.post_id = p.id AND r.user_id = ?) AS reposted_by_me
+      FROM posts p
+      JOIN users u ON u.id = p.user_id
+      LEFT JOIN orbit_user_profiles op ON op.user_id = u.id
+      WHERE p.created_at > ?
+        AND p.visibility = 'public'
+        AND p.user_id NOT IN (SELECT blocked_id FROM blocks WHERE blocker_id = ?)
+        AND p.id NOT IN (SELECT post_id FROM hidden_posts WHERE user_id = ?)
+      ORDER BY p.created_at DESC LIMIT 20
+    `;
+    newPostsParams = [viewerId, viewerId, safeSince, viewerId, viewerId];
+  }
+
+  const promises = [
+    env.DB.prepare(newPostsSql).bind(...newPostsParams).all(),
+  ];
+
+  if (postId) {
+    promises.push(
+      env.DB.prepare(
+        `SELECT c.id, c.post_id, c.parent_id, c.reply_to_handle, c.reply_to_name, c.content, c.created_at,
+                u.handle,
+                COALESCE(NULLIF(op.display_name, ''), u.name) AS name,
+                COALESCE(NULLIF(op.avatar_url, ''), u.avatar_url) AS avatar_url
+         FROM comments c
+         JOIN users u ON u.id = c.user_id
+         LEFT JOIN orbit_user_profiles op ON op.user_id = u.id
+         WHERE c.post_id = ? AND c.created_at > ?
+         ORDER BY c.created_at ASC LIMIT 50`
+      ).bind(postId, safeSince).all()
+    );
+  } else {
+    promises.push(Promise.resolve({ results: [] }));
+  }
+
+  if (currentUser) {
+    promises.push(
+      env.DB.prepare(
+        `SELECT n.*, u.handle AS actor_handle,
+                COALESCE(NULLIF(op.display_name, ''), u.name) AS actor_name,
+                COALESCE(NULLIF(op.avatar_url, ''), u.avatar_url) AS actor_avatar
+         FROM notifications n
+         JOIN users u ON u.id = n.actor_id
+         LEFT JOIN orbit_user_profiles op ON op.user_id = u.id
+         WHERE n.user_id = ? AND n.created_at > ?
+         ORDER BY n.created_at DESC LIMIT 20`
+      ).bind(currentUser.id, safeSince).all()
+    );
+  } else {
+    promises.push(Promise.resolve({ results: [] }));
+  }
+
+  const [postsRes, commentsRes, notifsRes] = await Promise.all(promises);
+
+  return json(
+    {
+      server_ts: serverTs,
+      new_posts: mapPostRows(postsRes.results || []),
+      new_comments: (commentsRes.results || []).map((c) => ({
+        id: c.id,
+        parent_id: c.parent_id || '',
+        reply_to_handle: c.reply_to_handle || '',
+        reply_to_name: c.reply_to_name || '',
+        content: c.content,
+        created_at: c.created_at,
+        user: { handle: c.handle, name: c.name, avatar_url: c.avatar_url },
+      })),
+      new_notifications: notifsRes.results || [],
+    },
+    200,
+    corsHeaders
+  );
+}
+
+async function handleCreatePost(env, currentUser, body, corsHeaders, ctx) {
   const content = String(body.content || '').trim().slice(0, 1000);
   const rawUrls = Array.isArray(body.media_urls)
     ? body.media_urls.map((u) => String(u || '').trim()).filter(Boolean)
@@ -601,13 +1120,53 @@ async function handleCreatePost(env, currentUser, body, corsHeaders) {
   const id = crypto.randomUUID();
   const now = Date.now();
 
-  await env.DB.batch([
+  const batch = [
     env.DB.prepare(
       `INSERT INTO posts (id, user_id, content, media_url, media_type, visibility, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?)`
     ).bind(id, currentUser.id, content, storedMediaUrl, mediaType, visibility, now),
     env.DB.prepare(`UPDATE users SET posts_count = posts_count + 1 WHERE id = ?`).bind(currentUser.id),
-  ]);
+  ];
+
+  // Notify followers when posting public/followers post
+  let followerIds = [];
+  if (visibility !== 'private') {
+    const followersRes = await env.DB.prepare(
+      `SELECT follower_id FROM follows WHERE following_id = ? AND follower_id != ? LIMIT 500`
+    ).bind(currentUser.id, currentUser.id).all();
+    followerIds = (followersRes.results || []).map((r) => r.follower_id);
+
+    if (followerIds.length) {
+      batch.push(
+        env.DB.prepare(
+          `INSERT INTO notifications (id, user_id, actor_id, type, post_id, message, created_at)
+           SELECT lower(hex(randomblob(16))), follower_id, ?, 'post', ?, 'published a new post.', ?
+           FROM follows
+           WHERE following_id = ? AND follower_id != ?
+           LIMIT 500`
+        ).bind(currentUser.id, id, now, currentUser.id, currentUser.id)
+      );
+    }
+  }
+
+  await env.DB.batch(batch);
+
+  if (followerIds.length && ctx && typeof ctx.waitUntil === 'function') {
+    const preview = content ? content.slice(0, 120) : 'Shared new media on Orbit.';
+    ctx.waitUntil(
+      sendPushToUsers(env, followerIds, {
+        title: `${currentUser.name} posted on Orbit`,
+        body: preview,
+        url: `/#post/${id}`,
+        tag: `post-${id}`,
+      })
+    );
+  }
+
+  if (visibility !== 'private' && content) {
+    const notifyTask = notifyMentionedUsers(env, currentUser, content, id, 'post', followerIds, ctx);
+    if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(notifyTask);
+  }
 
   return json(
     {
@@ -640,24 +1199,37 @@ async function handleCreatePost(env, currentUser, body, corsHeaders) {
 async function handleGetPostDetail(env, currentUser, postId, corsHeaders) {
   const viewerId = currentUser ? currentUser.id : -1;
   const row = await env.DB.prepare(
-    `SELECT p.*, u.handle, u.name, u.avatar_url, u.bio,
+    `SELECT p.*, u.handle,
+            COALESCE(NULLIF(op.display_name, ''), u.name) AS name,
+            COALESCE(NULLIF(op.avatar_url, ''), u.avatar_url) AS avatar_url,
+            COALESCE(NULLIF(op.bio, ''), u.bio) AS bio,
             EXISTS(SELECT 1 FROM likes l WHERE l.post_id = p.id AND l.user_id = ?) AS liked_by_me,
             EXISTS(SELECT 1 FROM reposts r WHERE r.post_id = p.id AND r.user_id = ?) AS reposted_by_me
-     FROM posts p JOIN users u ON u.id = p.user_id
+     FROM posts p
+     JOIN users u ON u.id = p.user_id
+     LEFT JOIN orbit_user_profiles op ON op.user_id = u.id
      WHERE p.id = ? LIMIT 1`
   ).bind(viewerId, viewerId, postId).first();
 
   if (!row) return json({ error: 'Post not found' }, 404, corsHeaders);
 
   const commentsRes = await env.DB.prepare(
-    `SELECT c.*, u.handle, u.name, u.avatar_url
-     FROM comments c JOIN users u ON u.id = c.user_id
-     WHERE c.post_id = ? ORDER BY c.created_at ASC LIMIT 100`
+    `SELECT c.id, c.post_id, c.parent_id, c.reply_to_handle, c.reply_to_name, c.content, c.created_at,
+            u.handle,
+            COALESCE(NULLIF(op.display_name, ''), u.name) AS name,
+            COALESCE(NULLIF(op.avatar_url, ''), u.avatar_url) AS avatar_url
+     FROM comments c
+     JOIN users u ON u.id = c.user_id
+     LEFT JOIN orbit_user_profiles op ON op.user_id = u.id
+     WHERE c.post_id = ? ORDER BY c.created_at ASC LIMIT 200`
   ).bind(postId).all();
 
   const post = mapPostRows([row])[0];
   post.comments = (commentsRes.results || []).map((c) => ({
     id: c.id,
+    parent_id: c.parent_id || '',
+    reply_to_handle: c.reply_to_handle || '',
+    reply_to_name: c.reply_to_name || '',
     content: c.content,
     created_at: c.created_at,
     user: { handle: c.handle, name: c.name, avatar_url: c.avatar_url },
@@ -702,6 +1274,9 @@ async function handleDeletePost(env, currentUser, postId, corsHeaders) {
     env.DB.prepare(`DELETE FROM likes WHERE post_id = ?`).bind(postId),
     env.DB.prepare(`DELETE FROM reposts WHERE post_id = ?`).bind(postId),
     env.DB.prepare(`DELETE FROM notifications WHERE post_id = ?`).bind(postId),
+    env.DB.prepare(`DELETE FROM post_impressions WHERE post_id = ?`).bind(postId),
+    env.DB.prepare(`DELETE FROM hidden_posts WHERE post_id = ?`).bind(postId),
+    env.DB.prepare(`DELETE FROM post_reports WHERE post_id = ?`).bind(postId),
     env.DB.prepare(`DELETE FROM posts WHERE id = ? AND user_id = ?`).bind(postId, currentUser.id),
     env.DB.prepare(`UPDATE users SET posts_count = MAX(0, posts_count - 1) WHERE id = ?`).bind(currentUser.id),
   ]);
@@ -718,7 +1293,7 @@ async function handleDeletePost(env, currentUser, postId, corsHeaders) {
   return json({ status: 'deleted', id: postId }, 200, corsHeaders);
 }
 
-async function handleToggleLike(env, currentUser, postId, corsHeaders) {
+async function handleToggleLike(env, currentUser, postId, corsHeaders, ctx) {
   const post = await env.DB.prepare(`SELECT user_id FROM posts WHERE id = ?`).bind(postId).first();
   if (!post) return json({ error: 'Post not found' }, 404, corsHeaders);
 
@@ -741,10 +1316,20 @@ async function handleToggleLike(env, currentUser, postId, corsHeaders) {
     batch.push(
       env.DB.prepare(
         `INSERT INTO notifications (id, user_id, actor_id, type, post_id, message, created_at) VALUES (?, ?, ?, 'like', ?, ?, ?)`
-      ).bind(crypto.randomUUID(), post.user_id, currentUser.id, postId, 'đã thích bài viết của bạn.', Date.now())
+      ).bind(crypto.randomUUID(), post.user_id, currentUser.id, postId, 'liked your post.', Date.now())
     );
   }
   await env.DB.batch(batch);
+  if (post.user_id !== currentUser.id && ctx && typeof ctx.waitUntil === 'function') {
+    ctx.waitUntil(
+      sendPushToUsers(env, [post.user_id], {
+        title: `${currentUser.name} liked your post`,
+        body: 'Tap to view on Spac2 Orbit',
+        url: `/#post/${postId}`,
+        tag: `like-${postId}`,
+      })
+    );
+  }
   return json({ liked: true }, 200, corsHeaders);
 }
 
@@ -770,44 +1355,143 @@ async function handleToggleRepost(env, currentUser, postId, corsHeaders) {
   return json({ reposted: true }, 200, corsHeaders);
 }
 
-async function handleAddComment(env, currentUser, postId, body, corsHeaders) {
-  const content = String(body.content || '').trim().slice(0, 300);
+async function handleAddComment(env, currentUser, postId, body, corsHeaders, ctx) {
+  const content = String(body.content || '').trim().slice(0, 500);
   if (!content) return json({ error: 'Comment cannot be empty' }, 400, corsHeaders);
 
   const post = await env.DB.prepare(`SELECT user_id FROM posts WHERE id = ?`).bind(postId).first();
   if (!post) return json({ error: 'Post not found' }, 404, corsHeaders);
 
+  let parentId = String(body.parent_id || '').trim();
+  let replyToHandle = '';
+  let replyToName = '';
+  let parentAuthorId = null;
+
+  if (parentId) {
+    const parentRow = await env.DB.prepare(
+      `SELECT c.id, c.parent_id, c.user_id, u.handle, u.name
+       FROM comments c JOIN users u ON u.id = c.user_id
+       WHERE c.id = ? AND c.post_id = ? LIMIT 1`
+    ).bind(parentId, postId).first();
+    if (parentRow) {
+      replyToHandle = parentRow.handle || '';
+      replyToName = parentRow.name || '';
+      parentAuthorId = parentRow.user_id;
+      // Keep thread depth at 1 level (attach replies of replies to the root parent)
+      if (parentRow.parent_id) {
+        parentId = parentRow.parent_id;
+      }
+    } else {
+      parentId = '';
+    }
+  }
+
   const id = crypto.randomUUID();
   const now = Date.now();
   const batch = [
-    env.DB.prepare(`INSERT INTO comments (id, post_id, user_id, content, created_at) VALUES (?, ?, ?, ?, ?)`)
-      .bind(id, postId, currentUser.id, content, now),
+    env.DB.prepare(
+      `INSERT INTO comments (id, post_id, user_id, parent_id, reply_to_handle, reply_to_name, content, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+    ).bind(id, postId, currentUser.id, parentId, replyToHandle, replyToName, content, now),
     env.DB.prepare(`UPDATE posts SET comments_count = comments_count + 1 WHERE id = ?`).bind(postId),
   ];
-  if (post.user_id !== currentUser.id) {
+
+  const pushTargets = [];
+
+  if (parentAuthorId && parentAuthorId !== currentUser.id) {
+    batch.push(
+      env.DB.prepare(
+        `INSERT INTO notifications (id, user_id, actor_id, type, post_id, message, created_at) VALUES (?, ?, ?, 'reply', ?, ?, ?)`
+      ).bind(crypto.randomUUID(), parentAuthorId, currentUser.id, postId, 'replied to your comment.', now)
+    );
+    pushTargets.push({
+      userIds: [parentAuthorId],
+      payload: {
+        title: `${currentUser.name} replied to your comment`,
+        body: content.slice(0, 120),
+        url: `/#post/${postId}`,
+        tag: `reply-${postId}`,
+      },
+    });
+  }
+
+  if (post.user_id !== currentUser.id && post.user_id !== parentAuthorId) {
     batch.push(
       env.DB.prepare(
         `INSERT INTO notifications (id, user_id, actor_id, type, post_id, message, created_at) VALUES (?, ?, ?, 'comment', ?, ?, ?)`
-      ).bind(crypto.randomUUID(), post.user_id, currentUser.id, postId, 'đã bình luận bài viết của bạn.', now)
+      ).bind(crypto.randomUUID(), post.user_id, currentUser.id, postId, 'commented on your post.', now)
+    );
+    pushTargets.push({
+      userIds: [post.user_id],
+      payload: {
+        title: `${currentUser.name} commented on your post`,
+        body: content.slice(0, 120),
+        url: `/#post/${postId}`,
+        tag: `comment-${postId}`,
+      },
+    });
+  }
+
+  await env.DB.batch(batch);
+
+  if (pushTargets.length && ctx && typeof ctx.waitUntil === 'function') {
+    ctx.waitUntil(
+      Promise.allSettled(pushTargets.map((t) => sendPushToUsers(env, t.userIds, t.payload)))
     );
   }
-  await env.DB.batch(batch);
-  return json({ comment: { id, content, created_at: now } }, 201, corsHeaders);
+
+  const alreadyNotified = [post.user_id, parentAuthorId].filter(Boolean);
+  const mentionTask = notifyMentionedUsers(env, currentUser, content, postId, 'comment', alreadyNotified, ctx);
+  if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(mentionTask);
+
+  return json(
+    {
+      comment: {
+        id,
+        parent_id: parentId,
+        reply_to_handle: replyToHandle,
+        reply_to_name: replyToName,
+        content,
+        created_at: now,
+        user: {
+          handle: currentUser.handle,
+          name: currentUser.name,
+          avatar_url: currentUser.avatar_url,
+        },
+      },
+    },
+    201,
+    corsHeaders
+  );
 }
 
 // ============================================================================
 // User Profile, Follow & Block
 // ============================================================================
-async function handleGetUserProfile(env, currentUser, handle, corsHeaders) {
-  const user = await env.DB.prepare(`SELECT * FROM users WHERE handle = ? LIMIT 1`).bind(handle).first();
-  if (!user) return json({ error: 'User not found' }, 404, corsHeaders);
+async function handleGetUserProfile(env, currentUser, handle, limit, offset, corsHeaders) {
+  const rawUser = await env.DB.prepare(`SELECT * FROM users WHERE handle = ? LIMIT 1`).bind(handle).first();
+  if (!rawUser) return json({ error: 'User not found' }, 404, corsHeaders);
+  const user = await mergeOrbitProfile(env, rawUser);
 
+  const viewerId = currentUser ? currentUser.id : -1;
+  const fetchLimit = limit + 1;
   const postsRes = await env.DB.prepare(
-    `SELECT p.*, u.handle, u.name, u.avatar_url, u.bio
-     FROM posts p JOIN users u ON u.id = p.user_id
-     WHERE p.user_id = ? AND p.visibility = 'public'
-     ORDER BY p.created_at DESC LIMIT 30`
-  ).bind(user.id).all();
+    `SELECT p.*, u.handle,
+            COALESCE(NULLIF(op.display_name, ''), u.name) AS name,
+            COALESCE(NULLIF(op.avatar_url, ''), u.avatar_url) AS avatar_url,
+            COALESCE(NULLIF(op.bio, ''), u.bio) AS bio,
+            EXISTS(SELECT 1 FROM likes l WHERE l.post_id = p.id AND l.user_id = ?) AS liked_by_me,
+            EXISTS(SELECT 1 FROM reposts r WHERE r.post_id = p.id AND r.user_id = ?) AS reposted_by_me
+     FROM posts p
+     JOIN users u ON u.id = p.user_id
+     LEFT JOIN orbit_user_profiles op ON op.user_id = u.id
+     WHERE p.user_id = ?
+       AND (p.visibility = 'public' OR p.user_id = ?)
+     ORDER BY p.created_at DESC LIMIT ? OFFSET ?`
+  ).bind(viewerId, viewerId, user.id, viewerId, fetchLimit, offset).all();
+
+  const results = postsRes.results || [];
+  const hasMore = results.length > limit;
 
   let isFollowing = false;
   if (currentUser) {
@@ -816,18 +1500,70 @@ async function handleGetUserProfile(env, currentUser, handle, corsHeaders) {
     isFollowing = Boolean(f);
   }
 
-  return json({ user, is_following: isFollowing, posts: mapPostRows(postsRes.results || []) }, 200, corsHeaders);
+  return json(
+    { user, is_following: isFollowing, posts: mapPostRows(results.slice(0, limit)), has_more: hasMore },
+    200,
+    corsHeaders
+  );
 }
 
 async function handleUpdateMe(env, currentUser, body, corsHeaders) {
-  const bio = body.bio !== undefined ? String(body.bio).trim().slice(0, 160) : currentUser.bio;
-  const bannerUrl = body.banner_url !== undefined ? String(body.banner_url).trim() : currentUser.banner_url;
-  await env.DB.prepare(`UPDATE users SET bio = ?, banner_url = ?, updated_at = ? WHERE id = ?`)
-    .bind(bio, bannerUrl, Date.now(), currentUser.id).run();
-  return json({ user: { ...currentUser, bio, banner_url: bannerUrl } }, 200, corsHeaders);
+  const existingCustom = await env.DB.prepare(
+    `SELECT display_name, avatar_url, banner_url, bio FROM orbit_user_profiles WHERE user_id = ? LIMIT 1`
+  ).bind(currentUser.id).first();
+
+  const displayName = body.name !== undefined
+    ? String(body.name).trim().slice(0, 60)
+    : (existingCustom?.display_name ?? currentUser.name ?? '');
+  const avatarUrl = body.avatar_url !== undefined
+    ? String(body.avatar_url).trim()
+    : (existingCustom?.avatar_url ?? currentUser.avatar_url ?? '');
+  const bannerUrl = body.banner_url !== undefined
+    ? String(body.banner_url).trim()
+    : (existingCustom?.banner_url ?? currentUser.banner_url ?? '');
+  const bio = body.bio !== undefined
+    ? String(body.bio).trim().slice(0, 160)
+    : (existingCustom?.bio ?? currentUser.bio ?? '');
+
+  const now = Date.now();
+  await env.DB.prepare(
+    `INSERT INTO orbit_user_profiles (user_id, display_name, avatar_url, banner_url, bio, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?)
+     ON CONFLICT(user_id) DO UPDATE SET
+       display_name = excluded.display_name,
+       avatar_url = excluded.avatar_url,
+       banner_url = excluded.banner_url,
+       bio = excluded.bio,
+       updated_at = excluded.updated_at`
+  ).bind(currentUser.id, displayName, avatarUrl, bannerUrl, bio, now).run();
+
+  // Clean up replaced R2 avatar/banner objects if they changed
+  if (env.MEDIA_BUCKET) {
+    const oldUrls = [];
+    if (existingCustom?.avatar_url && existingCustom.avatar_url !== avatarUrl) oldUrls.push(existingCustom.avatar_url);
+    if (existingCustom?.banner_url && existingCustom.banner_url !== bannerUrl) oldUrls.push(existingCustom.banner_url);
+    const oldKeys = oldUrls.map((u) => extractR2Key(u, env)).filter(Boolean);
+    if (oldKeys.length) {
+      await Promise.allSettled(oldKeys.map((k) => env.MEDIA_BUCKET.delete(k)));
+    }
+  }
+
+  return json(
+    {
+      user: {
+        ...currentUser,
+        name: displayName || currentUser.name,
+        avatar_url: avatarUrl || currentUser.avatar_url,
+        banner_url: bannerUrl || currentUser.banner_url,
+        bio,
+      },
+    },
+    200,
+    corsHeaders
+  );
 }
 
-async function handleToggleFollow(env, currentUser, handle, corsHeaders) {
+async function handleToggleFollow(env, currentUser, handle, corsHeaders, ctx) {
   const target = await env.DB.prepare(`SELECT id FROM users WHERE handle = ?`).bind(handle).first();
   if (!target) return json({ error: 'User not found' }, 404, corsHeaders);
   if (target.id === currentUser.id) return json({ error: 'Cannot follow yourself' }, 400, corsHeaders);
@@ -852,6 +1588,18 @@ async function handleToggleFollow(env, currentUser, handle, corsHeaders) {
       `INSERT INTO notifications (id, user_id, actor_id, type, post_id, message, created_at) VALUES (?, ?, ?, 'follow', '', ?, ?)`
     ).bind(crypto.randomUUID(), target.id, currentUser.id, 'started following you.', Date.now()),
   ]);
+
+  if (ctx && typeof ctx.waitUntil === 'function') {
+    ctx.waitUntil(
+      sendPushToUsers(env, [target.id], {
+        title: `${currentUser.name} started following you`,
+        body: `@${currentUser.handle} is now following you on Orbit`,
+        url: `/#follow/followers`,
+        tag: `follow-${currentUser.id}`,
+      })
+    );
+  }
+
   return json({ following: true }, 200, corsHeaders);
 }
 
@@ -861,15 +1609,23 @@ async function handleGetUserFollows(env, currentUser, handle, mode, corsHeaders)
   if (!target) return json({ error: 'User not found' }, 404, corsHeaders);
 
   const query = mode === 'followers'
-    ? `SELECT u.id, u.handle, u.name, u.avatar_url, u.bio
+    ? `SELECT u.id, u.handle,
+              COALESCE(NULLIF(op.display_name, ''), u.name) AS name,
+              COALESCE(NULLIF(op.avatar_url, ''), u.avatar_url) AS avatar_url,
+              COALESCE(NULLIF(op.bio, ''), u.bio) AS bio
        FROM follows f
        JOIN users u ON u.id = f.follower_id
+       LEFT JOIN orbit_user_profiles op ON op.user_id = u.id
        WHERE f.following_id = ?
        ORDER BY f.created_at DESC
        LIMIT 100`
-    : `SELECT u.id, u.handle, u.name, u.avatar_url, u.bio
+    : `SELECT u.id, u.handle,
+              COALESCE(NULLIF(op.display_name, ''), u.name) AS name,
+              COALESCE(NULLIF(op.avatar_url, ''), u.avatar_url) AS avatar_url,
+              COALESCE(NULLIF(op.bio, ''), u.bio) AS bio
        FROM follows f
        JOIN users u ON u.id = f.following_id
+       LEFT JOIN orbit_user_profiles op ON op.user_id = u.id
        WHERE f.follower_id = ?
        ORDER BY f.created_at DESC
        LIMIT 100`;
@@ -915,4 +1671,490 @@ async function handleToggleBlock(env, currentUser, handle, corsHeaders) {
   await env.DB.prepare(`INSERT INTO blocks (blocker_id, blocked_id, created_at) VALUES (?, ?, ?)`)
     .bind(currentUser.id, target.id, Date.now()).run();
   return json({ blocked: true }, 200, corsHeaders);
+}
+
+// ============================================================================
+// Web Push (VAPID + RFC 8291 aes128gcm via native Web Crypto — iOS/Android/Desktop)
+// ============================================================================
+function toBase64Url(bytes) {
+  let binary = '';
+  const arr = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  for (let i = 0; i < arr.length; i++) binary += String.fromCharCode(arr[i]);
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function fromBase64Url(str) {
+  const pad = '='.repeat((4 - (str.length % 4)) % 4);
+  const b64 = (str + pad).replace(/-/g, '+').replace(/_/g, '/');
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return bytes;
+}
+
+function concatBytes(...arrays) {
+  const total = arrays.reduce((sum, a) => sum + a.length, 0);
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const a of arrays) {
+    out.set(a, offset);
+    offset += a.length;
+  }
+  return out;
+}
+
+async function getOrCreateVapidKeys(env) {
+  if (env.VAPID_PUBLIC_KEY && env.VAPID_PRIVATE_JWK) {
+    return {
+      publicKey: env.VAPID_PUBLIC_KEY,
+      privateJwk: JSON.parse(env.VAPID_PRIVATE_JWK),
+    };
+  }
+
+  const row = await env.DB.prepare(`SELECT value FROM app_settings WHERE key = 'vapid_keys' LIMIT 1`).first();
+  if (row && row.value) {
+    return JSON.parse(row.value);
+  }
+
+  const pair = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
+  const rawPub = new Uint8Array(await crypto.subtle.exportKey('raw', pair.publicKey));
+  const privateJwk = await crypto.subtle.exportKey('jwk', pair.privateKey);
+  const data = { publicKey: toBase64Url(rawPub), privateJwk };
+
+  await env.DB.prepare(`INSERT OR REPLACE INTO app_settings (key, value) VALUES ('vapid_keys', ?)`)
+    .bind(JSON.stringify(data)).run();
+
+  return data;
+}
+
+async function buildVapidAuthHeader(endpoint, vapid, subject = 'mailto:orbit@spac2.com') {
+  const url = new URL(endpoint);
+  const header = toBase64Url(new TextEncoder().encode(JSON.stringify({ typ: 'JWT', alg: 'ES256' })));
+  const payload = toBase64Url(
+    new TextEncoder().encode(
+      JSON.stringify({
+        aud: url.origin,
+        exp: Math.floor(Date.now() / 1000) + 12 * 3600,
+        sub: subject,
+      })
+    )
+  );
+  const signingInput = `${header}.${payload}`;
+  const key = await crypto.subtle.importKey(
+    'jwk',
+    vapid.privateJwk,
+    { name: 'ECDSA', namedCurve: 'P-256' },
+    false,
+    ['sign']
+  );
+  const sig = new Uint8Array(
+    await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, key, new TextEncoder().encode(signingInput))
+  );
+  return `vapid t=${signingInput}.${toBase64Url(sig)}, k=${vapid.publicKey}`;
+}
+
+async function hkdfExpand(prk, info, length) {
+  const key = await crypto.subtle.importKey('raw', prk, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const sig = await crypto.subtle.sign('HMAC', key, concatBytes(info, new Uint8Array([1])));
+  return new Uint8Array(sig).slice(0, length);
+}
+
+async function hkdfExtract(salt, ikm) {
+  const key = await crypto.subtle.importKey('raw', salt, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  return new Uint8Array(await crypto.subtle.sign('HMAC', key, ikm));
+}
+
+async function encryptWebPushPayload(payloadString, p256dhB64, authB64) {
+  const uaPublic = fromBase64Url(p256dhB64);
+  const authSecret = fromBase64Url(authB64);
+
+  const asPair = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
+  const asPublic = new Uint8Array(await crypto.subtle.exportKey('raw', asPair.publicKey));
+  const uaKey = await crypto.subtle.importKey('raw', uaPublic, { name: 'ECDH', namedCurve: 'P-256' }, false, []);
+
+  const sharedSecret = new Uint8Array(
+    await crypto.subtle.deriveBits({ name: 'ECDH', public: uaKey }, asPair.privateKey, 256)
+  );
+
+  const prkKey = await hkdfExtract(authSecret, sharedSecret);
+  const keyInfo = concatBytes(new TextEncoder().encode('WebPush: info\0'), uaPublic, asPublic);
+  const ikm = await hkdfExpand(prkKey, keyInfo, 32);
+
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const prk = await hkdfExtract(salt, ikm);
+  const cek = await hkdfExpand(prk, new TextEncoder().encode('Content-Encoding: aes128gcm\0'), 16);
+  const nonce = await hkdfExpand(prk, new TextEncoder().encode('Content-Encoding: nonce\0'), 12);
+
+  const plaintext = concatBytes(new TextEncoder().encode(payloadString), new Uint8Array([2]));
+  const aesKey = await crypto.subtle.importKey('raw', cek, 'AES-GCM', false, ['encrypt']);
+  const ciphertext = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv: nonce }, aesKey, plaintext));
+
+  const rs = new Uint8Array(4);
+  new DataView(rs.buffer).setUint32(0, 4096, false);
+  const idlen = new Uint8Array([asPublic.length]);
+
+  return concatBytes(salt, rs, idlen, asPublic, ciphertext);
+}
+
+async function handlePushSubscribe(request, env, currentUser, body, corsHeaders) {
+  const endpoint = String(body.endpoint || '').trim();
+  const p256dh = String(body.keys?.p256dh || '').trim();
+  const auth = String(body.keys?.auth || '').trim();
+  if (!endpoint || !p256dh || !auth) {
+    return json({ error: 'Invalid push subscription' }, 400, corsHeaders);
+  }
+
+  const now = Date.now();
+  const ua = (request.headers.get('User-Agent') || '').slice(0, 240);
+  const thirtyDaysAgo = now - 30 * 24 * 3600 * 1000;
+
+  await env.DB.batch([
+    env.DB.prepare(
+      `INSERT INTO push_subscriptions (id, user_id, endpoint, p256dh, auth, user_agent, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(endpoint) DO UPDATE SET user_id = excluded.user_id, p256dh = excluded.p256dh, auth = excluded.auth, user_agent = excluded.user_agent, updated_at = excluded.updated_at`
+    ).bind(crypto.randomUUID(), currentUser.id, endpoint, p256dh, auth, ua, now, now),
+    // Keep at most 3 most recent devices per user
+    env.DB.prepare(
+      `DELETE FROM push_subscriptions
+       WHERE user_id = ? AND id NOT IN (
+         SELECT id FROM push_subscriptions WHERE user_id = ? ORDER BY updated_at DESC LIMIT 3
+       )`
+    ).bind(currentUser.id, currentUser.id),
+    // Prune old read notifications (> 30 days) to save D1 storage
+    env.DB.prepare(
+      `DELETE FROM notifications WHERE user_id = ? AND is_read = 1 AND created_at < ?`
+    ).bind(currentUser.id, thirtyDaysAgo),
+  ]);
+
+  return json({ status: 'subscribed', max_devices: 3 }, 201, corsHeaders);
+}
+
+async function sendPushToUsers(env, userIds, payloadObj) {
+  if (!userIds || !userIds.length) return;
+  const uniqueIds = Array.from(new Set(userIds)).slice(0, 200);
+  const placeholders = uniqueIds.map(() => '?').join(',');
+  const subsRes = await env.DB.prepare(
+    `SELECT id, endpoint, p256dh, auth FROM push_subscriptions WHERE user_id IN (${placeholders}) ORDER BY updated_at DESC`
+  ).bind(...uniqueIds).all();
+
+  const subs = subsRes.results || [];
+  if (!subs.length) return;
+
+  const vapid = await getOrCreateVapidKeys(env);
+  const payloadStr = JSON.stringify(payloadObj);
+
+  await Promise.allSettled(
+    subs.map(async (sub) => {
+      try {
+        const authHeader = await buildVapidAuthHeader(sub.endpoint, vapid, env.VAPID_SUBJECT);
+        const body = await encryptWebPushPayload(payloadStr, sub.p256dh, sub.auth);
+        const res = await fetch(sub.endpoint, {
+          method: 'POST',
+          headers: {
+            Authorization: authHeader,
+            'Content-Encoding': 'aes128gcm',
+            'Content-Type': 'application/octet-stream',
+            TTL: '86400',
+            Urgency: 'high',
+          },
+          body,
+        });
+        if (res.status === 400 || res.status === 403 || res.status === 404 || res.status === 410) {
+          await env.DB.prepare(`DELETE FROM push_subscriptions WHERE id = ?`).bind(sub.id).run();
+        }
+      } catch {
+        // Ignore transient push delivery errors
+      }
+    })
+  );
+}
+
+// ============================================================================
+// Post Reporting & Admin Moderation (/hero/)
+// ============================================================================
+async function handleReportPost(env, currentUser, postId, body, corsHeaders) {
+  const post = await env.DB.prepare(`SELECT id FROM posts WHERE id = ? LIMIT 1`).bind(postId).first();
+  if (!post) return json({ error: 'Post not found' }, 404, corsHeaders);
+
+  const reason = String(body.reason || 'Inappropriate content').trim().slice(0, 80);
+  const details = String(body.details || '').trim().slice(0, 400);
+  const now = Date.now();
+
+  await env.DB.prepare(
+    `INSERT INTO post_reports (id, post_id, reporter_id, reason, details, status, created_at)
+     VALUES (?, ?, ?, ?, ?, 'pending', ?)
+     ON CONFLICT(post_id, reporter_id) DO UPDATE SET
+       reason = excluded.reason,
+       details = excluded.details,
+       status = 'pending',
+       created_at = excluded.created_at`
+  ).bind(crypto.randomUUID(), postId, currentUser.id, reason, details, now).run();
+
+  return json({ status: 'reported' }, 201, corsHeaders);
+}
+
+function isAdminAuthorized(request, env, currentUser) {
+  const headerKey = request.headers.get('X-Admin-Key') || '';
+  if (env.ADMIN_KEY && headerKey && headerKey === env.ADMIN_KEY) {
+    return true;
+  }
+  if (currentUser && env.ADMIN_HANDLES) {
+    const allowed = String(env.ADMIN_HANDLES)
+      .split(',')
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean);
+    if (allowed.includes(String(currentUser.handle || '').toLowerCase())) {
+      return true;
+    }
+  }
+  return false;
+}
+
+async function handleAdminStats(env, corsHeaders) {
+  const [usersRow, postsRow, pendingRow, totalReportsRow, pushRow] = await Promise.all([
+    env.DB.prepare(`SELECT COUNT(*) AS c FROM users`).first(),
+    env.DB.prepare(`SELECT COUNT(*) AS c FROM posts`).first(),
+    env.DB.prepare(`SELECT COUNT(*) AS c FROM post_reports WHERE status = 'pending'`).first(),
+    env.DB.prepare(`SELECT COUNT(*) AS c FROM post_reports`).first(),
+    env.DB.prepare(`SELECT COUNT(*) AS c FROM push_subscriptions`).first(),
+  ]);
+  return json(
+    {
+      total_users: usersRow?.c || 0,
+      total_posts: postsRow?.c || 0,
+      pending_reports: pendingRow?.c || 0,
+      total_reports: totalReportsRow?.c || 0,
+      push_subscriptions: pushRow?.c || 0,
+    },
+    200,
+    corsHeaders
+  );
+}
+
+async function handleAdminListPosts(env, q, limit, offset, corsHeaders) {
+  const likeQ = `%${q}%`;
+  const sql = q
+    ? `SELECT p.*, u.handle,
+              COALESCE(NULLIF(op.display_name, ''), u.name) AS name,
+              COALESCE(NULLIF(op.avatar_url, ''), u.avatar_url) AS avatar_url,
+              (SELECT COUNT(*) FROM post_reports pr WHERE pr.post_id = p.id AND pr.status = 'pending') AS pending_reports_count
+       FROM posts p
+       JOIN users u ON u.id = p.user_id
+       LEFT JOIN orbit_user_profiles op ON op.user_id = u.id
+       WHERE p.content LIKE ? OR u.handle LIKE ? OR u.name LIKE ?
+       ORDER BY p.created_at DESC LIMIT ? OFFSET ?`
+    : `SELECT p.*, u.handle,
+              COALESCE(NULLIF(op.display_name, ''), u.name) AS name,
+              COALESCE(NULLIF(op.avatar_url, ''), u.avatar_url) AS avatar_url,
+              (SELECT COUNT(*) FROM post_reports pr WHERE pr.post_id = p.id AND pr.status = 'pending') AS pending_reports_count
+       FROM posts p
+       JOIN users u ON u.id = p.user_id
+       LEFT JOIN orbit_user_profiles op ON op.user_id = u.id
+       ORDER BY p.created_at DESC LIMIT ? OFFSET ?`;
+
+  const rows = q
+    ? await env.DB.prepare(sql).bind(likeQ, likeQ, likeQ, limit, offset).all()
+    : await env.DB.prepare(sql).bind(limit, offset).all();
+
+  const posts = (rows.results || []).map((r) => ({
+    ...mapPostRows([r])[0],
+    pending_reports_count: r.pending_reports_count || 0,
+  }));
+
+  return json({ posts }, 200, corsHeaders);
+}
+
+async function deletePostCompletely(env, postId) {
+  const existing = await env.DB.prepare(`SELECT id, user_id, media_url FROM posts WHERE id = ? LIMIT 1`)
+    .bind(postId).first();
+  if (!existing) return false;
+
+  await env.DB.batch([
+    env.DB.prepare(`DELETE FROM comments WHERE post_id = ?`).bind(postId),
+    env.DB.prepare(`DELETE FROM likes WHERE post_id = ?`).bind(postId),
+    env.DB.prepare(`DELETE FROM reposts WHERE post_id = ?`).bind(postId),
+    env.DB.prepare(`DELETE FROM notifications WHERE post_id = ?`).bind(postId),
+    env.DB.prepare(`DELETE FROM post_impressions WHERE post_id = ?`).bind(postId),
+    env.DB.prepare(`DELETE FROM hidden_posts WHERE post_id = ?`).bind(postId),
+    env.DB.prepare(`DELETE FROM post_reports WHERE post_id = ?`).bind(postId),
+    env.DB.prepare(`DELETE FROM posts WHERE id = ?`).bind(postId),
+    env.DB.prepare(`UPDATE users SET posts_count = MAX(0, posts_count - 1) WHERE id = ?`).bind(existing.user_id),
+  ]);
+
+  if (env.MEDIA_BUCKET) {
+    const keys = parseMediaUrls(existing.media_url)
+      .map((u) => extractR2Key(u, env))
+      .filter(Boolean);
+    if (keys.length) {
+      await Promise.allSettled(keys.map((k) => env.MEDIA_BUCKET.delete(k)));
+    }
+  }
+  return true;
+}
+
+async function handleAdminDeletePost(env, postId, corsHeaders) {
+  const ok = await deletePostCompletely(env, postId);
+  if (!ok) return json({ error: 'Post not found' }, 404, corsHeaders);
+  return json({ status: 'deleted', id: postId }, 200, corsHeaders);
+}
+
+async function handleAdminListReports(env, status, corsHeaders) {
+  const filterStatus = status === 'all' ? null : status;
+  const sql = filterStatus
+    ? `SELECT pr.*,
+              rep.handle AS reporter_handle, rep.name AS reporter_name,
+              p.content AS post_content, p.media_url AS post_media_url, p.media_type AS post_media_type, p.created_at AS post_created_at,
+              au.handle AS author_handle,
+              COALESCE(NULLIF(op.display_name, ''), au.name) AS author_name
+       FROM post_reports pr
+       JOIN users rep ON rep.id = pr.reporter_id
+       JOIN posts p ON p.id = pr.post_id
+       JOIN users au ON au.id = p.user_id
+       LEFT JOIN orbit_user_profiles op ON op.user_id = au.id
+       WHERE pr.status = ?
+       ORDER BY pr.created_at DESC LIMIT 100`
+    : `SELECT pr.*,
+              rep.handle AS reporter_handle, rep.name AS reporter_name,
+              p.content AS post_content, p.media_url AS post_media_url, p.media_type AS post_media_type, p.created_at AS post_created_at,
+              au.handle AS author_handle,
+              COALESCE(NULLIF(op.display_name, ''), au.name) AS author_name
+       FROM post_reports pr
+       JOIN users rep ON rep.id = pr.reporter_id
+       JOIN posts p ON p.id = pr.post_id
+       JOIN users au ON au.id = p.user_id
+       LEFT JOIN orbit_user_profiles op ON op.user_id = au.id
+       ORDER BY pr.created_at DESC LIMIT 100`;
+
+  const rows = filterStatus
+    ? await env.DB.prepare(sql).bind(filterStatus).all()
+    : await env.DB.prepare(sql).all();
+
+  const reports = (rows.results || []).map((r) => ({
+    id: r.id,
+    post_id: r.post_id,
+    reason: r.reason,
+    details: r.details,
+    status: r.status,
+    created_at: r.created_at,
+    reporter: { handle: r.reporter_handle, name: r.reporter_name },
+    post: {
+      id: r.post_id,
+      content: r.post_content,
+      media_urls: parseMediaUrls(r.post_media_url),
+      media_type: r.post_media_type,
+      created_at: r.post_created_at,
+      author: { handle: r.author_handle, name: r.author_name },
+    },
+  }));
+
+  return json({ reports }, 200, corsHeaders);
+}
+
+async function handleAdminResolveReport(env, currentUser, reportId, body, corsHeaders) {
+  const report = await env.DB.prepare(`SELECT id, post_id FROM post_reports WHERE id = ? LIMIT 1`)
+    .bind(reportId).first();
+  if (!report) return json({ error: 'Report not found' }, 404, corsHeaders);
+
+  const action = body.action === 'delete_post' ? 'delete_post' : 'dismiss';
+  if (action === 'delete_post') {
+    await deletePostCompletely(env, report.post_id);
+    return json({ status: 'post_deleted', post_id: report.post_id }, 200, corsHeaders);
+  }
+
+  await env.DB.prepare(
+    `UPDATE post_reports SET status = 'dismissed', reviewed_by = ?, reviewed_at = ? WHERE id = ?`
+  ).bind(currentUser ? currentUser.id : null, Date.now(), reportId).run();
+
+  return json({ status: 'dismissed', id: reportId }, 200, corsHeaders);
+}
+
+// ============================================================================
+// Daily Notification Pruning (at most once per 24h per user, keeps latest 10)
+// ============================================================================
+async function pruneNotificationsDaily(env, userId) {
+  try {
+    const key = `notif_prune_u_${userId}`;
+    const now = Date.now();
+    const oneDayMs = 24 * 3600 * 1000;
+
+    const setting = await env.DB.prepare(`SELECT value FROM app_settings WHERE key = ? LIMIT 1`)
+      .bind(key).first();
+    const lastPruned = setting ? Number(setting.value || 0) : 0;
+    if (lastPruned && now - lastPruned < oneDayMs) {
+      return;
+    }
+
+    const countRow = await env.DB.prepare(`SELECT COUNT(*) AS c FROM notifications WHERE user_id = ?`)
+      .bind(userId).first();
+    const total = countRow ? Number(countRow.c || 0) : 0;
+
+    if (total > 10) {
+      await env.DB.prepare(
+        `DELETE FROM notifications
+         WHERE user_id = ?
+           AND id NOT IN (
+             SELECT id FROM notifications
+             WHERE user_id = ?
+             ORDER BY created_at DESC
+             LIMIT 10
+           )`
+      ).bind(userId, userId).run();
+    }
+
+    await env.DB.prepare(`INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)`)
+      .bind(key, String(now)).run();
+  } catch {
+    // Non-critical background cleanup
+  }
+}
+
+// ============================================================================
+// @username Mentions Helper
+// ============================================================================
+function extractMentionHandles(text) {
+  const handles = new Set();
+  const re = /(?:^|[^a-zA-Z0-9_.-])@([a-zA-Z0-9_.-]{2,40})/g;
+  let m;
+  while ((m = re.exec(String(text || ''))) !== null) {
+    handles.add(m[1].toLowerCase());
+    if (handles.size >= 10) break;
+  }
+  return Array.from(handles);
+}
+
+async function notifyMentionedUsers(env, currentUser, text, postId, contextLabel, excludeUserIds = []) {
+  const handles = extractMentionHandles(text);
+  if (!handles.length) return;
+
+  const placeholders = handles.map(() => '?').join(',');
+  const usersRes = await env.DB.prepare(
+    `SELECT id, handle FROM users WHERE handle IN (${placeholders})`
+  ).bind(...handles).all();
+
+  const excluded = new Set([currentUser.id, ...excludeUserIds]);
+  const targets = (usersRes.results || []).filter((u) => !excluded.has(u.id));
+  if (!targets.length) return;
+
+  const now = Date.now();
+  const msg = contextLabel === 'comment' ? 'mentioned you in a comment.' : 'mentioned you in a post.';
+  await env.DB.batch(
+    targets.map((t) =>
+      env.DB.prepare(
+        `INSERT INTO notifications (id, user_id, actor_id, type, post_id, message, created_at)
+         VALUES (?, ?, ?, 'mention', ?, ?, ?)`
+      ).bind(crypto.randomUUID(), t.id, currentUser.id, postId, msg, now)
+    )
+  );
+
+  await sendPushToUsers(
+    env,
+    targets.map((t) => t.id),
+    {
+      title: `${currentUser.name} mentioned you`,
+      body: String(text || '').slice(0, 120),
+      url: `/#post/${postId}`,
+      tag: `mention-${postId}`,
+    }
+  );
 }
