@@ -2782,7 +2782,7 @@
 
   function updateComposeCounter() {
     const textarea = document.getElementById('composeTextarea');
-    const left = 1000 - textarea.value.length;
+    const left = 5000 - textarea.value.length;
     document.getElementById('composeCharCount').textContent = String(left);
     document.getElementById('composeSubmitBtn').disabled =
       !textarea.value.trim() && state.modalMediaItems.length === 0;

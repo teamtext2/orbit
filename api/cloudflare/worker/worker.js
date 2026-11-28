@@ -1208,7 +1208,7 @@ async function handleRealtimeSync(env, currentUser, since, postId, tab, corsHead
 }
 
 async function handleCreatePost(env, currentUser, body, corsHeaders, ctx) {
-  const content = String(body.content || '').trim().slice(0, 1000);
+  const content = String(body.content || '').trim().slice(0, 5000);
   const rawUrls = Array.isArray(body.media_urls)
     ? body.media_urls.map((u) => String(u || '').trim()).filter(Boolean)
     : [];
