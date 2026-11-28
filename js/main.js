@@ -894,9 +894,15 @@
               <strong class="brand-orbit">Orbit</strong>
             </span>
           </div>
-          <button type="button" data-nav="account" aria-label="Account">
-            ${renderAvatar(currentUser, 'avatar-sm')}
-          </button>
+          <div class="topbar-actions">
+            <button type="button" class="icon-btn topbar-notif-btn" data-nav="notifications" aria-label="Notifications">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+              <span class="bottom-nav-badge" id="mobileNotifBadge" ${state.notifications.some((n) => !n.is_read) ? '' : 'hidden'}></span>
+            </button>
+            <button type="button" data-nav="account" aria-label="Account">
+              ${renderAvatar(currentUser, 'avatar-sm')}
+            </button>
+          </div>
         </div>
         <div class="tab-bar">
           <button type="button" class="tab-btn ${state.feedTab === 'latest' ? 'is-active' : ''}" data-feed-tab="latest">Latest</button>
@@ -1081,28 +1087,29 @@
 
   function renderNotificationsView() {
     const el = document.getElementById('view-notifications');
-    const list = state.notifications.length
+    const demoNotifications = [
+      {
+        id: 'n-demo-1',
+        type: 'like',
+        actor_name: 'Linh Tran',
+        actor_handle: 'linhtran',
+        message: 'liked your post.',
+        created_at: Date.now() - 12 * 60 * 1000,
+        is_read: false,
+      },
+      {
+        id: 'n-demo-2',
+        type: 'follow',
+        actor_name: 'Minh Khoi',
+        actor_handle: 'minhkhoi',
+        message: 'started following you.',
+        created_at: Date.now() - 3 * 3600 * 1000,
+        is_read: true,
+      },
+    ];
+    const list = state.workerOnline && state.token
       ? state.notifications
-      : [
-          {
-            id: 'n-demo-1',
-            type: 'like',
-            actor_name: 'Linh Tran',
-            actor_handle: 'linhtran',
-            message: 'liked your post.',
-            created_at: Date.now() - 12 * 60 * 1000,
-            is_read: false,
-          },
-          {
-            id: 'n-demo-2',
-            type: 'follow',
-            actor_name: 'Minh Khoi',
-            actor_handle: 'minhkhoi',
-            message: 'started following you.',
-            created_at: Date.now() - 3 * 3600 * 1000,
-            is_read: true,
-          },
-        ];
+      : (state.notifications.length ? state.notifications : demoNotifications);
 
     el.innerHTML = `
       <header class="view-topbar">
@@ -1127,22 +1134,26 @@
         </button>
       </div>
       <div>
-        ${list
-          .map(
-            (n) => `
+        ${
+          list.length
+            ? list
+                .map(
+                  (n) => `
           <div class="notif-item ${n.is_read ? '' : 'is-unread'}" ${
-              n.post_id
-                ? `data-open-post="${escapeHtml(n.post_id)}"`
-                : `data-open-profile="${escapeHtml(n.actor_handle)}"`
-            }>
-            ${renderAvatar({ name: n.actor_name, handle: n.actor_handle }, 'avatar-md')}
+                    n.post_id
+                      ? `data-open-post="${escapeHtml(n.post_id)}"`
+                      : `data-open-profile="${escapeHtml(n.actor_handle)}"`
+                  }>
+            ${renderAvatar({ name: n.actor_name, handle: n.actor_handle, avatar_url: n.actor_avatar || '' }, 'avatar-md')}
             <div>
               <div><strong>${escapeHtml(n.actor_name)}</strong> ${escapeHtml(n.message)}</div>
               <div class="post-time">${formatRelativeTime(n.created_at)}</div>
             </div>
           </div>`
-          )
-          .join('')}
+                )
+                .join('')
+            : `<div class="empty-state"><h3>No notifications yet</h3><p>Likes, comments, replies, and new followers will appear here.</p></div>`
+        }
       </div>
     `;
 
@@ -1157,7 +1168,7 @@
           await apiFetch('/api/notifications/read', { method: 'POST' }).catch(() => null);
         }
         showToast('All notifications marked as read.');
-        renderNotificationsView();
+        renderAll();
       });
     }
   }
@@ -2841,7 +2852,7 @@
     });
 
     // Compose modal bindings
-    document.getElementById('openComposeMobileBtn').addEventListener('click', openComposeModal);
+    document.getElementById('openComposeMobileBtn')?.addEventListener('click', openComposeModal);
     document.getElementById('openComposeSideBtn').addEventListener('click', openComposeModal);
     document.getElementById('composeCancelBtn').addEventListener('click', closeComposeModal);
     document.getElementById('composeTextarea').addEventListener('input', updateComposeCounter);

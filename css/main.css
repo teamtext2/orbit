@@ -1274,13 +1274,12 @@ video {
 .mobile-bottom-nav {
   position: fixed;
   bottom: max(12px, env(safe-area-inset-bottom, 0px));
-  left: 12px;
-  right: 12px;
-  max-width: 440px;
+  left: 16px;
+  right: 16px;
+  max-width: 420px;
   margin: 0 auto;
   height: var(--nav-height);
-  padding: 0 8px;
-  gap: 2px;
+  padding: 0 12px;
   border-radius: var(--radius-pill);
   background: rgba(255, 255, 255, 0.86);
   backdrop-filter: saturate(180%) blur(22px);
@@ -1289,8 +1288,23 @@ video {
   box-shadow: 0 8px 28px rgba(15, 20, 25, 0.1);
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: space-around;
   z-index: 40;
+}
+
+.topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.topbar-notif-btn {
+  position: relative;
+}
+
+.topbar-notif-btn .bottom-nav-badge {
+  top: 6px;
+  right: 6px;
 }
 
 .bottom-nav-btn {
