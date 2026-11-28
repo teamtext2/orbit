@@ -124,6 +124,7 @@
     workerOnline: false,
     posts: [],
     notifications: [],
+    trends: [],
     blockedUsers: [],
     followingHandles: new Set(['linhtran']),
     inlineMediaItems: [],
@@ -290,9 +291,20 @@
         if (me && me.user) {
           state.user = { ...state.user, ...me.user };
         }
-        const notifData = await apiFetch('/api/notifications').catch(() => null);
+        const [notifData, trendsData] = await Promise.all([
+          apiFetch('/api/notifications').catch(() => null),
+          apiFetch('/api/trends').catch(() => null),
+        ]);
         if (notifData && Array.isArray(notifData.notifications)) {
           state.notifications = notifData.notifications;
+        }
+        if (trendsData && Array.isArray(trendsData.trends)) {
+          state.trends = trendsData.trends;
+        }
+      } else {
+        const trendsData = await apiFetch('/api/trends').catch(() => null);
+        if (trendsData && Array.isArray(trendsData.trends)) {
+          state.trends = trendsData.trends;
         }
       }
     } catch {
@@ -324,7 +336,44 @@
 
   function formatPostText(text) {
     const safe = escapeHtml(text);
-    return safe.replace(/(#[a-zA-Z0-9_\u00C0-\u024F\u1E00-\u1EFF]+)/g, '<span class="hashtag">$1</span>');
+    return safe.replace(
+      /(#[a-zA-Z0-9_\u00C0-\u024F\u1E00-\u1EFF]+)/g,
+      '<span class="hashtag" role="button" tabindex="0" data-trend="$1">$1</span>'
+    );
+  }
+
+  function computeTrendingTags(posts = state.posts) {
+    const tagMap = new Map();
+    const hashtagRe = /(#[a-zA-Z0-9_\u00C0-\u024F\u1E00-\u1EFF]+)/g;
+    for (const p of posts) {
+      if (!p || !p.content) continue;
+      if (state.blockedUsers.includes(p.user?.handle)) continue;
+      const matches = String(p.content).match(hashtagRe);
+      if (!matches) continue;
+      const seenInPost = new Set();
+      const engagement = (p.likes_count || 0) + (p.comments_count || 0) * 2 + (p.reposts_count || 0) * 2;
+      for (const rawTag of matches) {
+        const key = rawTag.toLowerCase();
+        if (seenInPost.has(key)) continue;
+        seenInPost.add(key);
+        const entry = tagMap.get(key) || { tag: rawTag, count: 0, score: 0 };
+        entry.count += 1;
+        entry.score += 1 + engagement * 0.1;
+        tagMap.set(key, entry);
+      }
+    }
+    return Array.from(tagMap.values())
+      .sort((a, b) => b.count - a.count || b.score - a.score)
+      .slice(0, 6)
+      .map(({ tag, count }) => ({ tag, count }));
+  }
+
+  function getActiveTrends() {
+    const localTrends = computeTrendingTags(state.posts);
+    if (state.workerOnline && state.trends.length) {
+      return state.trends;
+    }
+    return localTrends.length ? localTrends : state.trends;
   }
 
   function formatRelativeTime(ts) {
@@ -441,14 +490,19 @@
       return `<div class="post-media"><video src="${escapeHtml(mediaUrls[0])}" controls playsinline preload="metadata"></video></div>`;
     }
     if (mediaUrls.length === 1) {
-      return `<div class="post-media"><img src="${escapeHtml(mediaUrls[0])}" alt="Post image" loading="lazy" /></div>`;
+      return `<div class="post-media"><img src="${escapeHtml(mediaUrls[0])}" alt="Post image" loading="lazy" data-open-gallery="${escapeHtml(post.id)}" data-gallery-index="0" /></div>`;
     }
     const gridClass = mediaUrls.length === 2 ? 'count-2' : mediaUrls.length === 3 ? 'count-3' : 'count-4';
+    const visibleUrls = mediaUrls.slice(0, 4);
+    const extraCount = mediaUrls.length - 4;
     return `
       <div class="post-media post-media-grid ${gridClass}">
-        ${mediaUrls
+        ${visibleUrls
           .map(
-            (url) => `<div class="post-media-cell"><img src="${escapeHtml(url)}" alt="Post image" loading="lazy" /></div>`
+            (url, idx) => `<div class="post-media-cell">
+              <img src="${escapeHtml(url)}" alt="Post image" loading="lazy" data-open-gallery="${escapeHtml(post.id)}" data-gallery-index="${idx}" />
+              ${idx === 3 && extraCount > 0 ? `<div class="post-media-more-overlay">+${extraCount}</div>` : ''}
+            </div>`
           )
           .join('')}
       </div>
@@ -670,6 +724,7 @@
   function renderExploreView() {
     const el = document.getElementById('view-explore');
     const q = state.searchQuery.trim().toLowerCase();
+    const trends = getActiveTrends();
     const results = q
       ? state.posts.filter(
           (p) =>
@@ -690,6 +745,23 @@
             <input type="search" id="exploreSearchInput" value="${escapeHtml(state.searchQuery)}" placeholder="Search posts, @handle, #hashtag..." />
           </div>
         </div>
+        ${
+          trends.length
+            ? `<div class="explore-trends" aria-label="Trending hashtags">
+                ${trends
+                  .map((t) => {
+                    const isActive = q === t.tag.toLowerCase();
+                    return `
+                      <button type="button" class="trend-chip ${isActive ? 'is-active' : ''}" data-trend="${escapeHtml(t.tag)}">
+                        <span>${escapeHtml(t.tag)}</span>
+                        <span class="trend-chip-count">${t.count}</span>
+                      </button>
+                    `;
+                  })
+                  .join('')}
+              </div>`
+            : ''
+        }
       </header>
       <div>
         ${
@@ -1274,22 +1346,20 @@
 
     const trendList = document.getElementById('trendList');
     if (trendList) {
-      const trends = [
-        { tag: '#Spac2Orbit', count: '1.2K posts' },
-        { tag: '#CloudflareD1', count: '540 posts' },
-        { tag: '#SaiGon', count: '380 posts' },
-      ];
-      trendList.innerHTML = trends
-        .map(
-          (t) => `
+      const trends = getActiveTrends();
+      trendList.innerHTML = trends.length
+        ? trends
+            .map(
+              (t) => `
           <div class="trend-item" data-trend="${escapeHtml(t.tag)}">
             <div>
               <strong>${escapeHtml(t.tag)}</strong><br/>
-              <span>${escapeHtml(t.count)}</span>
+              <span>${t.count} ${t.count === 1 ? 'post' : 'posts'}</span>
             </div>
           </div>`
-        )
-        .join('');
+            )
+            .join('')
+        : `<div style="color:var(--text-muted); font-size:13px;">No trending #hashtags yet.</div>`;
     }
   }
 
@@ -1320,6 +1390,16 @@
   }
 
   function renderAll() {
+    const unreadCount = state.notifications.filter((n) => !n.is_read).length;
+    const sideBadge = document.getElementById('sideNotifBadge');
+    const mobileBadge = document.getElementById('mobileNotifBadge');
+    if (sideBadge) {
+      sideBadge.hidden = unreadCount === 0;
+      sideBadge.textContent = unreadCount > 99 ? '99+' : String(unreadCount);
+    }
+    if (mobileBadge) {
+      mobileBadge.hidden = unreadCount === 0;
+    }
     renderSidebars();
     renderActiveView();
   }
@@ -1443,7 +1523,7 @@
 
     const newItems = [];
     if (mediaType === 'image') {
-      for (const file of files.slice(0, 9)) {
+      for (const file of files.slice(0, 20)) {
         let previewUrl = '';
         try {
           previewUrl = await fileToBase64(file);
@@ -1462,7 +1542,7 @@
         state.inlineMediaItems = newItems;
       } else {
         const existingImages = state.inlineMediaItems.filter((i) => i.type === 'image');
-        state.inlineMediaItems = [...existingImages, ...newItems].slice(0, 9);
+        state.inlineMediaItems = [...existingImages, ...newItems].slice(0, 20);
       }
       renderFeedView();
     } else {
@@ -1470,7 +1550,7 @@
         state.modalMediaItems = newItems;
       } else {
         const existingImages = state.modalMediaItems.filter((i) => i.type === 'image');
-        state.modalMediaItems = [...existingImages, ...newItems].slice(0, 9);
+        state.modalMediaItems = [...existingImages, ...newItems].slice(0, 20);
       }
       updateComposeModalMedia();
       updateComposeCounter();
@@ -1740,6 +1820,57 @@
     document.getElementById('closeHelpBtn').onclick = () => (modal.hidden = true);
   }
 
+  function openGalleryLightbox(urls, startIndex = 0) {
+    if (!urls.length) return;
+    let currentIndex = Math.max(0, Math.min(startIndex, urls.length - 1));
+    let box = document.getElementById('orbitLightbox');
+    if (!box) {
+      box = document.createElement('div');
+      box.id = 'orbitLightbox';
+      box.className = 'lightbox-backdrop';
+      box.innerHTML = `
+        <button type="button" class="lightbox-close" aria-label="Close">×</button>
+        <button type="button" class="lightbox-prev" aria-label="Previous">‹</button>
+        <div class="lightbox-stage"><img src="" alt="Gallery image" /></div>
+        <button type="button" class="lightbox-next" aria-label="Next">›</button>
+        <div class="lightbox-counter"></div>
+      `;
+      document.body.appendChild(box);
+    }
+
+    const imgEl = box.querySelector('.lightbox-stage img');
+    const prevBtn = box.querySelector('.lightbox-prev');
+    const nextBtn = box.querySelector('.lightbox-next');
+    const counterEl = box.querySelector('.lightbox-counter');
+
+    const update = () => {
+      imgEl.src = urls[currentIndex];
+      const showNav = urls.length > 1;
+      prevBtn.hidden = !showNav;
+      nextBtn.hidden = !showNav;
+      counterEl.hidden = !showNav;
+      counterEl.textContent = `${currentIndex + 1} / ${urls.length}`;
+    };
+
+    prevBtn.onclick = (e) => {
+      e.stopPropagation();
+      currentIndex = (currentIndex - 1 + urls.length) % urls.length;
+      update();
+    };
+    nextBtn.onclick = (e) => {
+      e.stopPropagation();
+      currentIndex = (currentIndex + 1) % urls.length;
+      update();
+    };
+    box.querySelector('.lightbox-close').onclick = () => (box.hidden = true);
+    box.onclick = (e) => {
+      if (e.target === box) box.hidden = true;
+    };
+
+    update();
+    box.hidden = false;
+  }
+
   // --- Global Event Delegation (Fast, Zero-leak) ---
   function bindEvents() {
     document.addEventListener('click', async (e) => {
@@ -1811,7 +1942,11 @@
 
       const trendBtn = e.target.closest('[data-trend]');
       if (trendBtn) {
-        state.searchQuery = trendBtn.getAttribute('data-trend');
+        e.stopPropagation();
+        const tag = trendBtn.getAttribute('data-trend');
+        state.searchQuery = state.view === 'explore' && state.searchQuery.trim().toLowerCase() === tag.toLowerCase()
+          ? ''
+          : tag;
         navigate('explore');
         return;
       }
@@ -1839,15 +1974,28 @@
       const delBtn = e.target.closest('[data-delete-post]');
       if (delBtn) {
         e.stopPropagation();
+        if (!requireAuth()) return;
         const pid = delBtn.getAttribute('data-delete-post');
-        state.posts = state.posts.filter((p) => p.id !== pid);
         state.openMenuPostId = null;
-        saveDemoPosts();
+
         if (state.workerOnline) {
-          apiFetch(`/api/posts/${encodeURIComponent(pid)}`, { method: 'DELETE' }).catch(() => null);
+          try {
+            await apiFetch(`/api/posts/${encodeURIComponent(pid)}`, { method: 'DELETE' });
+          } catch (err) {
+            showToast(`Failed to delete post: ${err.message || 'Server error'}`);
+            renderActiveView();
+            return;
+          }
         }
+
+        state.posts = state.posts.filter((p) => p.id !== pid);
+        saveDemoPosts();
         showToast('Post deleted.');
-        renderActiveView();
+        if (state.view === 'post' && state.activePostId === pid) {
+          navigate('feed');
+        } else {
+          renderActiveView();
+        }
         return;
       }
 
@@ -1911,6 +2059,23 @@
             navigator.clipboard?.writeText(url);
             showToast('Post link copied.');
           }
+        }
+        return;
+      }
+
+      const galleryImg = e.target.closest('[data-open-gallery]');
+      if (galleryImg) {
+        e.stopPropagation();
+        const pid = galleryImg.getAttribute('data-open-gallery');
+        const idx = Number(galleryImg.getAttribute('data-gallery-index') || 0);
+        const post = state.posts.find((p) => p.id === pid);
+        if (post) {
+          const urls = Array.isArray(post.media_urls) && post.media_urls.length
+            ? post.media_urls
+            : post.media_url
+            ? [post.media_url]
+            : [];
+          openGalleryLightbox(urls, idx);
         }
         return;
       }

@@ -284,18 +284,56 @@ export default {
         return json({ status: 'ok' }, 200, corsHeaders);
       }
 
+      // Trending Hashtags
+      if (url.pathname === '/api/trends' && request.method === 'GET') {
+        const rows = await env.DB.prepare(
+          `SELECT content, likes_count, comments_count, reposts_count, created_at
+           FROM posts
+           WHERE visibility = 'public' AND content LIKE '%#%'
+           ORDER BY created_at DESC LIMIT 200`
+        ).all();
+
+        const tagMap = new Map();
+        const hashtagRe = /(#[a-zA-Z0-9_\u00C0-\u024F\u1E00-\u1EFF]+)/g;
+        for (const r of rows.results || []) {
+          const matches = String(r.content || '').match(hashtagRe);
+          if (!matches) continue;
+          const seenInPost = new Set();
+          const engagement = (r.likes_count || 0) + (r.comments_count || 0) * 2 + (r.reposts_count || 0) * 2;
+          for (const rawTag of matches) {
+            const key = rawTag.toLowerCase();
+            if (seenInPost.has(key)) continue;
+            seenInPost.add(key);
+            const entry = tagMap.get(key) || { tag: rawTag, count: 0, score: 0 };
+            entry.count += 1;
+            entry.score += 1 + engagement * 0.1;
+            tagMap.set(key, entry);
+          }
+        }
+
+        const trends = Array.from(tagMap.values())
+          .sort((a, b) => b.count - a.count || b.score - a.score)
+          .slice(0, 6)
+          .map(({ tag, count }) => ({ tag, count }));
+
+        return json({ trends }, 200, corsHeaders);
+      }
+
       // Search
       if (url.pathname === '/api/search' && request.method === 'GET') {
         const q = (url.searchParams.get('q') || '').trim();
         if (!q) return json({ posts: [] }, 200, corsHeaders);
+        const viewerId = currentUser ? currentUser.id : -1;
         const likeQ = `%${q}%`;
         const rows = await env.DB.prepare(
-          `SELECT p.*, u.handle, u.name, u.avatar_url, u.bio
+          `SELECT p.*, u.handle, u.name, u.avatar_url, u.bio,
+                  EXISTS(SELECT 1 FROM likes l WHERE l.post_id = p.id AND l.user_id = ?) AS liked_by_me,
+                  EXISTS(SELECT 1 FROM reposts r WHERE r.post_id = p.id AND r.user_id = ?) AS reposted_by_me
            FROM posts p
            JOIN users u ON u.id = p.user_id
            WHERE p.visibility = 'public' AND (p.content LIKE ? OR u.handle LIKE ? OR u.name LIKE ?)
            ORDER BY p.created_at DESC LIMIT 30`
-        ).bind(likeQ, likeQ, likeQ).all();
+        ).bind(viewerId, viewerId, likeQ, likeQ, likeQ).all();
         return json({ posts: mapPostRows(rows.results || []) }, 200, corsHeaders);
       }
 
@@ -628,12 +666,56 @@ async function handleGetPostDetail(env, currentUser, postId, corsHeaders) {
   return json({ post }, 200, corsHeaders);
 }
 
+function extractR2Key(mediaUrl, env) {
+  const raw = String(mediaUrl || '').trim();
+  if (!raw) return null;
+  try {
+    const u = new URL(raw);
+    if (u.pathname.startsWith('/media/')) {
+      return decodeURIComponent(u.pathname.slice('/media/'.length));
+    }
+    if (env.R2_PUBLIC_URL) {
+      const base = env.R2_PUBLIC_URL.replace(/\/+$/, '');
+      if (raw.startsWith(base + '/')) {
+        return decodeURIComponent(raw.slice(base.length + 1));
+      }
+    }
+  } catch {
+    if (raw.startsWith('/media/')) {
+      return decodeURIComponent(raw.slice('/media/'.length));
+    }
+  }
+  return null;
+}
+
 async function handleDeletePost(env, currentUser, postId, corsHeaders) {
-  const res = await env.DB.prepare(`DELETE FROM posts WHERE id = ? AND user_id = ?`)
-    .bind(postId, currentUser.id).run();
-  if (res.meta.changes === 0) return json({ error: 'Forbidden or not found' }, 403, corsHeaders);
-  await env.DB.prepare(`UPDATE users SET posts_count = MAX(0, posts_count - 1) WHERE id = ?`).bind(currentUser.id).run();
-  return json({ status: 'deleted' }, 200, corsHeaders);
+  const existing = await env.DB.prepare(
+    `SELECT id, media_url FROM posts WHERE id = ? AND user_id = ? LIMIT 1`
+  ).bind(postId, currentUser.id).first();
+
+  if (!existing) {
+    return json({ error: 'Forbidden or not found' }, 403, corsHeaders);
+  }
+
+  await env.DB.batch([
+    env.DB.prepare(`DELETE FROM comments WHERE post_id = ?`).bind(postId),
+    env.DB.prepare(`DELETE FROM likes WHERE post_id = ?`).bind(postId),
+    env.DB.prepare(`DELETE FROM reposts WHERE post_id = ?`).bind(postId),
+    env.DB.prepare(`DELETE FROM notifications WHERE post_id = ?`).bind(postId),
+    env.DB.prepare(`DELETE FROM posts WHERE id = ? AND user_id = ?`).bind(postId, currentUser.id),
+    env.DB.prepare(`UPDATE users SET posts_count = MAX(0, posts_count - 1) WHERE id = ?`).bind(currentUser.id),
+  ]);
+
+  if (env.MEDIA_BUCKET) {
+    const keys = parseMediaUrls(existing.media_url)
+      .map((u) => extractR2Key(u, env))
+      .filter(Boolean);
+    if (keys.length) {
+      await Promise.allSettled(keys.map((k) => env.MEDIA_BUCKET.delete(k)));
+    }
+  }
+
+  return json({ status: 'deleted', id: postId }, 200, corsHeaders);
 }
 
 async function handleToggleLike(env, currentUser, postId, corsHeaders) {
