@@ -1077,59 +1077,17 @@
           : ''
       }
 
-      <div class="inline-composer">
+      <div class="inline-composer composer-launch-bar" data-open-compose>
         ${renderAvatar(currentUser, 'avatar-md')}
-        <div class="inline-composer-main">
-          <textarea id="inlinePostText" class="inline-composer-input" placeholder="What's new?" rows="2" maxlength="1000"></textarea>
-          ${
-            state.inlineMediaItems.length
-              ? state.inlineMediaItems[0].type === 'video'
-                ? `<div class="inline-media-preview">
-                    <video src="${state.inlineMediaItems[0].previewUrl}" controls></video>
-                    <button type="button" class="media-remove-btn" data-remove-inline-media="0" aria-label="Remove media">×</button>
-                  </div>`
-                : state.inlineMediaItems.length === 1
-                ? `<div class="inline-media-preview">
-                    <img src="${state.inlineMediaItems[0].previewUrl}" alt="Preview" />
-                    <button type="button" class="media-remove-btn" data-remove-inline-media="0" aria-label="Remove media">×</button>
-                  </div>`
-                : `<div class="inline-media-preview composer-media-grid">
-                    ${state.inlineMediaItems
-                      .map(
-                        (item, idx) => `
-                      <div class="composer-media-thumb">
-                        <img src="${item.previewUrl}" alt="Preview" />
-                        <button type="button" class="media-remove-btn" data-remove-inline-media="${idx}" aria-label="Remove media">×</button>
-                      </div>`
-                      )
-                      .join('')}
-                  </div>`
-              : ''
-          }
-          <div class="inline-composer-actions">
-            <div class="compose-tools-left">
-              <label class="icon-btn" title="Add photos" aria-label="Add photos">
-                <input type="file" id="inlineImageInput" accept="image/*" multiple hidden />
-                ${ICONS.image}
-              </label>
-              <label class="icon-btn" title="Take photo" aria-label="Take photo">
-                <input type="file" id="inlineCameraInput" accept="image/*" capture="environment" hidden />
-                ${ICONS.camera}
-              </label>
-              <label class="nsfw-toggle" title="Mark as 18+ sensitive content">
-                <input type="checkbox" id="inlineNsfwToggle" />
-                <span class="nsfw-switch"></span>
-                <span class="nsfw-label">18+</span>
-              </label>
-            </div>
-            <div style="display:flex; align-items:center; gap:8px;">
-              <span class="upload-status-pill" id="inlineUploadStatus" ${state.backgroundUploads > 0 ? '' : 'hidden'}>
-                <span class="mini-spinner" aria-hidden="true"></span>
-                <span>Processing...</span>
-              </span>
-              <button type="button" class="btn-primary btn-sm" id="inlinePostSubmitBtn" disabled>Post</button>
-            </div>
-          </div>
+        <button type="button" class="composer-launch-prompt" data-open-compose>What's new?</button>
+        <div class="composer-launch-tools">
+          <button type="button" class="icon-btn" data-open-compose-action="image" title="Add photos" aria-label="Add photos">
+            ${ICONS.image}
+          </button>
+          <button type="button" class="icon-btn" data-open-compose-action="camera" title="Take photo" aria-label="Take photo">
+            ${ICONS.camera}
+          </button>
+          <button type="button" class="btn-primary btn-sm" data-open-compose>Post</button>
         </div>
       </div>
 
@@ -1161,36 +1119,18 @@
     if (loadMoreBtn) loadMoreBtn.addEventListener('click', loadMoreFeed);
     observePostImpressions();
 
-    // Bind inline composer events
-    const textarea = document.getElementById('inlinePostText');
-    const submitBtn = document.getElementById('inlinePostSubmitBtn');
-    const syncBtn = () => {
-      submitBtn.disabled = !textarea.value.trim() && state.inlineMediaItems.length === 0;
-    };
-    textarea.addEventListener('input', syncBtn);
-    syncBtn();
-
-    document.getElementById('inlineImageInput').addEventListener('change', (e) => handleMediaSelect(e, 'inline', 'image'));
-    document.getElementById('inlineCameraInput').addEventListener('change', (e) => handleMediaSelect(e, 'inline', 'image'));
-    el.querySelectorAll('[data-remove-inline-media]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const idx = Number(btn.getAttribute('data-remove-inline-media'));
-        state.inlineMediaItems.splice(idx, 1);
-        renderFeedView();
+    el.querySelectorAll('[data-open-compose]').forEach((node) => {
+      node.addEventListener('click', (e) => {
+        if (e.target.closest('[data-open-compose-action]')) return;
+        e.stopPropagation();
+        openComposeModal();
       });
     });
-
-    submitBtn.addEventListener('click', async () => {
-      if (!requireAuth()) return;
-      const isNsfw = Boolean(document.getElementById('inlineNsfwToggle')?.checked);
-      await publishPost({
-        content: textarea.value.trim(),
-        mediaItems: [...state.inlineMediaItems],
-        visibility: 'public',
-        isNsfw,
+    el.querySelectorAll('[data-open-compose-action]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        openComposeModal(btn.getAttribute('data-open-compose-action'));
       });
-      state.inlineMediaItems = [];
-      renderFeedView();
     });
 
     const bannerLoginBtn = document.getElementById('bannerLoginBtn');
@@ -1604,54 +1544,17 @@
 
       ${
         isMe
-          ? `<div class="inline-composer">
+          ? `<div class="inline-composer composer-launch-bar" data-open-compose>
               ${renderAvatar(profile, 'avatar-md')}
-              <div class="inline-composer-main">
-                <textarea id="profilePostText" class="inline-composer-input" placeholder="Share something on your profile..." rows="2" maxlength="1000"></textarea>
-                ${
-                  state.profileMediaItems.length
-                    ? state.profileMediaItems.length === 1
-                      ? `<div class="inline-media-preview">
-                          <img src="${state.profileMediaItems[0].previewUrl}" alt="Preview" />
-                          <button type="button" class="media-remove-btn" data-remove-profile-media="0" aria-label="Remove media">×</button>
-                        </div>`
-                      : `<div class="inline-media-preview composer-media-grid">
-                          ${state.profileMediaItems
-                            .map(
-                              (item, idx) => `
-                            <div class="composer-media-thumb">
-                              <img src="${item.previewUrl}" alt="Preview" />
-                              <button type="button" class="media-remove-btn" data-remove-profile-media="${idx}" aria-label="Remove media">×</button>
-                            </div>`
-                            )
-                            .join('')}
-                        </div>`
-                    : ''
-                }
-                <div class="inline-composer-actions">
-                  <div class="compose-tools-left">
-                    <label class="icon-btn" title="Add photos" aria-label="Add photos">
-                      <input type="file" id="profileImageInput" accept="image/*" multiple hidden />
-                      ${ICONS.image}
-                    </label>
-                    <label class="icon-btn" title="Take photo" aria-label="Take photo">
-                      <input type="file" id="profileCameraInput" accept="image/*" capture="environment" hidden />
-                      ${ICONS.camera}
-                    </label>
-                    <label class="nsfw-toggle" title="Mark as 18+ sensitive content">
-                      <input type="checkbox" id="profileNsfwToggle" />
-                      <span class="nsfw-switch"></span>
-                      <span class="nsfw-label">18+</span>
-                    </label>
-                  </div>
-                  <div style="display:flex; align-items:center; gap:8px;">
-                    <span class="upload-status-pill" id="profileUploadStatus" ${state.backgroundUploads > 0 ? '' : 'hidden'}>
-                      <span class="mini-spinner" aria-hidden="true"></span>
-                      <span>Processing...</span>
-                    </span>
-                    <button type="button" class="btn-primary btn-sm" id="profilePostSubmitBtn" disabled>Post</button>
-                  </div>
-                </div>
+              <button type="button" class="composer-launch-prompt" data-open-compose>Share something on your profile...</button>
+              <div class="composer-launch-tools">
+                <button type="button" class="icon-btn" data-open-compose-action="image" title="Add photos" aria-label="Add photos">
+                  ${ICONS.image}
+                </button>
+                <button type="button" class="icon-btn" data-open-compose-action="camera" title="Take photo" aria-label="Take photo">
+                  ${ICONS.camera}
+                </button>
+                <button type="button" class="btn-primary btn-sm" data-open-compose>Post</button>
               </div>
             </div>`
           : ''
@@ -1709,40 +1612,17 @@
     if (editBtn) editBtn.addEventListener('click', () => navigate('account'));
 
     if (isMe) {
-      const pTextarea = document.getElementById('profilePostText');
-      const pSubmitBtn = document.getElementById('profilePostSubmitBtn');
-      const pImgInput = document.getElementById('profileImageInput');
-      if (pTextarea && pSubmitBtn) {
-        const syncPBtn = () => {
-          pSubmitBtn.disabled = !pTextarea.value.trim() && state.profileMediaItems.length === 0;
-        };
-        pTextarea.addEventListener('input', syncPBtn);
-        syncPBtn();
-        pSubmitBtn.addEventListener('click', async () => {
-          if (!requireAuth()) return;
-          const isNsfw = Boolean(document.getElementById('profileNsfwToggle')?.checked);
-          await publishPost({
-            content: pTextarea.value.trim(),
-            mediaItems: [...state.profileMediaItems],
-            visibility: 'public',
-            isNsfw,
-          });
-          state.profileMediaItems = [];
-          renderProfileView();
+      el.querySelectorAll('[data-open-compose]').forEach((node) => {
+        node.addEventListener('click', (e) => {
+          if (e.target.closest('[data-open-compose-action]')) return;
+          e.stopPropagation();
+          openComposeModal();
         });
-      }
-      if (pImgInput) {
-        pImgInput.addEventListener('change', (e) => handleMediaSelect(e, 'profile', 'image'));
-      }
-      const pCamInput = document.getElementById('profileCameraInput');
-      if (pCamInput) {
-        pCamInput.addEventListener('change', (e) => handleMediaSelect(e, 'profile', 'image'));
-      }
-      el.querySelectorAll('[data-remove-profile-media]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          const idx = Number(btn.getAttribute('data-remove-profile-media'));
-          state.profileMediaItems.splice(idx, 1);
-          renderProfileView();
+      });
+      el.querySelectorAll('[data-open-compose-action]').forEach((btn) => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          openComposeModal(btn.getAttribute('data-open-compose-action'));
         });
       });
     }
@@ -2598,7 +2478,7 @@
   }
 
   // --- Compose Modal ---
-  function openComposeModal() {
+  function openComposeModal(initialAction) {
     if (!requireAuth()) return;
     const modal = document.getElementById('composeModal');
     const avatarEl = document.getElementById('composeAvatar');
@@ -2614,7 +2494,14 @@
     updateComposeModalMedia();
     updateComposeCounter();
     modal.hidden = false;
-    setTimeout(() => textarea.focus(), 50);
+    setTimeout(() => {
+      textarea.focus();
+      if (initialAction === 'image') {
+        document.getElementById('composeImageInput')?.click();
+      } else if (initialAction === 'camera') {
+        document.getElementById('composeCameraInput')?.click();
+      }
+    }, 50);
   }
 
   function closeComposeModal() {

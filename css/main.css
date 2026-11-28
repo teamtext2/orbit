@@ -391,6 +391,37 @@ video {
   margin-top: 8px;
 }
 
+.composer-launch-bar {
+  align-items: center;
+  gap: 12px;
+  cursor: pointer;
+}
+
+.composer-launch-prompt {
+  flex: 1;
+  text-align: left;
+  padding: 10px 16px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  color: var(--text-soft);
+  font-size: 14.5px;
+  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+}
+
+.composer-launch-bar:hover .composer-launch-prompt {
+  background: var(--bg-hover);
+  border-color: var(--border-strong);
+  color: var(--text-muted);
+}
+
+.composer-launch-tools {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
 .inline-media-preview {
   position: relative;
   margin-top: 8px;
@@ -2371,11 +2402,25 @@ video {
   }
 
   .compose-sheet {
-    width: min(560px, 94vw);
+    width: min(720px, 92vw);
     height: auto;
-    max-height: 86vh;
+    max-height: 88vh;
     border-radius: var(--radius-lg);
     box-shadow: var(--shadow-lg);
+  }
+
+  .compose-body {
+    padding: 20px 24px;
+  }
+
+  .compose-textarea {
+    min-height: 170px;
+    font-size: 18px;
+  }
+
+  .compose-media-preview img,
+  .compose-media-preview video {
+    max-height: 440px;
   }
 
   .orbit-toast {
