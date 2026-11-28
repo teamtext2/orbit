@@ -535,6 +535,31 @@ video {
   color: var(--text-muted);
 }
 
+.post-vis-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+.post-vis-badge.is-public {
+  background: var(--bg-subtle);
+  color: var(--text-muted);
+}
+
+.post-vis-badge.is-friends {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.post-vis-badge.is-private {
+  background: #f1f3f5;
+  color: #495057;
+}
+
 .post-menu-wrap {
   position: relative;
 }
@@ -1725,6 +1750,51 @@ video {
   font-size: 12px;
   color: var(--text-muted);
   margin-top: 4px;
+}
+
+.crop-ratio-bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.crop-ratio-btn {
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 5px 11px;
+  border-radius: var(--radius-pill);
+  cursor: pointer;
+}
+
+.crop-ratio-btn.is-active {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.media-crop-btn {
+  position: absolute;
+  bottom: 8px;
+  left: 8px;
+  border: none;
+  background: rgba(15, 20, 25, 0.76);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  cursor: pointer;
+  z-index: 2;
+}
+
+.media-crop-btn:hover {
+  background: rgba(15, 20, 25, 0.92);
 }
 
 .crop-viewport {

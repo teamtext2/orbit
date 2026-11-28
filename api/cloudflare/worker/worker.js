@@ -821,11 +821,24 @@ async function handleGetFeed(request, env, currentUser, tab, limit, offset, seed
       WHERE (p.user_id = ? OR p.user_id IN (SELECT following_id FROM follows WHERE follower_id = ?))
         AND p.user_id NOT IN (SELECT blocked_id FROM blocks WHERE blocker_id = ?)
         AND p.id NOT IN (SELECT post_id FROM hidden_posts WHERE user_id = ?)
-        AND p.visibility IN ('public', 'followers')
+        AND (
+          p.visibility = 'public'
+          OR (
+            p.visibility IN ('friends', 'followers')
+            AND (? > 0)
+            AND (
+              p.user_id = ?
+              OR (
+                EXISTS(SELECT 1 FROM follows f1 WHERE f1.follower_id = p.user_id AND f1.following_id = ?)
+                AND EXISTS(SELECT 1 FROM follows f2 WHERE f2.follower_id = ? AND f2.following_id = p.user_id)
+              )
+            )
+          )
+        )
       ORDER BY p.created_at DESC
       LIMIT ? OFFSET ?
     `;
-    params = [viewerId, viewerId, viewerId, viewerId, viewerId, viewerId, fetchLimit, offset];
+    params = [viewerId, viewerId, viewerId, viewerId, viewerId, viewerId, viewerId, viewerId, viewerId, viewerId, fetchLimit, offset];
   } else {
     sql = `
       SELECT p.*, u.handle,
@@ -885,13 +898,23 @@ async function handleGetForYouFeed(request, env, currentUser, limit, offset, see
      LEFT JOIN orbit_user_profiles op ON op.user_id = u.id
      WHERE (
        p.visibility = 'public'
-       OR (p.visibility = 'followers' AND (? > 0) AND (p.user_id = ? OR p.user_id IN (SELECT following_id FROM follows WHERE follower_id = ?)))
+       OR (
+         p.visibility IN ('friends', 'followers')
+         AND (? > 0)
+         AND (
+           p.user_id = ?
+           OR (
+             EXISTS(SELECT 1 FROM follows f1 WHERE f1.follower_id = p.user_id AND f1.following_id = ?)
+             AND EXISTS(SELECT 1 FROM follows f2 WHERE f2.follower_id = ? AND f2.following_id = p.user_id)
+           )
+         )
+       )
      )
        AND p.user_id NOT IN (SELECT blocked_id FROM blocks WHERE blocker_id = ?)
        AND p.id NOT IN (SELECT post_id FROM hidden_posts WHERE user_id = ?)
      ORDER BY p.created_at DESC
      LIMIT 150`
-  ).bind(viewerId, viewerId, viewerKey, viewerId, viewerId, viewerId, viewerId, viewerId).all();
+  ).bind(viewerId, viewerId, viewerKey, viewerId, viewerId, viewerId, viewerId, viewerId, viewerId).all();
 
   const candidates = candidatesRes.results || [];
   if (!candidates.length) {
@@ -1083,10 +1106,23 @@ async function handleRealtimeSync(env, currentUser, since, postId, tab, corsHead
         AND (p.user_id = ? OR p.user_id IN (SELECT following_id FROM follows WHERE follower_id = ?))
         AND p.user_id NOT IN (SELECT blocked_id FROM blocks WHERE blocker_id = ?)
         AND p.id NOT IN (SELECT post_id FROM hidden_posts WHERE user_id = ?)
-        AND p.visibility IN ('public', 'followers')
+        AND (
+          p.visibility = 'public'
+          OR (
+            p.visibility IN ('friends', 'followers')
+            AND (? > 0)
+            AND (
+              p.user_id = ?
+              OR (
+                EXISTS(SELECT 1 FROM follows f1 WHERE f1.follower_id = p.user_id AND f1.following_id = ?)
+                AND EXISTS(SELECT 1 FROM follows f2 WHERE f2.follower_id = ? AND f2.following_id = p.user_id)
+              )
+            )
+          )
+        )
       ORDER BY p.created_at DESC LIMIT 20
     `;
-    newPostsParams = [viewerId, viewerId, safeSince, viewerId, viewerId, viewerId, viewerId];
+    newPostsParams = [viewerId, viewerId, safeSince, viewerId, viewerId, viewerId, viewerId, viewerId, viewerId, viewerId, viewerId];
   } else {
     newPostsSql = `
       SELECT p.*, u.handle,
@@ -1180,7 +1216,7 @@ async function handleCreatePost(env, currentUser, body, corsHeaders, ctx) {
   const mediaUrls = rawUrls.length ? rawUrls : (singleUrl ? [singleUrl] : []);
   const storedMediaUrl = mediaUrls.length > 1 ? JSON.stringify(mediaUrls) : (mediaUrls[0] || '');
   const mediaType = String(body.media_type || (mediaUrls.length ? 'image' : '')).trim();
-  const visibility = ['public', 'followers', 'private'].includes(body.visibility) ? body.visibility : 'public';
+  const visibility = ['public', 'friends', 'followers', 'private'].includes(body.visibility) ? body.visibility : 'public';
   const isNsfw = body.is_nsfw ? 1 : 0;
 
   if (!content && mediaUrls.length === 0) {
@@ -1283,6 +1319,19 @@ async function handleGetPostDetail(env, currentUser, postId, corsHeaders) {
   ).bind(viewerId, viewerId, postId).first();
 
   if (!row) return json({ error: 'Post not found' }, 404, corsHeaders);
+
+  if (row.visibility === 'private' && row.user_id !== viewerId) {
+    return json({ error: 'Post not found' }, 404, corsHeaders);
+  }
+  if ((row.visibility === 'friends' || row.visibility === 'followers') && row.user_id !== viewerId) {
+    if (viewerId <= 0) return json({ error: 'Post not found' }, 404, corsHeaders);
+    const mutual = await env.DB.prepare(
+      `SELECT 1 FROM follows f1
+       JOIN follows f2 ON f2.follower_id = ? AND f2.following_id = ?
+       WHERE f1.follower_id = ? AND f1.following_id = ? LIMIT 1`
+    ).bind(viewerId, row.user_id, row.user_id, viewerId).first();
+    if (!mutual) return json({ error: 'Post not found' }, 404, corsHeaders);
+  }
 
   const commentsRes = await env.DB.prepare(
     `SELECT c.id, c.post_id, c.parent_id, c.reply_to_handle, c.reply_to_name, c.content, c.likes_count, c.created_at,
@@ -1607,9 +1656,18 @@ async function handleGetUserProfile(env, currentUser, handle, limit, offset, cor
      JOIN users u ON u.id = p.user_id
      LEFT JOIN orbit_user_profiles op ON op.user_id = u.id
      WHERE p.user_id = ?
-       AND (p.visibility = 'public' OR p.user_id = ?)
+       AND (
+         p.visibility = 'public'
+         OR p.user_id = ?
+         OR (
+           p.visibility IN ('friends', 'followers')
+           AND (? > 0)
+           AND EXISTS(SELECT 1 FROM follows f1 WHERE f1.follower_id = p.user_id AND f1.following_id = ?)
+           AND EXISTS(SELECT 1 FROM follows f2 WHERE f2.follower_id = ? AND f2.following_id = p.user_id)
+         )
+       )
      ORDER BY p.created_at DESC LIMIT ? OFFSET ?`
-  ).bind(viewerId, viewerId, user.id, viewerId, fetchLimit, offset).all();
+  ).bind(viewerId, viewerId, user.id, viewerId, viewerId, viewerId, viewerId, fetchLimit, offset).all();
 
   const results = postsRes.results || [];
   const hasMore = results.length > limit;

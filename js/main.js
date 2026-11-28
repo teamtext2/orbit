@@ -1056,6 +1056,16 @@
     `;
   }
 
+  function renderVisibilityBadge(visibility) {
+    if (visibility === 'friends' || visibility === 'followers') {
+      return '<span class="post-vis-badge is-friends" title="Friends (mutual followers only)">Friends</span>';
+    }
+    if (visibility === 'private') {
+      return '<span class="post-vis-badge is-private" title="Only me">Only me</span>';
+    }
+    return '<span class="post-vis-badge is-public" title="Public: visible to everyone">Public</span>';
+  }
+
   function renderPostCard(post) {
     const u = post.user || { handle: 'spac2', name: 'Spac2' };
     const isOwner = state.user && state.user.handle === u.handle;
@@ -1079,6 +1089,7 @@
               <span class="post-name" data-open-profile="${escapeHtml(u.handle)}">${escapeHtml(u.name)}</span>
               <span class="post-handle">@${escapeHtml(u.handle)}</span>
               <span class="post-time">· ${formatRelativeTime(post.created_at)}</span>
+              ${renderVisibilityBadge(post.visibility)}
               ${
                 post._uploading
                   ? '<span class="post-status-badge">· Processing...</span>'
@@ -2451,6 +2462,34 @@
 
     const newItems = [];
     if (mediaType === 'image') {
+      if (target === 'modal' && files.length === 1) {
+        const file = files[0];
+        openPostImageCropper(file, async (croppedFile, croppedPreviewUrl) => {
+          const existingImages = state.modalMediaItems.filter((i) => i.type === 'image');
+          state.modalMediaItems = [
+            ...existingImages,
+            { file: croppedFile, originalFile: file, previewUrl: croppedPreviewUrl, type: 'image' },
+          ].slice(0, 20);
+          updateComposeModalMedia();
+          updateComposeCounter();
+        }, async () => {
+          let previewUrl = '';
+          try {
+            previewUrl = await fileToBase64(file);
+          } catch {
+            previewUrl = URL.createObjectURL(file);
+          }
+          const existingImages = state.modalMediaItems.filter((i) => i.type === 'image');
+          state.modalMediaItems = [
+            ...existingImages,
+            { file, originalFile: file, previewUrl, type: 'image' },
+          ].slice(0, 20);
+          updateComposeModalMedia();
+          updateComposeCounter();
+        });
+        return;
+      }
+
       for (const file of files.slice(0, 20)) {
         let previewUrl = '';
         try {
@@ -2458,7 +2497,7 @@
         } catch {
           previewUrl = URL.createObjectURL(file);
         }
-        newItems.push({ file, previewUrl, type: 'image' });
+        newItems.push({ file, originalFile: file, previewUrl, type: 'image' });
       }
     } else {
       const file = files[0];
@@ -2653,7 +2692,8 @@
     } else if (state.modalMediaItems.length === 1) {
       box.className = 'compose-media-preview';
       box.innerHTML = `
-        <img src="${state.modalMediaItems[0].previewUrl}" alt="Preview" />
+        <img src="${state.modalMediaItems[0].previewUrl}" alt="Preview" data-crop-modal-media="0" title="Click to crop" style="cursor:pointer;" />
+        <button type="button" class="media-crop-btn" data-crop-modal-media="0" aria-label="Crop image">Crop</button>
         <button type="button" class="media-remove-btn" data-remove-modal-media="0" aria-label="Remove media">×</button>
       `;
     } else {
@@ -2662,12 +2702,31 @@
         .map(
           (item, idx) => `
           <div class="composer-media-thumb">
-            <img src="${item.previewUrl}" alt="Preview" />
+            <img src="${item.previewUrl}" alt="Preview" data-crop-modal-media="${idx}" title="Click to crop" style="cursor:pointer;" />
+            <button type="button" class="media-crop-btn" data-crop-modal-media="${idx}" aria-label="Crop image">Crop</button>
             <button type="button" class="media-remove-btn" data-remove-modal-media="${idx}" aria-label="Remove media">×</button>
           </div>`
         )
         .join('');
     }
+
+    box.querySelectorAll('[data-crop-modal-media]').forEach((el) => {
+      el.onclick = () => {
+        const idx = Number(el.getAttribute('data-crop-modal-media'));
+        const item = state.modalMediaItems[idx];
+        if (!item || item.type !== 'image') return;
+        const sourceFile = item.originalFile || item.file;
+        openPostImageCropper(sourceFile, (croppedFile, croppedPreviewUrl) => {
+          state.modalMediaItems[idx] = {
+            ...item,
+            file: croppedFile,
+            originalFile: sourceFile,
+            previewUrl: croppedPreviewUrl,
+          };
+          updateComposeModalMedia();
+        });
+      };
+    });
 
     box.querySelectorAll('[data-remove-modal-media]').forEach((btn) => {
       btn.onclick = () => {
@@ -2687,17 +2746,63 @@
       !textarea.value.trim() && state.modalMediaItems.length === 0;
   }
 
-  // --- Image Cropper Modal (Avatar 1:1 & Cover 3:1) ---
-  function openImageCropModal({ file, title, aspectRatio = 1, isCircle = false, outputWidth = 512, outputHeight = 512, onConfirm }) {
+  function openPostImageCropper(file, onConfirm, onCancel = null) {
+    openImageCropModal({
+      file,
+      title: 'Crop Image',
+      aspectRatio: 1,
+      allowAspectSwitch: true,
+      onConfirm,
+      onCancel,
+    });
+  }
+
+  // --- Image Cropper Modal (Avatar 1:1, Cover 3:1 & Post Aspect Ratios) ---
+  function openImageCropModal({
+    file,
+    title,
+    aspectRatio = 1,
+    isCircle = false,
+    outputWidth = 512,
+    outputHeight = 512,
+    allowAspectSwitch = false,
+    onConfirm,
+    onCancel = null,
+  }) {
     const modal = document.getElementById('genericModal');
     const content = document.getElementById('genericModalContent');
     const objectUrl = URL.createObjectURL(file);
 
-    const vpWidth = Math.min(340, window.innerWidth - 64);
-    const vpHeight = Math.round(vpWidth / aspectRatio);
+    const maxVpW = Math.min(340, window.innerWidth - 64);
+    const maxVpH = Math.min(340, Math.max(220, Math.round(window.innerHeight * 0.46)));
+
+    const computeViewportDims = (ratio) => {
+      let w = maxVpW;
+      let h = Math.round(w / ratio);
+      if (h > maxVpH) {
+        h = maxVpH;
+        w = Math.round(h * ratio);
+      }
+      return { w: Math.max(120, w), h: Math.max(120, h) };
+    };
+
+    let currentRatioKey = allowAspectSwitch ? 'original' : 'locked';
+    let currentRatio = aspectRatio;
+    let { w: vpWidth, h: vpHeight } = computeViewportDims(currentRatio);
 
     content.innerHTML = `
       <h3>${escapeHtml(title || 'Crop Image')}</h3>
+      ${
+        allowAspectSwitch
+          ? `<div class="crop-ratio-bar" id="cropRatioBar">
+              <button type="button" class="crop-ratio-btn is-active" data-ratio="original">Original</button>
+              <button type="button" class="crop-ratio-btn" data-ratio="1">1:1</button>
+              <button type="button" class="crop-ratio-btn" data-ratio="0.8">4:5</button>
+              <button type="button" class="crop-ratio-btn" data-ratio="1.7778">16:9</button>
+              <button type="button" class="crop-ratio-btn" data-ratio="1.5">3:2</button>
+            </div>`
+          : ''
+      }
       <div class="crop-viewport" id="cropViewport" style="width:${vpWidth}px; height:${vpHeight}px;">
         <img id="cropPreviewImg" src="${objectUrl}" alt="Crop preview" />
         <div class="crop-guide ${isCircle ? 'is-circle' : ''}"></div>
@@ -2707,7 +2812,7 @@
         <input type="range" id="cropZoomRange" min="1" max="3" step="0.05" value="1" />
       </div>
       <div style="display:flex; justify-content:flex-end; gap:10px;">
-        <button type="button" class="btn-secondary btn-sm" id="cropCancelBtn">Cancel</button>
+        <button type="button" class="btn-secondary btn-sm" id="cropCancelBtn">${allowAspectSwitch && onCancel ? 'Use Original' : 'Cancel'}</button>
         <button type="button" class="btn-primary btn-sm" id="cropApplyBtn">Apply</button>
       </div>
     `;
@@ -2726,6 +2831,7 @@
     let startY = 0;
 
     const applyTransform = () => {
+      if (!img.naturalWidth || !img.naturalHeight) return;
       const scale = baseScale * zoom;
       const maxPanX = Math.max(0, (img.naturalWidth * scale - vpWidth) / 2);
       const maxPanY = Math.max(0, (img.naturalHeight * scale - vpHeight) / 2);
@@ -2736,12 +2842,49 @@
       img.style.transform = `translate(-50%, -50%) translate(${panX}px, ${panY}px) scale(${scale})`;
     };
 
-    img.onload = () => {
-      baseScale = Math.max(vpWidth / img.naturalWidth, vpHeight / img.naturalHeight);
+    const setRatio = (ratioKey) => {
+      currentRatioKey = ratioKey;
+      if (ratioKey === 'original' && img.naturalWidth && img.naturalHeight) {
+        currentRatio = img.naturalWidth / img.naturalHeight;
+      } else if (ratioKey !== 'original' && ratioKey !== 'locked') {
+        currentRatio = Number(ratioKey) || 1;
+      }
+      const dims = computeViewportDims(currentRatio);
+      vpWidth = dims.w;
+      vpHeight = dims.h;
+      vp.style.width = `${vpWidth}px`;
+      vp.style.height = `${vpHeight}px`;
+      if (img.naturalWidth && img.naturalHeight) {
+        baseScale = Math.max(vpWidth / img.naturalWidth, vpHeight / img.naturalHeight);
+      }
+      zoom = 1;
+      zoomInput.value = '1';
+      panX = 0;
+      panY = 0;
       applyTransform();
+    };
+
+    img.onload = () => {
+      if (currentRatioKey === 'original') {
+        setRatio('original');
+      } else {
+        baseScale = Math.max(vpWidth / img.naturalWidth, vpHeight / img.naturalHeight);
+        applyTransform();
+      }
     };
     if (img.complete && img.naturalWidth) {
       img.onload();
+    }
+
+    if (allowAspectSwitch) {
+      const ratioBar = document.getElementById('cropRatioBar');
+      ratioBar?.querySelectorAll('.crop-ratio-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          ratioBar.querySelectorAll('.crop-ratio-btn').forEach((b) => b.classList.remove('is-active'));
+          btn.classList.add('is-active');
+          setRatio(btn.getAttribute('data-ratio') || 'original');
+        });
+      });
     }
 
     vp.addEventListener('pointerdown', (e) => {
@@ -2769,18 +2912,33 @@
       URL.revokeObjectURL(objectUrl);
     };
 
-    document.getElementById('cropCancelBtn').onclick = cleanup;
+    document.getElementById('cropCancelBtn').onclick = async () => {
+      cleanup();
+      if (onCancel) await onCancel();
+    };
     document.getElementById('cropApplyBtn').onclick = async () => {
+      let outW = outputWidth;
+      let outH = outputHeight;
+      if (allowAspectSwitch) {
+        const maxOut = 1440;
+        if (currentRatio >= 1) {
+          outW = maxOut;
+          outH = Math.max(1, Math.round(maxOut / currentRatio));
+        } else {
+          outH = maxOut;
+          outW = Math.max(1, Math.round(maxOut * currentRatio));
+        }
+      }
       const canvas = document.createElement('canvas');
-      canvas.width = outputWidth;
-      canvas.height = outputHeight;
+      canvas.width = outW;
+      canvas.height = outH;
       const ctx = canvas.getContext('2d');
 
       const scale = baseScale * zoom;
-      const drawW = img.naturalWidth * scale * (outputWidth / vpWidth);
-      const drawH = img.naturalHeight * scale * (outputHeight / vpHeight);
-      const drawX = outputWidth / 2 + panX * (outputWidth / vpWidth) - drawW / 2;
-      const drawY = outputHeight / 2 + panY * (outputHeight / vpHeight) - drawH / 2;
+      const drawW = img.naturalWidth * scale * (outW / vpWidth);
+      const drawH = img.naturalHeight * scale * (outH / vpHeight);
+      const drawX = outW / 2 + panX * (outW / vpWidth) - drawW / 2;
+      const drawY = outH / 2 + panY * (outH / vpHeight) - drawH / 2;
 
       ctx.drawImage(img, drawX, drawY, drawW, drawH);
 
