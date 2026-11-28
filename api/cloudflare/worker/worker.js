@@ -44,6 +44,7 @@ async function ensureSchema(env) {
           media_url TEXT DEFAULT '',
           media_type TEXT DEFAULT '',
           visibility TEXT NOT NULL DEFAULT 'public',
+          is_nsfw INTEGER NOT NULL DEFAULT 0,
           likes_count INTEGER NOT NULL DEFAULT 0,
           comments_count INTEGER NOT NULL DEFAULT 0,
           reposts_count INTEGER NOT NULL DEFAULT 0,
@@ -220,6 +221,7 @@ async function ensureSchema(env) {
         `ALTER TABLE comments ADD COLUMN reply_to_handle TEXT NOT NULL DEFAULT ''`,
         `ALTER TABLE comments ADD COLUMN reply_to_name TEXT NOT NULL DEFAULT ''`,
         `ALTER TABLE comments ADD COLUMN likes_count INTEGER NOT NULL DEFAULT 0`,
+        `ALTER TABLE posts ADD COLUMN is_nsfw INTEGER NOT NULL DEFAULT 0`,
       ];
       for (const sql of migrations) {
         await env.DB.prepare(sql).run().catch(() => null);
@@ -774,6 +776,7 @@ function mapPostRows(rows) {
       media_urls: mediaUrls,
       media_type: r.media_type,
       visibility: r.visibility,
+      is_nsfw: Boolean(r.is_nsfw),
       likes_count: r.likes_count,
       comments_count: r.comments_count,
       reposts_count: r.reposts_count,
@@ -1133,6 +1136,7 @@ async function handleCreatePost(env, currentUser, body, corsHeaders, ctx) {
   const storedMediaUrl = mediaUrls.length > 1 ? JSON.stringify(mediaUrls) : (mediaUrls[0] || '');
   const mediaType = String(body.media_type || (mediaUrls.length ? 'image' : '')).trim();
   const visibility = ['public', 'followers', 'private'].includes(body.visibility) ? body.visibility : 'public';
+  const isNsfw = body.is_nsfw ? 1 : 0;
 
   if (!content && mediaUrls.length === 0) {
     return json({ error: 'Post cannot be empty' }, 400, corsHeaders);
@@ -1143,9 +1147,9 @@ async function handleCreatePost(env, currentUser, body, corsHeaders, ctx) {
 
   const batch = [
     env.DB.prepare(
-      `INSERT INTO posts (id, user_id, content, media_url, media_type, visibility, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`
-    ).bind(id, currentUser.id, content, storedMediaUrl, mediaType, visibility, now),
+      `INSERT INTO posts (id, user_id, content, media_url, media_type, visibility, is_nsfw, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+    ).bind(id, currentUser.id, content, storedMediaUrl, mediaType, visibility, isNsfw, now),
     env.DB.prepare(`UPDATE users SET posts_count = posts_count + 1 WHERE id = ?`).bind(currentUser.id),
   ];
 
@@ -1198,6 +1202,7 @@ async function handleCreatePost(env, currentUser, body, corsHeaders, ctx) {
         media_urls: mediaUrls,
         media_type: mediaType,
         visibility,
+        is_nsfw: Boolean(isNsfw),
         likes_count: 0,
         comments_count: 0,
         reposts_count: 0,

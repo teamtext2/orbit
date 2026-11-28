@@ -140,6 +140,7 @@
     trends: [],
     blockedUsers: [],
     hiddenPostIds: new Set(),
+    revealedNsfwPosts: new Set(),
     replyingTo: null,
     pushSubscribed: false,
     lastRealtimeTs: Date.now(),
@@ -955,25 +956,38 @@
       : [];
     if (!mediaUrls.length) return '';
 
+    const isLockedNsfw = Boolean(post.is_nsfw && !state.revealedNsfwPosts.has(post.id));
+    const nsfwOverlayHtml = isLockedNsfw
+      ? `<div class="nsfw-overlay">
+           <span class="nsfw-pill">18+</span>
+           <span class="nsfw-title">Sensitive Content (18+)</span>
+           <button type="button" class="nsfw-reveal-btn" data-reveal-nsfw="${escapeHtml(post.id)}">Show Image</button>
+         </div>`
+      : '';
+    const nsfwClass = isLockedNsfw ? ' is-nsfw-locked' : '';
+
     if (post.media_type === 'video') {
-      return `<div class="post-media"><video src="${escapeHtml(mediaUrls[0])}" controls playsinline preload="metadata"></video></div>`;
+      return `<div class="post-media${nsfwClass}"><video src="${escapeHtml(mediaUrls[0])}" controls playsinline preload="metadata"></video>${nsfwOverlayHtml}</div>`;
     }
     if (mediaUrls.length === 1) {
-      return `<div class="post-media"><img src="${escapeHtml(mediaUrls[0])}" alt="Post image" loading="lazy" data-open-gallery="${escapeHtml(post.id)}" data-gallery-index="0" /></div>`;
+      return `<div class="post-media${nsfwClass}"><img src="${escapeHtml(mediaUrls[0])}" alt="Post image" loading="lazy" data-open-gallery="${escapeHtml(post.id)}" data-gallery-index="0" />${nsfwOverlayHtml}</div>`;
     }
     const gridClass = mediaUrls.length === 2 ? 'count-2' : mediaUrls.length === 3 ? 'count-3' : 'count-4';
     const visibleUrls = mediaUrls.slice(0, 4);
     const extraCount = mediaUrls.length - 4;
     return `
-      <div class="post-media post-media-grid ${gridClass}">
-        ${visibleUrls
-          .map(
-            (url, idx) => `<div class="post-media-cell">
-              <img src="${escapeHtml(url)}" alt="Post image" loading="lazy" data-open-gallery="${escapeHtml(post.id)}" data-gallery-index="${idx}" />
-              ${idx === 3 && extraCount > 0 ? `<div class="post-media-more-overlay">+${extraCount}</div>` : ''}
-            </div>`
-          )
-          .join('')}
+      <div class="post-media${nsfwClass}">
+        <div class="post-media-grid ${gridClass}">
+          ${visibleUrls
+            .map(
+              (url, idx) => `<div class="post-media-cell">
+                <img src="${escapeHtml(url)}" alt="Post image" loading="lazy" data-open-gallery="${escapeHtml(post.id)}" data-gallery-index="${idx}" />
+                ${idx === 3 && extraCount > 0 ? `<div class="post-media-more-overlay">+${extraCount}</div>` : ''}
+              </div>`
+            )
+            .join('')}
+        </div>
+        ${nsfwOverlayHtml}
       </div>
     `;
   }
@@ -1149,6 +1163,11 @@
                 <input type="file" id="inlineCameraInput" accept="image/*" capture="environment" hidden />
                 ${ICONS.camera}
               </label>
+              <label class="nsfw-toggle" title="Mark as 18+ sensitive content">
+                <input type="checkbox" id="inlineNsfwToggle" />
+                <span class="nsfw-switch"></span>
+                <span class="nsfw-label">18+</span>
+              </label>
             </div>
             <div style="display:flex; align-items:center; gap:8px;">
               <span class="upload-status-pill" id="inlineUploadStatus" ${state.backgroundUploads > 0 ? '' : 'hidden'}>
@@ -1208,10 +1227,12 @@
 
     submitBtn.addEventListener('click', async () => {
       if (!requireAuth()) return;
+      const isNsfw = Boolean(document.getElementById('inlineNsfwToggle')?.checked);
       await publishPost({
         content: textarea.value.trim(),
         mediaItems: [...state.inlineMediaItems],
         visibility: 'public',
+        isNsfw,
       });
       state.inlineMediaItems = [];
       renderFeedView();
@@ -1698,6 +1719,11 @@
                       <input type="file" id="profileCameraInput" accept="image/*" capture="environment" hidden />
                       ${ICONS.camera}
                     </label>
+                    <label class="nsfw-toggle" title="Mark as 18+ sensitive content">
+                      <input type="checkbox" id="profileNsfwToggle" />
+                      <span class="nsfw-switch"></span>
+                      <span class="nsfw-label">18+</span>
+                    </label>
                   </div>
                   <div style="display:flex; align-items:center; gap:8px;">
                     <span class="upload-status-pill" id="profileUploadStatus" ${state.backgroundUploads > 0 ? '' : 'hidden'}>
@@ -1773,10 +1799,12 @@
         syncPBtn();
         pSubmitBtn.addEventListener('click', async () => {
           if (!requireAuth()) return;
+          const isNsfw = Boolean(document.getElementById('profileNsfwToggle')?.checked);
           await publishPost({
             content: pTextarea.value.trim(),
             mediaItems: [...state.profileMediaItems],
             visibility: 'public',
+            isNsfw,
           });
           state.profileMediaItems = [];
           renderProfileView();
@@ -2546,7 +2574,7 @@
     return res.url;
   }
 
-  async function publishPost({ content, mediaItems = [], visibility }) {
+  async function publishPost({ content, mediaItems = [], visibility, isNsfw = false }) {
     if (!content && mediaItems.length === 0) return;
 
     const previewUrls = mediaItems.map((m) => m.previewUrl).filter(Boolean);
@@ -2566,6 +2594,7 @@
       media_urls: previewUrls,
       media_type: mediaType,
       visibility: visibility || 'public',
+      is_nsfw: Boolean(isNsfw),
       created_at: Date.now(),
       likes_count: 0,
       comments_count: 0,
@@ -2619,6 +2648,7 @@
             media_urls: finalUrls,
             media_type: mediaType,
             visibility: visibility || 'public',
+            is_nsfw: Boolean(isNsfw),
           }),
         });
 
@@ -2657,6 +2687,8 @@
 
     const textarea = document.getElementById('composeTextarea');
     textarea.value = '';
+    const nsfwToggle = document.getElementById('composeNsfwToggle');
+    if (nsfwToggle) nsfwToggle.checked = false;
     state.modalMediaItems = [];
     updateComposeModalMedia();
     updateComposeCounter();
@@ -3362,6 +3394,20 @@
         return;
       }
 
+      const revealNsfwBtn = e.target.closest('[data-reveal-nsfw]');
+      if (revealNsfwBtn) {
+        e.stopPropagation();
+        const pid = revealNsfwBtn.getAttribute('data-reveal-nsfw');
+        state.revealedNsfwPosts.add(pid);
+        const mediaWrap = revealNsfwBtn.closest('.post-media');
+        if (mediaWrap) {
+          mediaWrap.classList.remove('is-nsfw-locked');
+          const overlay = mediaWrap.querySelector('.nsfw-overlay');
+          if (overlay) overlay.remove();
+        }
+        return;
+      }
+
       const galleryImg = e.target.closest('[data-open-gallery]');
       if (galleryImg) {
         e.stopPropagation();
@@ -3402,11 +3448,13 @@
     document.getElementById('composeSubmitBtn').addEventListener('click', async () => {
       const content = document.getElementById('composeTextarea').value.trim();
       const visibility = document.getElementById('composeVisibility').value;
+      const isNsfw = Boolean(document.getElementById('composeNsfwToggle')?.checked);
       closeComposeModal();
       await publishPost({
         content,
         mediaItems: [...state.modalMediaItems],
         visibility,
+        isNsfw,
       });
       state.modalMediaItems = [];
       renderActiveView();
