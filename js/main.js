@@ -831,6 +831,7 @@
                         isOwner
                           ? `<button type="button" class="danger" data-delete-post="${escapeHtml(post.id)}">Delete post</button>`
                           : `<button type="button" data-hide-post="${escapeHtml(post.id)}">Hide post</button>
+                             <button type="button" data-report-post="${escapeHtml(post.id)}">Report post</button>
                              <button type="button" class="danger" data-block-user="${escapeHtml(u.handle)}">Block @${escapeHtml(u.handle)}</button>`
                       }
                     </div>`
@@ -2497,6 +2498,52 @@
     document.getElementById('closeHelpBtn').onclick = () => (modal.hidden = true);
   }
 
+  function openReportPostModal(postId) {
+    if (!requireAuth()) return;
+    const modal = document.getElementById('genericModal');
+    const content = document.getElementById('genericModalContent');
+    content.innerHTML = `
+      <h3>Report Post</h3>
+      <div class="form-field">
+        <label for="reportReasonSelect">Reason</label>
+        <select id="reportReasonSelect">
+          <option value="Spam">Spam</option>
+          <option value="Harassment or hate speech">Harassment or hate speech</option>
+          <option value="Inappropriate content">Inappropriate content</option>
+          <option value="Misinformation">Misinformation</option>
+          <option value="Other">Other</option>
+        </select>
+      </div>
+      <div class="form-field">
+        <label for="reportDetailsInput">Additional details (optional)</label>
+        <textarea id="reportDetailsInput" rows="3" maxlength="400" placeholder="Describe the issue..."></textarea>
+      </div>
+      <div style="display:flex; justify-content:flex-end; gap:10px;">
+        <button type="button" class="btn-secondary btn-sm" id="cancelReportBtn">Cancel</button>
+        <button type="button" class="btn-primary btn-sm" id="submitReportBtn">Submit Report</button>
+      </div>
+    `;
+    modal.hidden = false;
+    document.getElementById('cancelReportBtn').onclick = () => (modal.hidden = true);
+    document.getElementById('submitReportBtn').onclick = async () => {
+      const reason = document.getElementById('reportReasonSelect').value;
+      const details = document.getElementById('reportDetailsInput').value.trim();
+      if (state.workerOnline) {
+        try {
+          await apiFetch(`/api/posts/${encodeURIComponent(postId)}/report`, {
+            method: 'POST',
+            body: JSON.stringify({ reason, details }),
+          });
+        } catch (err) {
+          showToast(`Failed to report: ${err.message || 'Server error'}`);
+          return;
+        }
+      }
+      modal.hidden = true;
+      showToast('Report submitted. Thank you!');
+    };
+  }
+
   function openGalleryLightbox(urls, startIndex = 0) {
     if (!urls.length) return;
     let currentIndex = Math.max(0, Math.min(startIndex, urls.length - 1));
@@ -2687,6 +2734,16 @@
         }
         showToast('Post hidden.');
         renderActiveView();
+        return;
+      }
+
+      const reportBtn = e.target.closest('[data-report-post]');
+      if (reportBtn) {
+        e.stopPropagation();
+        const pid = reportBtn.getAttribute('data-report-post');
+        state.openMenuPostId = null;
+        renderActiveView();
+        openReportPostModal(pid);
         return;
       }
 

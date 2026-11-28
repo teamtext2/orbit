@@ -1,0 +1,484 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="robots" content="noindex, nofollow, noarchive" />
+  <title>Spac2 Orbit — Admin Moderation (/hero/)</title>
+  <link rel="icon" href="/favicon.ico?v=2" sizes="any" />
+  <style>
+    :root {
+      --bg: #f7f9f9;
+      --card: #ffffff;
+      --border: #e5eaed;
+      --text: #0f1419;
+      --muted: #536471;
+      --accent: #fc8424;
+      --accent-hover: #e57216;
+      --danger: #d93025;
+      --danger-soft: #fdecea;
+      --ok: #137333;
+      --ok-soft: #e6f4ea;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+      font-size: 14.5px;
+      line-height: 1.5;
+    }
+
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      background: rgba(255, 255, 255, 0.92);
+      backdrop-filter: blur(12px);
+      border-bottom: 1px solid var(--border);
+      padding: 12px 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 800;
+      font-size: 17px;
+    }
+
+    .brand-badge {
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: #fff2e6;
+      color: var(--accent);
+      font-size: 12px;
+      font-weight: 700;
+    }
+
+    .container {
+      max-width: 1040px;
+      margin: 20px auto;
+      padding: 0 16px 40px;
+    }
+
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 18px;
+      margin-bottom: 16px;
+    }
+
+    .auth-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr auto;
+      gap: 10px;
+      align-items: end;
+    }
+
+    @media (max-width: 720px) {
+      .auth-grid { grid-template-columns: 1fr; }
+    }
+
+    label {
+      display: block;
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--muted);
+      margin-bottom: 4px;
+    }
+
+    input[type="text"],
+    input[type="password"],
+    input[type="search"],
+    select {
+      width: 100%;
+      padding: 9px 12px;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      font: inherit;
+      background: var(--bg);
+      color: var(--text);
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding: 9px 16px;
+      border-radius: 999px;
+      border: 1px solid transparent;
+      font: inherit;
+      font-weight: 600;
+      font-size: 13.5px;
+      cursor: pointer;
+    }
+
+    .btn-primary { background: var(--accent); color: #fff; }
+    .btn-primary:hover { background: var(--accent-hover); }
+    .btn-secondary { background: #fff; border-color: var(--border); color: var(--text); }
+    .btn-secondary:hover { background: var(--bg); }
+    .btn-danger { background: var(--danger-soft); color: var(--danger); border-color: #f5c2be; }
+    .btn-danger:hover { background: #fadbd8; }
+
+    .stats-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+
+    .stat-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 14px 16px;
+    }
+
+    .stat-label { font-size: 12.5px; color: var(--muted); }
+    .stat-value { font-size: 24px; font-weight: 800; margin-top: 2px; }
+
+    .tabs {
+      display: flex;
+      gap: 8px;
+      margin-bottom: 14px;
+      flex-wrap: wrap;
+    }
+
+    .tab-btn {
+      padding: 8px 16px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: #fff;
+      font: inherit;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .tab-btn.is-active {
+      background: var(--accent);
+      color: #fff;
+      border-color: var(--accent);
+    }
+
+    .item-card {
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 14px 16px;
+      margin-bottom: 12px;
+      background: #fff;
+    }
+
+    .item-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-bottom: 8px;
+    }
+
+    .pill {
+      display: inline-block;
+      padding: 2px 9px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 700;
+    }
+
+    .pill-warn { background: #fff2e6; color: var(--accent); }
+    .pill-ok { background: var(--ok-soft); color: var(--ok); }
+    .pill-danger { background: var(--danger-soft); color: var(--danger); }
+
+    .media-thumbs {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin: 10px 0;
+    }
+
+    .media-thumbs img {
+      width: 92px;
+      height: 92px;
+      object-fit: cover;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+    }
+
+    .actions-row {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-top: 10px;
+    }
+
+    .muted { color: var(--muted); font-size: 13px; }
+    .error-box {
+      padding: 12px 14px;
+      border-radius: 12px;
+      background: var(--danger-soft);
+      color: var(--danger);
+      margin-bottom: 14px;
+      font-weight: 600;
+    }
+  </style>
+</head>
+
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span>Spac2 Orbit</span>
+      <span class="brand-badge">Admin /hero/</span>
+    </div>
+    <div style="display:flex; gap:8px; align-items:center;">
+      <a href="/" class="btn btn-secondary">Back to Orbit</a>
+      <button type="button" class="btn btn-secondary" id="refreshBtn">Refresh</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="card">
+      <div class="auth-grid">
+        <div>
+          <label for="workerUrlInput">Cloudflare Worker URL</label>
+          <input type="text" id="workerUrlInput" placeholder="https://api.orbit.spac2.com" />
+        </div>
+        <div>
+          <label for="adminKeyInput">Admin Key (X-Admin-Key) or leave blank if using Admin Spac2 JWT</label>
+          <input type="password" id="adminKeyInput" placeholder="Enter ADMIN_KEY..." />
+        </div>
+        <button type="button" class="btn btn-primary" id="connectBtn">Connect</button>
+      </div>
+    </section>
+
+    <div id="errorBanner" class="error-box" hidden></div>
+
+    <section class="stats-grid" id="statsGrid">
+      <div class="stat-card"><div class="stat-label">Total Posts</div><div class="stat-value" id="statPosts">-</div></div>
+      <div class="stat-card"><div class="stat-label">Total Users</div><div class="stat-value" id="statUsers">-</div></div>
+      <div class="stat-card"><div class="stat-label">Pending Reports</div><div class="stat-value" id="statPending">-</div></div>
+      <div class="stat-card"><div class="stat-label">Push Devices</div><div class="stat-value" id="statPush">-</div></div>
+    </section>
+
+    <div class="tabs">
+      <button type="button" class="tab-btn is-active" data-tab="reports">Reported Posts</button>
+      <button type="button" class="tab-btn" data-tab="posts">All Posts</button>
+    </div>
+
+    <section id="reportsPanel" class="card">
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; margin-bottom:14px; flex-wrap:wrap;">
+        <h2 style="margin:0; font-size:17px;">Reported Posts</h2>
+        <select id="reportStatusFilter" style="width:auto;">
+          <option value="pending">Pending</option>
+          <option value="dismissed">Dismissed</option>
+          <option value="all">All</option>
+        </select>
+      </div>
+      <div id="reportsList"><p class="muted">Connect to load reports.</p></div>
+    </section>
+
+    <section id="postsPanel" class="card" hidden>
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; margin-bottom:14px; flex-wrap:wrap;">
+        <h2 style="margin:0; font-size:17px;">All Posts</h2>
+        <div style="display:flex; gap:8px; flex:1; max-width:360px;">
+          <input type="search" id="postSearchInput" placeholder="Search content or @handle..." />
+          <button type="button" class="btn btn-secondary" id="postSearchBtn">Search</button>
+        </div>
+      </div>
+      <div id="postsList"><p class="muted">Connect to load posts.</p></div>
+    </section>
+  </main>
+
+  <script>
+    (() => {
+      const workerInput = document.getElementById('workerUrlInput');
+      const keyInput = document.getElementById('adminKeyInput');
+      const errorBanner = document.getElementById('errorBanner');
+
+      workerInput.value = localStorage.getItem('orbit_worker_url') || 'https://api.orbit.spac2.com';
+      keyInput.value = sessionStorage.getItem('orbit_admin_key') || '';
+
+      let activeTab = 'reports';
+
+      function esc(str) {
+        return String(str || '')
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;');
+      }
+
+      function fmtDate(ts) {
+        return ts ? new Date(Number(ts)).toLocaleString() : '';
+      }
+
+      async function adminFetch(path, opts = {}) {
+        const base = workerInput.value.trim().replace(/\/+$/, '');
+        const headers = new Headers(opts.headers || {});
+        const adminKey = keyInput.value.trim();
+        const jwt = localStorage.getItem('auth_token') || localStorage.getItem('spac2_jwt') || '';
+        if (adminKey) headers.set('X-Admin-Key', adminKey);
+        if (jwt) headers.set('Authorization', `Bearer ${jwt}`);
+        if (opts.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
+
+        const res = await fetch(`${base}${path}`, { ...opts, headers });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        return data;
+      }
+
+      function showError(msg) {
+        errorBanner.textContent = msg || '';
+        errorBanner.hidden = !msg;
+      }
+
+      async function loadStats() {
+        const s = await adminFetch('/api/admin/stats');
+        document.getElementById('statPosts').textContent = s.total_posts;
+        document.getElementById('statUsers').textContent = s.total_users;
+        document.getElementById('statPending').textContent = s.pending_reports;
+        document.getElementById('statPush').textContent = s.push_subscriptions;
+      }
+
+      async function loadReports() {
+        const status = document.getElementById('reportStatusFilter').value;
+        const container = document.getElementById('reportsList');
+        container.innerHTML = '<p class="muted">Loading reports...</p>';
+        const data = await adminFetch(`/api/admin/reports?status=${encodeURIComponent(status)}`);
+        const reports = data.reports || [];
+        if (!reports.length) {
+          container.innerHTML = '<p class="muted">No reports found.</p>';
+          return;
+        }
+        container.innerHTML = reports.map((r) => `
+          <div class="item-card">
+            <div class="item-header">
+              <div>
+                <span class="pill ${r.status === 'pending' ? 'pill-warn' : 'pill-ok'}">${esc(r.status)}</span>
+                <strong style="margin-left:6px;">${esc(r.reason)}</strong>
+                <span class="muted"> · Reported by @${esc(r.reporter.handle)} · ${fmtDate(r.created_at)}</span>
+              </div>
+              <span class="muted">Author: <strong>@${esc(r.post.author.handle)}</strong></span>
+            </div>
+            ${r.details ? `<p style="margin:4px 0 8px;"><em>"${esc(r.details)}"</em></p>` : ''}
+            <div style="padding:10px 12px; background:var(--bg); border-radius:10px; border:1px solid var(--border);">
+              <div class="muted" style="margin-bottom:4px;">Post ID: ${esc(r.post_id)} · ${fmtDate(r.post.created_at)}</div>
+              <div>${esc(r.post.content) || '<span class="muted">(No text)</span>'}</div>
+              ${
+                r.post.media_urls && r.post.media_urls.length
+                  ? `<div class="media-thumbs">${r.post.media_urls.map((u) => `<a href="${esc(u)}" target="_blank" rel="noopener"><img src="${esc(u)}" alt="Media" /></a>`).join('')}</div>`
+                  : ''
+              }
+            </div>
+            <div class="actions-row">
+              <button type="button" class="btn btn-danger" data-resolve-id="${esc(r.id)}" data-action="delete_post">Delete Post (D1 + R2)</button>
+              ${r.status === 'pending' ? `<button type="button" class="btn btn-secondary" data-resolve-id="${esc(r.id)}" data-action="dismiss">Dismiss Report</button>` : ''}
+            </div>
+          </div>
+        `).join('');
+
+        container.querySelectorAll('[data-resolve-id]').forEach((btn) => {
+          btn.onclick = async () => {
+            const id = btn.getAttribute('data-resolve-id');
+            const action = btn.getAttribute('data-action');
+            if (action === 'delete_post' && !confirm('Delete this post permanently from D1 & R2?')) return;
+            await adminFetch(`/api/admin/reports/${encodeURIComponent(id)}/resolve`, {
+              method: 'POST',
+              body: JSON.stringify({ action }),
+            });
+            await loadAll();
+          };
+        });
+      }
+
+      async function loadPosts() {
+        const q = document.getElementById('postSearchInput').value.trim();
+        const container = document.getElementById('postsList');
+        container.innerHTML = '<p class="muted">Loading posts...</p>';
+        const data = await adminFetch(`/api/admin/posts?q=${encodeURIComponent(q)}&limit=40&offset=0`);
+        const posts = data.posts || [];
+        if (!posts.length) {
+          container.innerHTML = '<p class="muted">No posts found.</p>';
+          return;
+        }
+        container.innerHTML = posts.map((p) => `
+          <div class="item-card">
+            <div class="item-header">
+              <div>
+                <strong>${esc(p.user.name)}</strong> <span class="muted">@${esc(p.user.handle)} · ${fmtDate(p.created_at)}</span>
+                ${p.pending_reports_count > 0 ? `<span class="pill pill-danger" style="margin-left:6px;">${p.pending_reports_count} report(s)</span>` : ''}
+              </div>
+              <span class="muted">${esc(p.visibility)} · ❤️ ${p.likes_count} · 💬 ${p.comments_count}</span>
+            </div>
+            <div>${esc(p.content) || '<span class="muted">(No text)</span>'}</div>
+            ${
+              p.media_urls && p.media_urls.length
+                ? `<div class="media-thumbs">${p.media_urls.map((u) => `<a href="${esc(u)}" target="_blank" rel="noopener"><img src="${esc(u)}" alt="Media" /></a>`).join('')}</div>`
+                : ''
+            }
+            <div class="actions-row">
+              <button type="button" class="btn btn-danger" data-admin-delete-post="${esc(p.id)}">Delete Post (D1 + R2)</button>
+            </div>
+          </div>
+        `).join('');
+
+        container.querySelectorAll('[data-admin-delete-post]').forEach((btn) => {
+          btn.onclick = async () => {
+            const pid = btn.getAttribute('data-admin-delete-post');
+            if (!confirm('Delete this post permanently from D1 & R2?')) return;
+            await adminFetch(`/api/admin/posts/${encodeURIComponent(pid)}`, { method: 'DELETE' });
+            await loadAll();
+          };
+        });
+      }
+
+      async function loadAll() {
+        showError('');
+        try {
+          await loadStats();
+          if (activeTab === 'reports') await loadReports();
+          else await loadPosts();
+        } catch (err) {
+          showError(err.message);
+        }
+      }
+
+      document.getElementById('connectBtn').onclick = () => {
+        localStorage.setItem('orbit_worker_url', workerInput.value.trim());
+        sessionStorage.setItem('orbit_admin_key', keyInput.value.trim());
+        loadAll();
+      };
+      document.getElementById('refreshBtn').onclick = loadAll;
+      document.getElementById('reportStatusFilter').onchange = loadReports;
+      document.getElementById('postSearchBtn').onclick = loadPosts;
+      document.getElementById('postSearchInput').onkeydown = (e) => { if (e.key === 'Enter') loadPosts(); };
+
+      document.querySelectorAll('[data-tab]').forEach((btn) => {
+        btn.onclick = () => {
+          activeTab = btn.getAttribute('data-tab');
+          document.querySelectorAll('[data-tab]').forEach((b) => b.classList.toggle('is-active', b === btn));
+          document.getElementById('reportsPanel').hidden = activeTab !== 'reports';
+          document.getElementById('postsPanel').hidden = activeTab !== 'posts';
+          loadAll();
+        };
+      });
+
+      if (keyInput.value || localStorage.getItem('auth_token') || localStorage.getItem('spac2_jwt')) {
+        loadAll();
+      }
+    })();
+  </script>
+</body>
+
+</html>
