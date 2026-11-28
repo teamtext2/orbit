@@ -110,7 +110,15 @@
   const state = {
     view: 'feed',
     feedTab: 'latest',
+    feedHasMore: false,
+    feedLoadingMore: false,
+    feedVisibleCount: 10,
     profileTab: 'posts',
+    profilePosts: [],
+    profileUser: null,
+    profileHasMore: false,
+    profileLoadingMore: false,
+    profileVisibleCount: 20,
     followTab: 'followers',
     followTargetHandle: null,
     followersList: [],
@@ -126,6 +134,9 @@
     notifications: [],
     trends: [],
     blockedUsers: [],
+    hiddenPostIds: new Set(),
+    replyingTo: null,
+    pushSubscribed: false,
     followingHandles: new Set(['linhtran']),
     inlineMediaItems: [],
     modalMediaItems: [],
@@ -278,10 +289,11 @@
   async function syncWithWorker() {
     await refreshSpac2ProfileFromMainApi();
     try {
-      const data = await apiFetch(`/api/feed?tab=${state.feedTab}`);
+      const data = await apiFetch(`/api/feed?tab=${encodeURIComponent(state.feedTab)}&limit=10&offset=0`);
       state.workerOnline = true;
       if (Array.isArray(data.posts)) {
         state.posts = data.posts;
+        state.feedHasMore = Boolean(data.has_more);
       }
       if (state.token) {
         const me = await apiFetch('/api/auth/sync', {
@@ -315,7 +327,103 @@
         state.posts = cached ? JSON.parse(cached) : [...DEMO_POSTS];
       }
     }
+    syncPushStatus();
     renderAll();
+  }
+
+  // --- Web Push Notifications (iOS 16.4+ PWA, Android, Desktop) ---
+  function urlBase64ToUint8Array(base64String) {
+    const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+    const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+    const rawData = atob(base64);
+    const outputArray = new Uint8Array(rawData.length);
+    for (let i = 0; i < rawData.length; ++i) {
+      outputArray[i] = rawData.charCodeAt(i);
+    }
+    return outputArray;
+  }
+
+  function isIosNonStandalone() {
+    const ua = navigator.userAgent || '';
+    const isIos = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    const isStandalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+    return isIos && !isStandalone;
+  }
+
+  async function syncPushStatus() {
+    if (!('serviceWorker' in navigator) || !('PushManager' in window)) return;
+    try {
+      const reg = await navigator.serviceWorker.ready;
+      const existing = await reg.pushManager.getSubscription();
+      state.pushSubscribed = Boolean(existing);
+      if (existing && state.workerOnline && state.token) {
+        await apiFetch('/api/push/subscribe', {
+          method: 'POST',
+          body: JSON.stringify(existing.toJSON()),
+        }).catch(() => null);
+      }
+    } catch {
+      state.pushSubscribed = false;
+    }
+  }
+
+  async function togglePushNotifications() {
+    if (isIosNonStandalone()) {
+      showToast('On iOS, tap Share → Add to Home Screen first to enable Push.');
+      return;
+    }
+    if (!('Notification' in window) || !('serviceWorker' in navigator) || !('PushManager' in window)) {
+      showToast('Push notifications are not supported on this browser.');
+      return;
+    }
+    if (!requireAuth()) return;
+
+    try {
+      const reg = await navigator.serviceWorker.ready;
+      const existing = await reg.pushManager.getSubscription();
+
+      if (existing && state.pushSubscribed) {
+        await existing.unsubscribe();
+        if (state.workerOnline) {
+          await apiFetch('/api/push/unsubscribe', {
+            method: 'POST',
+            body: JSON.stringify({ endpoint: existing.endpoint }),
+          }).catch(() => null);
+        }
+        state.pushSubscribed = false;
+        showToast('Push notifications turned off.');
+        renderActiveView();
+        return;
+      }
+
+      const permission = await Notification.requestPermission();
+      if (permission !== 'granted') {
+        showToast('Notification permission denied.');
+        return;
+      }
+
+      if (!state.workerOnline) {
+        showToast('Push notifications require an active Worker connection.');
+        return;
+      }
+
+      const { publicKey } = await apiFetch('/api/push/vapid-public-key');
+      const sub = await reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlBase64ToUint8Array(publicKey),
+      });
+
+      await apiFetch('/api/push/subscribe', {
+        method: 'POST',
+        body: JSON.stringify(sub.toJSON()),
+      });
+
+      state.pushSubscribed = true;
+      showToast('Push notifications enabled!');
+      renderActiveView();
+    } catch (err) {
+      showToast(`Push setup failed: ${err.message || 'Unknown error'}`);
+    }
   }
 
   function saveDemoPosts() {
@@ -439,11 +547,182 @@
       btn.classList.toggle('is-active', isMatch);
     });
 
+    const robotsMeta = document.querySelector('meta[name="robots"]');
+    if (robotsMeta) {
+      robotsMeta.setAttribute(
+        'content',
+        view === 'feed'
+          ? 'index, follow, noimageindex, max-snippet:-1'
+          : 'noindex, nofollow, noimageindex'
+      );
+    }
+
     window.scrollTo({ top: 0, behavior: 'instant' });
     if (view === 'follow') {
       loadFollowLists(state.followTargetHandle || (state.user ? state.user.handle : 'nhatanh'));
     }
+    if (view === 'profile') {
+      state.profileVisibleCount = 20;
+      loadProfilePage(state.profileHandle || (state.user ? state.user.handle : 'nhatanh'), 0);
+    }
+    if (view === 'post' && state.activePostId) {
+      state.replyingTo = null;
+      loadPostDetail(state.activePostId);
+    }
     renderActiveView();
+  }
+
+  async function loadFeedTab(tab) {
+    state.feedTab = tab;
+    state.feedVisibleCount = 10;
+    if (!state.workerOnline) {
+      renderFeedView();
+      return;
+    }
+    try {
+      const data = await apiFetch(`/api/feed?tab=${encodeURIComponent(tab)}&limit=10&offset=0`);
+      if (Array.isArray(data.posts)) {
+        state.posts = data.posts;
+        state.feedHasMore = Boolean(data.has_more);
+      }
+    } catch {
+      // Keep existing posts on error
+    }
+    renderFeedView();
+  }
+
+  async function loadMoreFeed() {
+    if (state.feedLoadingMore) return;
+    if (!state.workerOnline) {
+      if (state.feedVisibleCount < state.posts.length) {
+        state.feedVisibleCount += 10;
+        renderFeedView();
+      }
+      return;
+    }
+    if (!state.feedHasMore) return;
+    state.feedLoadingMore = true;
+    renderFeedView();
+    try {
+      const data = await apiFetch(
+        `/api/feed?tab=${encodeURIComponent(state.feedTab)}&limit=10&offset=${state.posts.length}`
+      );
+      if (Array.isArray(data.posts) && data.posts.length) {
+        const existingIds = new Set(state.posts.map((p) => p.id));
+        const fresh = data.posts.filter((p) => !existingIds.has(p.id));
+        state.posts = [...state.posts, ...fresh];
+        state.feedHasMore = Boolean(data.has_more);
+      } else {
+        state.feedHasMore = false;
+      }
+    } catch {
+      // Keep current list
+    } finally {
+      state.feedLoadingMore = false;
+      renderFeedView();
+    }
+  }
+
+  async function loadProfilePage(handle, offset = 0) {
+    if (!state.workerOnline || !handle) return;
+    if (offset > 0 && (state.profileLoadingMore || !state.profileHasMore)) return;
+    state.profileLoadingMore = offset > 0;
+    if (offset === 0) {
+      state.profilePosts = [];
+      state.profileHasMore = false;
+    }
+    try {
+      const data = await apiFetch(
+        `/api/users/${encodeURIComponent(handle)}?limit=20&offset=${offset}`
+      );
+      if (data.user) state.profileUser = data.user;
+      if (Array.isArray(data.posts)) {
+        if (offset === 0) {
+          state.profilePosts = data.posts;
+        } else {
+          const existingIds = new Set(state.profilePosts.map((p) => p.id));
+          state.profilePosts = [...state.profilePosts, ...data.posts.filter((p) => !existingIds.has(p.id))];
+        }
+        state.profileHasMore = Boolean(data.has_more);
+      }
+    } catch {
+      // Fallback to local posts
+    } finally {
+      state.profileLoadingMore = false;
+      if (state.view === 'profile') renderProfileView();
+    }
+  }
+
+  // Viewport Impression Tracking (batches unique post_ids)
+  const sentImpressions = new Set();
+  const queuedImpressions = new Set();
+  let impressionFlushTimer = null;
+  let impressionObserver = null;
+
+  function flushImpressions() {
+    impressionFlushTimer = null;
+    if (!queuedImpressions.size || !state.workerOnline) {
+      queuedImpressions.clear();
+      return;
+    }
+    const batch = Array.from(queuedImpressions).slice(0, 30);
+    batch.forEach((id) => {
+      queuedImpressions.delete(id);
+      sentImpressions.add(id);
+    });
+    apiFetch('/api/events/impression', {
+      method: 'POST',
+      body: JSON.stringify({ post_ids: batch }),
+    }).catch(() => null);
+  }
+
+  function observePostImpressions() {
+    if (typeof IntersectionObserver === 'undefined') return;
+    if (!impressionObserver) {
+      impressionObserver = new IntersectionObserver(
+        (entries) => {
+          for (const entry of entries) {
+            if (entry.isIntersecting && entry.intersectionRatio >= 0.5) {
+              const pid = entry.target.getAttribute('data-post-id');
+              if (pid && !sentImpressions.has(pid)) {
+                queuedImpressions.add(pid);
+                if (!impressionFlushTimer) {
+                  impressionFlushTimer = setTimeout(flushImpressions, 1200);
+                }
+              }
+              impressionObserver.unobserve(entry.target);
+            }
+          }
+        },
+        { threshold: 0.5 }
+      );
+    }
+    document.querySelectorAll('.post-card[data-post-id]').forEach((card) => {
+      const pid = card.getAttribute('data-post-id');
+      if (pid && !sentImpressions.has(pid)) {
+        impressionObserver.observe(card);
+      }
+    });
+  }
+
+  async function loadPostDetail(postId) {
+    if (!state.workerOnline || !postId) return;
+    try {
+      const data = await apiFetch(`/api/posts/${encodeURIComponent(postId)}`);
+      if (data && data.post) {
+        const idx = state.posts.findIndex((p) => p.id === postId);
+        if (idx >= 0) {
+          state.posts[idx] = { ...state.posts[idx], ...data.post };
+        } else {
+          state.posts.unshift(data.post);
+        }
+        if (state.view === 'post' && state.activePostId === postId) {
+          renderPostDetailView();
+        }
+      }
+    } catch {
+      // Keep local post data if fetch fails
+    }
   }
 
   function parseHashRoute() {
@@ -551,7 +830,8 @@
                       ${
                         isOwner
                           ? `<button type="button" class="danger" data-delete-post="${escapeHtml(post.id)}">Delete post</button>`
-                          : `<button type="button" class="danger" data-block-user="${escapeHtml(u.handle)}">Block @${escapeHtml(u.handle)}</button>`
+                          : `<button type="button" data-hide-post="${escapeHtml(post.id)}">Hide post</button>
+                             <button type="button" class="danger" data-block-user="${escapeHtml(u.handle)}">Block @${escapeHtml(u.handle)}</button>`
                       }
                     </div>`
                   : ''
@@ -586,14 +866,22 @@
     const el = document.getElementById('view-feed');
     const currentUser = state.user || { name: 'Guest', handle: 'guest', avatar_url: '' };
 
-    const visiblePosts = state.posts.filter((p) => {
+    const filteredPosts = state.posts.filter((p) => {
+      if (state.hiddenPostIds.has(p.id)) return false;
       const h = p.user?.handle;
       if (state.blockedUsers.includes(h)) return false;
-      if (state.feedTab === 'following') {
+      if (!state.workerOnline && state.feedTab === 'following') {
         return state.followingHandles.has(h) || (state.user && h === state.user.handle);
       }
       return true;
     });
+
+    const visiblePosts = state.workerOnline
+      ? filteredPosts
+      : filteredPosts.slice(0, state.feedVisibleCount);
+    const hasMore = state.workerOnline
+      ? state.feedHasMore
+      : filteredPosts.length > state.feedVisibleCount;
 
     el.innerHTML = `
       <header class="view-topbar">
@@ -612,6 +900,7 @@
         <div class="tab-bar">
           <button type="button" class="tab-btn ${state.feedTab === 'latest' ? 'is-active' : ''}" data-feed-tab="latest">Latest</button>
           <button type="button" class="tab-btn ${state.feedTab === 'following' ? 'is-active' : ''}" data-feed-tab="following">Following</button>
+          <button type="button" class="tab-btn ${state.feedTab === 'foryou' ? 'is-active' : ''}" data-feed-tab="foryou">For You</button>
         </div>
       </header>
 
@@ -659,10 +948,6 @@
                 <input type="file" id="inlineImageInput" accept="image/*" multiple hidden />
                 ${ICONS.image}
               </label>
-              <label class="icon-btn" title="Add video" aria-label="Add video">
-                <input type="file" id="inlineVideoInput" accept="video/*" hidden />
-                ${ICONS.video}
-              </label>
             </div>
             <div style="display:flex; align-items:center; gap:8px;">
               <span class="upload-status-pill" id="inlineUploadStatus" ${state.backgroundUploads > 0 ? '' : 'hidden'}>
@@ -684,8 +969,20 @@
                 <p>Follow more people or publish your first post.</p>
               </div>`
         }
+        ${
+          hasMore
+            ? `<div style="padding:16px; text-align:center;">
+                <button type="button" class="btn-secondary btn-sm" id="loadMoreFeedBtn" ${state.feedLoadingMore ? 'disabled' : ''}>
+                  ${state.feedLoadingMore ? 'Loading...' : 'Load more'}
+                </button>
+              </div>`
+            : ''
+        }
       </div>
     `;
+    const loadMoreBtn = document.getElementById('loadMoreFeedBtn');
+    if (loadMoreBtn) loadMoreBtn.addEventListener('click', loadMoreFeed);
+    observePostImpressions();
 
     // Bind inline composer events
     const textarea = document.getElementById('inlinePostText');
@@ -697,7 +994,6 @@
     syncBtn();
 
     document.getElementById('inlineImageInput').addEventListener('change', (e) => handleMediaSelect(e, 'inline', 'image'));
-    document.getElementById('inlineVideoInput').addEventListener('change', (e) => handleMediaSelect(e, 'inline', 'video'));
     el.querySelectorAll('[data-remove-inline-media]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const idx = Number(btn.getAttribute('data-remove-inline-media'));
@@ -817,11 +1113,27 @@
           <button type="button" class="text-btn" id="markReadNotifBtn">Mark all read</button>
         </div>
       </header>
+      <div class="push-banner">
+        <p>${
+          isIosNonStandalone()
+            ? 'On iOS, tap <strong>Share → Add to Home Screen</strong> to receive Push Notifications.'
+            : state.pushSubscribed
+            ? 'Push notifications are enabled on this device.'
+            : 'Enable Push Notifications for new posts, comments & replies.'
+        }</p>
+        <button type="button" class="${state.pushSubscribed ? 'btn-secondary' : 'btn-primary'} btn-sm" id="notifPushToggleBtn">
+          ${state.pushSubscribed ? 'Push On' : 'Enable Push'}
+        </button>
+      </div>
       <div>
         ${list
           .map(
             (n) => `
-          <div class="notif-item ${n.is_read ? '' : 'is-unread'}" data-open-profile="${escapeHtml(n.actor_handle)}">
+          <div class="notif-item ${n.is_read ? '' : 'is-unread'}" ${
+              n.post_id
+                ? `data-open-post="${escapeHtml(n.post_id)}"`
+                : `data-open-profile="${escapeHtml(n.actor_handle)}"`
+            }>
             ${renderAvatar({ name: n.actor_name, handle: n.actor_handle }, 'avatar-md')}
             <div>
               <div><strong>${escapeHtml(n.actor_name)}</strong> ${escapeHtml(n.message)}</div>
@@ -832,6 +1144,9 @@
           .join('')}
       </div>
     `;
+
+    const pushBtn = document.getElementById('notifPushToggleBtn');
+    if (pushBtn) pushBtn.addEventListener('click', togglePushNotifications);
 
     const markBtn = document.getElementById('markReadNotifBtn');
     if (markBtn) {
@@ -1006,11 +1321,22 @@
     const targetHandle = state.profileHandle || (state.user ? state.user.handle : 'nhatanh');
     const isMe = state.user && state.user.handle === targetHandle;
 
-    // Resolve profile metadata from state.user or posts
-    const samplePost = state.posts.find((p) => p.user && p.user.handle === targetHandle);
+    // Resolve profile metadata from state.user, state.profileUser, or posts
+    const allUserPosts = state.workerOnline && state.profilePosts.length
+      ? state.profilePosts
+      : state.posts.filter((p) => p.user && p.user.handle === targetHandle);
+    const userPosts = state.workerOnline
+      ? allUserPosts
+      : allUserPosts.slice(0, state.profileVisibleCount);
+    const profileHasMore = state.workerOnline
+      ? state.profileHasMore
+      : allUserPosts.length > state.profileVisibleCount;
+
+    const samplePost = allUserPosts[0] || state.posts.find((p) => p.user && p.user.handle === targetHandle);
     const profile = isMe
       ? state.user
-      : (samplePost && samplePost.user) || {
+      : (state.profileUser && state.profileUser.handle === targetHandle ? state.profileUser : null) ||
+        (samplePost && samplePost.user) || {
           handle: targetHandle,
           name: targetHandle === 'nhatanh' ? 'Nhat Anh' : targetHandle,
           bio: 'Spac2 Orbit member.',
@@ -1018,7 +1344,6 @@
           banner_url: '',
         };
 
-    const userPosts = state.posts.filter((p) => p.user && p.user.handle === targetHandle);
     const mediaPosts = userPosts.filter((p) => p.media_url);
     const isFollowing = state.followingHandles.has(targetHandle);
 
@@ -1087,11 +1412,33 @@
               </div>`
             : `<div class="empty-state"><h3>No photos or videos yet</h3></div>`
         }
+        ${
+          state.profileTab === 'posts' && profileHasMore
+            ? `<div style="padding:16px; text-align:center;">
+                <button type="button" class="btn-secondary btn-sm" id="loadMoreProfileBtn" ${state.profileLoadingMore ? 'disabled' : ''}>
+                  ${state.profileLoadingMore ? 'Loading...' : 'Load more'}
+                </button>
+              </div>`
+            : ''
+        }
       </div>
     `;
 
+    const loadMoreProfileBtn = document.getElementById('loadMoreProfileBtn');
+    if (loadMoreProfileBtn) {
+      loadMoreProfileBtn.addEventListener('click', () => {
+        if (state.workerOnline) {
+          loadProfilePage(targetHandle, state.profilePosts.length);
+        } else {
+          state.profileVisibleCount += 20;
+          renderProfileView();
+        }
+      });
+    }
+    observePostImpressions();
+
     const editBtn = document.getElementById('editProfileBtn');
-    if (editBtn) editBtn.addEventListener('click', openEditProfileModal);
+    if (editBtn) editBtn.addEventListener('click', () => navigate('account'));
 
     const followBtn = document.getElementById('followToggleBtn');
     if (followBtn) {
@@ -1137,6 +1484,44 @@
         <div class="account-hero-handle">@${escapeHtml(u.handle)}</div>
       </div>
 
+      ${
+        state.user
+          ? `<div class="account-editor-card">
+              <h3>Edit Orbit Profile</h3>
+              <div class="account-banner-preview">
+                ${u.banner_url ? `<img src="${escapeHtml(u.banner_url)}" alt="Cover preview" />` : ''}
+              </div>
+              <div class="account-avatar-edit-row">
+                ${renderAvatar(u, 'avatar-md')}
+                <label class="btn-secondary btn-sm" style="cursor:pointer;">
+                  <span>Change Avatar</span>
+                  <input type="file" id="accAvatarInput" accept="image/*" hidden />
+                </label>
+                <label class="btn-secondary btn-sm" style="cursor:pointer;">
+                  <span>Change Cover</span>
+                  <input type="file" id="accBannerInput" accept="image/*" hidden />
+                </label>
+              </div>
+              <div class="form-field">
+                <label for="accHandleInput">Username (Spac2)</label>
+                <input type="text" id="accHandleInput" value="@${escapeHtml(u.handle)}" disabled />
+                <div class="account-readonly-hint">Synced from Spac2 and cannot be changed here.</div>
+              </div>
+              <div class="form-field">
+                <label for="accNameInput">Display Name</label>
+                <input type="text" id="accNameInput" value="${escapeHtml(u.name)}" maxlength="60" />
+              </div>
+              <div class="form-field">
+                <label for="accBioInput">Bio</label>
+                <textarea id="accBioInput" rows="3" maxlength="160">${escapeHtml(u.bio || '')}</textarea>
+              </div>
+              <div style="display:flex; justify-content:flex-end;">
+                <button type="button" class="btn-primary btn-sm" id="accSaveProfileBtn">Save Profile</button>
+              </div>
+            </div>`
+          : ''
+      }
+
       <div class="account-menu">
         <a href="${CONFIG.ACCOUNT_PROFILE_URL}" class="account-menu-item">
           <svg class="account-menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="8" r="4"/><path d="M4 20c0-4 3.6-7 8-7s8 3 8 7"/></svg>
@@ -1159,6 +1544,17 @@
           <svg class="account-menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
           <div class="account-menu-text">
             <span class="account-menu-title">Followers & Following</span>
+          </div>
+          <span class="account-menu-chevron">${ICONS.chevron}</span>
+        </button>
+
+        <button type="button" class="account-menu-item" id="accountPushToggleBtn">
+          <svg class="account-menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+          <div class="account-menu-text">
+            <span class="account-menu-title">Push Notifications</span>
+            <span class="account-menu-sub">${
+              state.pushSubscribed ? 'Enabled on this device (iOS / Android / Desktop)' : 'Tap to enable alerts for posts & replies'
+            }</span>
           </div>
           <span class="account-menu-chevron">${ICONS.chevron}</span>
         </button>
@@ -1209,8 +1605,111 @@
     const loginBtn = document.getElementById('orbitLoginBtn');
     if (loginBtn) loginBtn.addEventListener('click', redirectToSpac2Login);
 
+    document.getElementById('accountPushToggleBtn').addEventListener('click', togglePushNotifications);
     document.getElementById('openBlockedBtn').addEventListener('click', openBlockedModal);
     document.getElementById('openHelpBtn').addEventListener('click', openHelpModal);
+
+    if (state.user) {
+      const saveBtn = document.getElementById('accSaveProfileBtn');
+      if (saveBtn) {
+        saveBtn.addEventListener('click', async () => {
+          const nextName = document.getElementById('accNameInput').value.trim() || state.user.handle;
+          const nextBio = document.getElementById('accBioInput').value.trim();
+          state.user.name = nextName;
+          state.user.bio = nextBio;
+          if (state.workerOnline) {
+            try {
+              const res = await apiFetch('/api/users/me', {
+                method: 'PATCH',
+                body: JSON.stringify({ name: nextName, bio: nextBio }),
+              });
+              if (res && res.user) state.user = { ...state.user, ...res.user };
+            } catch (err) {
+              showToast(`Failed to save: ${err.message || 'Server error'}`);
+              return;
+            }
+          }
+          localStorage.setItem('spac2_user', JSON.stringify(state.user));
+          localStorage.setItem('user-profile', JSON.stringify(state.user));
+          showToast('Orbit profile saved.');
+          renderAll();
+        });
+      }
+
+      const avatarInput = document.getElementById('accAvatarInput');
+      if (avatarInput) {
+        avatarInput.addEventListener('change', (e) => {
+          const file = e.target.files && e.target.files[0];
+          e.target.value = '';
+          if (!file) return;
+          openImageCropModal({
+            file,
+            title: 'Crop Avatar',
+            aspectRatio: 1,
+            isCircle: true,
+            outputWidth: 512,
+            outputHeight: 512,
+            onConfirm: async (croppedFile, previewUrl) => {
+              let finalUrl = previewUrl;
+              if (state.workerOnline) {
+                showToast('Uploading avatar...');
+                const compressed = await compressImageUnder200KB(croppedFile);
+                const r2Url = await uploadMediaToR2(compressed, 'avatar');
+                if (r2Url) {
+                  finalUrl = r2Url;
+                  await apiFetch('/api/users/me', {
+                    method: 'PATCH',
+                    body: JSON.stringify({ avatar_url: finalUrl }),
+                  }).catch(() => null);
+                }
+              }
+              state.user.avatar_url = finalUrl;
+              localStorage.setItem('spac2_user', JSON.stringify(state.user));
+              localStorage.setItem('user-profile', JSON.stringify(state.user));
+              showToast('Avatar updated.');
+              renderAll();
+            },
+          });
+        });
+      }
+
+      const bannerInput = document.getElementById('accBannerInput');
+      if (bannerInput) {
+        bannerInput.addEventListener('change', (e) => {
+          const file = e.target.files && e.target.files[0];
+          e.target.value = '';
+          if (!file) return;
+          openImageCropModal({
+            file,
+            title: 'Crop Cover Photo',
+            aspectRatio: 3,
+            isCircle: false,
+            outputWidth: 1200,
+            outputHeight: 400,
+            onConfirm: async (croppedFile, previewUrl) => {
+              let finalUrl = previewUrl;
+              if (state.workerOnline) {
+                showToast('Uploading cover photo...');
+                const compressed = await compressImageUnder200KB(croppedFile);
+                const r2Url = await uploadMediaToR2(compressed, 'banner');
+                if (r2Url) {
+                  finalUrl = r2Url;
+                  await apiFetch('/api/users/me', {
+                    method: 'PATCH',
+                    body: JSON.stringify({ banner_url: finalUrl }),
+                  }).catch(() => null);
+                }
+              }
+              state.user.banner_url = finalUrl;
+              localStorage.setItem('spac2_user', JSON.stringify(state.user));
+              localStorage.setItem('user-profile', JSON.stringify(state.user));
+              showToast('Cover photo updated.');
+              renderAll();
+            },
+          });
+        });
+      }
+    }
   }
 
   function renderPostDetailView() {
@@ -1232,6 +1731,34 @@
     }
 
     const comments = post.comments || [];
+    const topComments = comments.filter((c) => !c.parent_id);
+    const repliesByParent = new Map();
+    comments
+      .filter((c) => c.parent_id)
+      .forEach((c) => {
+        if (!repliesByParent.has(c.parent_id)) repliesByParent.set(c.parent_id, []);
+        repliesByParent.get(c.parent_id).push(c);
+      });
+
+    const renderCommentHtml = (c, isReply = false) => `
+      <div class="comment-item">
+        ${renderAvatar(c.user, 'avatar-sm')}
+        <div class="post-body">
+          <div class="post-author-line">
+            <span class="post-name">${escapeHtml(c.user.name)}</span>
+            <span class="post-handle">@${escapeHtml(c.user.handle)}</span>
+            <span class="post-time">· ${formatRelativeTime(c.created_at)}</span>
+          </div>
+          <p class="post-text">${
+            isReply && c.reply_to_handle
+              ? `<span class="comment-reply-mention">@${escapeHtml(c.reply_to_handle)}</span>`
+              : ''
+          }${formatPostText(c.content)}</p>
+          <button type="button" class="comment-reply-btn" data-reply-comment="${escapeHtml(c.id)}" data-reply-handle="${escapeHtml(c.user.handle)}" data-reply-name="${escapeHtml(c.user.name)}">Reply</button>
+        </div>
+      </div>
+    `;
+
     el.innerHTML = `
       <header class="view-topbar">
         <div class="topbar-row">
@@ -1242,34 +1769,63 @@
         </div>
       </header>
       ${renderPostCard(post)}
+      ${
+        state.replyingTo
+          ? `<div class="replying-banner">
+               <span>Replying to @${escapeHtml(state.replyingTo.handle)}</span>
+               <button type="button" class="text-btn" id="cancelReplyBtn" aria-label="Cancel reply">×</button>
+             </div>`
+          : ''
+      }
       <div class="comment-composer">
         ${renderAvatar(state.user || { name: 'G' }, 'avatar-sm')}
-        <input type="text" id="commentInput" class="comment-input" placeholder="Write a comment..." maxlength="300" />
+        <input type="text" id="commentInput" class="comment-input" placeholder="${
+          state.replyingTo ? `Reply to @${escapeHtml(state.replyingTo.handle)}...` : 'Write a comment...'
+        }" maxlength="500" />
         <button type="button" class="btn-primary btn-sm" id="commentSubmitBtn">Send</button>
       </div>
       <div>
         ${
-          comments.length
-            ? comments
-                .map(
-                  (c) => `
-              <div class="comment-item">
-                ${renderAvatar(c.user, 'avatar-sm')}
-                <div class="post-body">
-                  <div class="post-author-line">
-                    <span class="post-name">${escapeHtml(c.user.name)}</span>
-                    <span class="post-handle">@${escapeHtml(c.user.handle)}</span>
-                    <span class="post-time">· ${formatRelativeTime(c.created_at)}</span>
-                  </div>
-                  <p class="post-text">${formatPostText(c.content)}</p>
-                </div>
-              </div>`
-                )
+          topComments.length
+            ? topComments
+                .map((c) => {
+                  const replies = repliesByParent.get(c.id) || [];
+                  return `
+                    ${renderCommentHtml(c, false)}
+                    ${
+                      replies.length
+                        ? `<div class="comment-replies">${replies.map((r) => renderCommentHtml(r, true)).join('')}</div>`
+                        : ''
+                    }
+                  `;
+                })
                 .join('')
             : `<div class="empty-state"><p>No comments yet. Be the first!</p></div>`
         }
       </div>
     `;
+
+    const cancelReplyBtn = document.getElementById('cancelReplyBtn');
+    if (cancelReplyBtn) {
+      cancelReplyBtn.addEventListener('click', () => {
+        state.replyingTo = null;
+        renderPostDetailView();
+      });
+    }
+
+    el.querySelectorAll('[data-reply-comment]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const cid = btn.getAttribute('data-reply-comment');
+        const handle = btn.getAttribute('data-reply-handle');
+        const name = btn.getAttribute('data-reply-name');
+        const targetComment = comments.find((c) => c.id === cid);
+        const rootParentId = targetComment && targetComment.parent_id ? targetComment.parent_id : cid;
+        state.replyingTo = { id: cid, rootParentId, handle, name };
+        renderPostDetailView();
+        const input = document.getElementById('commentInput');
+        if (input) input.focus();
+      });
+    });
 
     const submitComment = async () => {
       if (!requireAuth()) return;
@@ -1277,8 +1833,13 @@
       const text = input.value.trim();
       if (!text) return;
 
+      const replyTarget = state.replyingTo;
+      const parentId = replyTarget ? replyTarget.rootParentId : '';
       const newComment = {
         id: `c-${Date.now()}`,
+        parent_id: parentId,
+        reply_to_handle: replyTarget ? replyTarget.handle : '',
+        reply_to_name: replyTarget ? replyTarget.name : '',
         user: {
           handle: state.user.handle,
           name: state.user.name,
@@ -1290,14 +1851,21 @@
       post.comments = post.comments || [];
       post.comments.push(newComment);
       post.comments_count = (post.comments_count || 0) + 1;
+      state.replyingTo = null;
       saveDemoPosts();
       renderPostDetailView();
 
       if (state.workerOnline) {
-        await apiFetch(`/api/posts/${encodeURIComponent(post.id)}/comments`, {
+        const res = await apiFetch(`/api/posts/${encodeURIComponent(post.id)}/comments`, {
           method: 'POST',
-          body: JSON.stringify({ content: text }),
+          body: JSON.stringify({
+            content: text,
+            parent_id: replyTarget ? replyTarget.id : '',
+          }),
         }).catch(() => null);
+        if (res && res.comment) {
+          newComment.id = res.comment.id;
+        }
       }
     };
 
@@ -1557,10 +2125,11 @@
     }
   }
 
-  async function uploadMediaToR2(file) {
+  async function uploadMediaToR2(file, folder = 'orbit') {
     if (!file || !state.workerOnline) return null;
     const formData = new FormData();
     formData.append('file', file);
+    formData.append('folder', folder);
     const res = await apiFetch('/api/media/upload', {
       method: 'POST',
       body: formData,
@@ -1738,6 +2307,114 @@
     document.getElementById('composeCharCount').textContent = String(left);
     document.getElementById('composeSubmitBtn').disabled =
       !textarea.value.trim() && state.modalMediaItems.length === 0;
+  }
+
+  // --- Image Cropper Modal (Avatar 1:1 & Cover 3:1) ---
+  function openImageCropModal({ file, title, aspectRatio = 1, isCircle = false, outputWidth = 512, outputHeight = 512, onConfirm }) {
+    const modal = document.getElementById('genericModal');
+    const content = document.getElementById('genericModalContent');
+    const objectUrl = URL.createObjectURL(file);
+
+    const vpWidth = Math.min(340, window.innerWidth - 64);
+    const vpHeight = Math.round(vpWidth / aspectRatio);
+
+    content.innerHTML = `
+      <h3>${escapeHtml(title || 'Crop Image')}</h3>
+      <div class="crop-viewport" id="cropViewport" style="width:${vpWidth}px; height:${vpHeight}px;">
+        <img id="cropPreviewImg" src="${objectUrl}" alt="Crop preview" />
+        <div class="crop-guide ${isCircle ? 'is-circle' : ''}"></div>
+      </div>
+      <div class="crop-controls">
+        <span style="font-size:12.5px; color:var(--text-muted);">Zoom</span>
+        <input type="range" id="cropZoomRange" min="1" max="3" step="0.05" value="1" />
+      </div>
+      <div style="display:flex; justify-content:flex-end; gap:10px;">
+        <button type="button" class="btn-secondary btn-sm" id="cropCancelBtn">Cancel</button>
+        <button type="button" class="btn-primary btn-sm" id="cropApplyBtn">Apply</button>
+      </div>
+    `;
+
+    modal.hidden = false;
+    const vp = document.getElementById('cropViewport');
+    const img = document.getElementById('cropPreviewImg');
+    const zoomInput = document.getElementById('cropZoomRange');
+
+    let baseScale = 1;
+    let zoom = 1;
+    let panX = 0;
+    let panY = 0;
+    let dragging = false;
+    let startX = 0;
+    let startY = 0;
+
+    const applyTransform = () => {
+      const scale = baseScale * zoom;
+      const maxPanX = Math.max(0, (img.naturalWidth * scale - vpWidth) / 2);
+      const maxPanY = Math.max(0, (img.naturalHeight * scale - vpHeight) / 2);
+      panX = Math.max(-maxPanX, Math.min(maxPanX, panX));
+      panY = Math.max(-maxPanY, Math.min(maxPanY, panY));
+      img.style.width = `${img.naturalWidth}px`;
+      img.style.height = `${img.naturalHeight}px`;
+      img.style.transform = `translate(-50%, -50%) translate(${panX}px, ${panY}px) scale(${scale})`;
+    };
+
+    img.onload = () => {
+      baseScale = Math.max(vpWidth / img.naturalWidth, vpHeight / img.naturalHeight);
+      applyTransform();
+    };
+
+    vp.addEventListener('pointerdown', (e) => {
+      dragging = true;
+      startX = e.clientX - panX;
+      startY = e.clientY - panY;
+      vp.setPointerCapture(e.pointerId);
+    });
+    vp.addEventListener('pointermove', (e) => {
+      if (!dragging) return;
+      panX = e.clientX - startX;
+      panY = e.clientY - startY;
+      applyTransform();
+    });
+    vp.addEventListener('pointerup', () => (dragging = false));
+    vp.addEventListener('pointercancel', () => (dragging = false));
+
+    zoomInput.addEventListener('input', () => {
+      zoom = Number(zoomInput.value);
+      applyTransform();
+    });
+
+    const cleanup = () => {
+      modal.hidden = true;
+      URL.revokeObjectURL(objectUrl);
+    };
+
+    document.getElementById('cropCancelBtn').onclick = cleanup;
+    document.getElementById('cropApplyBtn').onclick = async () => {
+      const canvas = document.createElement('canvas');
+      canvas.width = outputWidth;
+      canvas.height = outputHeight;
+      const ctx = canvas.getContext('2d');
+
+      const scale = baseScale * zoom;
+      const drawW = img.naturalWidth * scale * (outputWidth / vpWidth);
+      const drawH = img.naturalHeight * scale * (outputHeight / vpHeight);
+      const drawX = outputWidth / 2 + panX * (outputWidth / vpWidth) - drawW / 2;
+      const drawY = outputHeight / 2 + panY * (outputHeight / vpHeight) - drawH / 2;
+
+      ctx.drawImage(img, drawX, drawY, drawW, drawH);
+
+      const blob = await new Promise((res) => {
+        canvas.toBlob((b) => {
+          if (b) res(b);
+          else canvas.toBlob(res, 'image/jpeg', 0.88);
+        }, 'image/webp', 0.88);
+      });
+
+      const croppedFile = new File([blob], 'cropped.webp', { type: blob.type || 'image/webp' });
+      const previewUrl = canvas.toDataURL(blob.type || 'image/webp', 0.88);
+      cleanup();
+      if (onConfirm) await onConfirm(croppedFile, previewUrl);
+    };
   }
 
   // --- Generic Modals ---
@@ -1928,8 +2605,8 @@
 
       const feedTabBtn = e.target.closest('[data-feed-tab]');
       if (feedTabBtn) {
-        state.feedTab = feedTabBtn.getAttribute('data-feed-tab');
-        renderFeedView();
+        const nextTab = feedTabBtn.getAttribute('data-feed-tab');
+        loadFeedTab(nextTab);
         return;
       }
 
@@ -1996,6 +2673,20 @@
         } else {
           renderActiveView();
         }
+        return;
+      }
+
+      const hideBtn = e.target.closest('[data-hide-post]');
+      if (hideBtn) {
+        e.stopPropagation();
+        const pid = hideBtn.getAttribute('data-hide-post');
+        state.hiddenPostIds.add(pid);
+        state.openMenuPostId = null;
+        if (state.workerOnline && state.token) {
+          apiFetch(`/api/posts/${encodeURIComponent(pid)}/hide`, { method: 'POST' }).catch(() => null);
+        }
+        showToast('Post hidden.');
+        renderActiveView();
         return;
       }
 
@@ -2098,7 +2789,6 @@
     document.getElementById('composeCancelBtn').addEventListener('click', closeComposeModal);
     document.getElementById('composeTextarea').addEventListener('input', updateComposeCounter);
     document.getElementById('composeImageInput').addEventListener('change', (e) => handleMediaSelect(e, 'modal', 'image'));
-    document.getElementById('composeVideoInput').addEventListener('change', (e) => handleMediaSelect(e, 'modal', 'video'));
     document.getElementById('composeSubmitBtn').addEventListener('click', async () => {
       const content = document.getElementById('composeTextarea').value.trim();
       const visibility = document.getElementById('composeVisibility').value;
@@ -2132,6 +2822,26 @@
     });
 
     window.addEventListener('hashchange', parseHashRoute);
+
+    // Infinite scroll for Feed (10/page) & Profile (20/page)
+    window.addEventListener(
+      'scroll',
+      () => {
+        if (window.innerHeight + window.scrollY < document.body.offsetHeight - 400) return;
+        if (state.view === 'feed') {
+          loadMoreFeed();
+        } else if (state.view === 'profile' && state.profileTab === 'posts') {
+          const handle = state.profileHandle || (state.user ? state.user.handle : 'nhatanh');
+          if (state.workerOnline) {
+            loadProfilePage(handle, state.profilePosts.length);
+          } else if (state.profileVisibleCount < state.posts.length) {
+            state.profileVisibleCount += 20;
+            renderProfileView();
+          }
+        }
+      },
+      { passive: true }
+    );
   }
 
   // --- Bootstrap ---

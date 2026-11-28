@@ -162,3 +162,52 @@ self.addEventListener('message', (event) => {
     );
   }
 });
+
+// Web Push Notifications (iOS 16.4+ PWA, Android, Desktop)
+self.addEventListener('push', (event) => {
+  let payload = {};
+  if (event.data) {
+    try {
+      payload = event.data.json();
+    } catch {
+      payload = { body: event.data.text() };
+    }
+  }
+
+  const title = payload.title || 'Spac2 Orbit';
+  const options = {
+    body: payload.body || 'You have a new notification.',
+    icon: payload.icon || '/android-chrome-192x192.png?v=1',
+    badge: '/favicon-48x48.png?v=1',
+    tag: payload.tag || 'orbit-notif',
+    renotify: true,
+    data: {
+      url: payload.url || '/#notifications',
+    },
+  };
+
+  event.waitUntil(self.registration.showNotification(title, options));
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const targetPath = (event.notification.data && event.notification.data.url) || '/#notifications';
+  const targetUrl = new URL(targetPath, self.location.origin).href;
+
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
+      for (const client of clientList) {
+        if (client.url.startsWith(self.location.origin) && 'focus' in client) {
+          client.focus();
+          if ('navigate' in client) {
+            return client.navigate(targetUrl);
+          }
+          return client;
+        }
+      }
+      if (self.clients.openWindow) {
+        return self.clients.openWindow(targetUrl);
+      }
+    })
+  );
+});

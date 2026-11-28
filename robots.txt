@@ -1,0 +1,9 @@
+User-agent: *
+Allow: /$
+Allow: /index.html
+Allow: /manifest.json
+Disallow: /api/
+Disallow: /media/
+Disallow: /orbit/
+Disallow: /avatar/
+Disallow: /banner/
