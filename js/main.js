@@ -39,6 +39,9 @@
   // --- Application State ---
   const state = {
     view: 'feed',
+    navDepth: 0,
+    viewScroll: {},
+    renderedViews: new Set(),
     feedTab: 'foryou',
     forYouSeed: `${Date.now()}-${Math.floor(Math.random() * 1e9)}`,
     forYouExcludeIds: (() => {
@@ -672,15 +675,55 @@
     }, 2600);
   }
 
-  // --- SPA Navigation (Instant Tab Switching) ---
+  // --- SPA Navigation (Instant Tab Switching + Scroll Restoration) ---
+  function getScrollKey(view = state.view) {
+    if (view === 'feed') return `feed:${state.feedTab}`;
+    if (view === 'profile') return `profile:${state.profileHandle || (state.user ? state.user.handle : 'me')}`;
+    return view;
+  }
+
+  function getWindowScrollTop() {
+    return window.scrollY || document.documentElement.scrollTop || document.body.scrollTop || 0;
+  }
+
+  function saveCurrentViewScroll() {
+    if (!state.view) return;
+    state.viewScroll[getScrollKey(state.view)] = getWindowScrollTop();
+  }
+
+  function restoreViewScroll(key) {
+    const savedY = state.viewScroll[key] || 0;
+    window.scrollTo({ top: savedY, behavior: 'instant' });
+    requestAnimationFrame(() => {
+      window.scrollTo({ top: savedY, behavior: 'instant' });
+    });
+  }
+
+  function goBackInApp(fallbackView = 'feed') {
+    if (state.navDepth > 0 && window.history.length > 1) {
+      window.history.back();
+    } else {
+      navigate(fallbackView);
+    }
+  }
+
   function navigate(view, opts = {}) {
+    const prevView = state.view;
+    const prevKey = getScrollKey(prevView);
+    const isSameView = prevView === view;
+
+    // Save scroll position of the view we are leaving
+    if (!isSameView || opts.postId !== undefined || opts.profileHandle !== undefined) {
+      state.viewScroll[prevKey] = getWindowScrollTop();
+    }
+
     state.view = view;
     if (opts.profileHandle !== undefined) state.profileHandle = opts.profileHandle;
     if (opts.postId !== undefined) state.activePostId = opts.postId;
     if (opts.followTab !== undefined) state.followTab = opts.followTab;
     if (opts.followTargetHandle !== undefined) state.followTargetHandle = opts.followTargetHandle;
 
-    // Update URL hash without reload
+    // Update URL hash without reload (skip pushState when triggered by popstate/hashchange)
     let hash = `#${view}`;
     if (view === 'profile' && state.profileHandle) hash = `#profile/${state.profileHandle}`;
     if (view === 'post' && state.activePostId) hash = `#post/${state.activePostId}`;
@@ -692,8 +735,9 @@
         ? `#follow/${state.followTargetHandle}/${state.followTab}`
         : `#follow/${state.followTab}`;
     }
-    if (window.location.hash !== hash) {
-      history.pushState(null, '', hash);
+    if (!opts.fromHistory && window.location.hash !== hash) {
+      history.pushState({ view, hash }, '', hash);
+      state.navDepth += 1;
     }
 
     document.querySelectorAll('.spa-view').forEach((el) => el.classList.remove('is-active'));
@@ -715,7 +759,10 @@
       );
     }
 
-    window.scrollTo({ top: 0, behavior: 'instant' });
+    const nextKey = getScrollKey(view);
+    const returningToFeed = view === 'feed' && state.renderedViews.has('feed') && state.posts.length > 0;
+    const returningToExplore = view === 'explore' && state.renderedViews.has('explore') && !opts.forceRender;
+
     if (view === 'notifications') {
       markNotificationsReadAndUpdateBadges();
     }
@@ -723,14 +770,36 @@
       loadFollowLists(state.followTargetHandle || (state.user ? state.user.handle : null));
     }
     if (view === 'profile') {
-      state.profileVisibleCount = 20;
-      loadProfilePage(state.profileHandle || (state.user ? state.user.handle : null), 0);
+      const targetHandle = state.profileHandle || (state.user ? state.user.handle : null);
+      const alreadyLoadedSameProfile =
+        opts.fromHistory &&
+        state.renderedViews.has('profile') &&
+        state.profileUser &&
+        state.profileUser.handle === targetHandle;
+      if (!alreadyLoadedSameProfile) {
+        state.profileVisibleCount = 20;
+        loadProfilePage(targetHandle, 0);
+      }
     }
     if (view === 'post' && state.activePostId) {
       state.replyingTo = null;
       loadPostDetail(state.activePostId);
     }
+
+    if (returningToFeed || returningToExplore) {
+      // Keep existing DOM intact for zero-flicker, instant scroll restoration
+      restoreViewScroll(nextKey);
+      return;
+    }
+
     renderActiveView();
+    state.renderedViews.add(view);
+
+    if (opts.fromHistory && state.viewScroll[nextKey] > 0) {
+      restoreViewScroll(nextKey);
+    } else if (!isSameView || view === 'post') {
+      window.scrollTo({ top: 0, behavior: 'instant' });
+    }
   }
 
   async function loadFeedTab(tab) {
@@ -963,35 +1032,36 @@
     }
   }
 
-  function parseHashRoute() {
+  function parseHashRoute(fromHistory = false) {
     const hash = window.location.hash.replace(/^#/, '');
-    if (!hash || hash === 'feed') return navigate('feed');
-    if (hash === 'explore') return navigate('explore');
-    if (hash === 'notifications') return navigate('notifications');
-    if (hash === 'follow') return navigate('follow', { followTab: 'followers', followTargetHandle: null });
+    if (!hash || hash === 'feed') return navigate('feed', { fromHistory });
+    if (hash === 'explore') return navigate('explore', { fromHistory });
+    if (hash === 'notifications') return navigate('notifications', { fromHistory });
+    if (hash === 'follow') return navigate('follow', { followTab: 'followers', followTargetHandle: null, fromHistory });
     if (hash.startsWith('follow/')) {
       const parts = hash.slice('follow/'.length).split('/').filter(Boolean);
       if (parts.length === 1 && (parts[0] === 'followers' || parts[0] === 'following')) {
-        return navigate('follow', { followTab: parts[0], followTargetHandle: null });
+        return navigate('follow', { followTab: parts[0], followTargetHandle: null, fromHistory });
       }
       if (parts.length >= 1) {
         return navigate('follow', {
           followTargetHandle: parts[0],
           followTab: parts[1] === 'following' ? 'following' : 'followers',
+          fromHistory,
         });
       }
     }
-    if (hash === 'account') return navigate('account');
+    if (hash === 'account') return navigate('account', { fromHistory });
     if (hash.startsWith('profile/')) {
-      return navigate('profile', { profileHandle: hash.slice('profile/'.length) });
+      return navigate('profile', { profileHandle: hash.slice('profile/'.length), fromHistory });
     }
     if (hash === 'profile') {
-      return navigate('profile', { profileHandle: state.user ? state.user.handle : null });
+      return navigate('profile', { profileHandle: state.user ? state.user.handle : null, fromHistory });
     }
     if (hash.startsWith('post/')) {
-      return navigate('post', { postId: hash.slice('post/'.length) });
+      return navigate('post', { postId: hash.slice('post/'.length), fromHistory });
     }
-    navigate('feed');
+    navigate('feed', { fromHistory });
   }
 
   function renderPostSkeletons(count = 3, withMedia = true) {
@@ -1637,7 +1707,7 @@
       <header class="view-topbar">
         <div class="topbar-row">
           <div class="topbar-title-group">
-            ${!isMe ? `<button type="button" class="icon-btn" data-nav="feed" aria-label="Back">${ICONS.back}</button>` : ''}
+            ${!isMe ? `<button type="button" class="icon-btn" data-nav-back="feed" aria-label="Back">${ICONS.back}</button>` : ''}
             <h1 class="topbar-title">Profile</h1>
           </div>
           <button type="button" class="icon-btn" data-nav="account" aria-label="Account settings">
@@ -1789,7 +1859,7 @@
       <header class="view-topbar">
         <div class="topbar-row">
           <div class="topbar-title-group">
-            <button type="button" class="icon-btn" data-nav="profile" aria-label="Back">${ICONS.back}</button>
+            <button type="button" class="icon-btn" data-nav-back="profile" aria-label="Back">${ICONS.back}</button>
             <h1 class="topbar-title">Account</h1>
           </div>
         </div>
@@ -2067,7 +2137,7 @@
         <header class="view-topbar">
           <div class="topbar-row">
             <div class="topbar-title-group">
-              <button type="button" class="icon-btn" data-nav="feed">${ICONS.back}</button>
+              <button type="button" class="icon-btn" data-nav-back="feed" aria-label="Back">${ICONS.back}</button>
               <h1 class="topbar-title">Post</h1>
             </div>
           </div>
@@ -2116,7 +2186,7 @@
       <header class="view-topbar">
         <div class="topbar-row">
           <div class="topbar-title-group">
-            <button type="button" class="icon-btn" data-nav="feed" aria-label="Back">${ICONS.back}</button>
+            <button type="button" class="icon-btn" data-nav-back="feed" aria-label="Back">${ICONS.back}</button>
             <h1 class="topbar-title">Post</h1>
           </div>
         </div>
@@ -2462,34 +2532,6 @@
 
     const newItems = [];
     if (mediaType === 'image') {
-      if (target === 'modal' && files.length === 1) {
-        const file = files[0];
-        openPostImageCropper(file, async (croppedFile, croppedPreviewUrl) => {
-          const existingImages = state.modalMediaItems.filter((i) => i.type === 'image');
-          state.modalMediaItems = [
-            ...existingImages,
-            { file: croppedFile, originalFile: file, previewUrl: croppedPreviewUrl, type: 'image' },
-          ].slice(0, 20);
-          updateComposeModalMedia();
-          updateComposeCounter();
-        }, async () => {
-          let previewUrl = '';
-          try {
-            previewUrl = await fileToBase64(file);
-          } catch {
-            previewUrl = URL.createObjectURL(file);
-          }
-          const existingImages = state.modalMediaItems.filter((i) => i.type === 'image');
-          state.modalMediaItems = [
-            ...existingImages,
-            { file, originalFile: file, previewUrl, type: 'image' },
-          ].slice(0, 20);
-          updateComposeModalMedia();
-          updateComposeCounter();
-        });
-        return;
-      }
-
       for (const file of files.slice(0, 20)) {
         let previewUrl = '';
         try {
@@ -2580,7 +2622,7 @@
     renderActiveView();
 
     if (!state.workerOnline) {
-      showToast('Post published!');
+      showToast('Done');
       return;
     }
 
@@ -2629,7 +2671,7 @@
           optimisticPost.media_urls = finalUrls;
         }
         optimisticPost._uploading = false;
-        showToast('Post published successfully!');
+        showToast('Done');
       } catch (err) {
         optimisticPost._uploading = false;
         optimisticPost._uploadError = err.message || 'Upload failed';
@@ -3268,6 +3310,13 @@
   // --- Global Event Delegation (Fast, Zero-leak) ---
   function bindEvents() {
     document.addEventListener('click', async (e) => {
+      const backBtn = e.target.closest('[data-nav-back]');
+      if (backBtn) {
+        const fallback = backBtn.getAttribute('data-nav-back') || 'feed';
+        goBackInApp(fallback);
+        return;
+      }
+
       const navTarget = e.target.closest('[data-nav]');
       if (navTarget) {
         const dest = navTarget.getAttribute('data-nav');
@@ -3582,7 +3631,11 @@
       });
     }
 
-    window.addEventListener('hashchange', parseHashRoute);
+    window.addEventListener('popstate', () => {
+      if (state.navDepth > 0) state.navDepth -= 1;
+      parseHashRoute(true);
+    });
+    window.addEventListener('hashchange', () => parseHashRoute(true));
 
     // Smooth auto-load at bottom for Feed (only when hasMore & not blocked)
     let scrollTicking = false;
@@ -3838,10 +3891,13 @@
 
   // --- Bootstrap ---
   function init() {
+    if ('scrollRestoration' in history) {
+      history.scrollRestoration = 'manual';
+    }
     loadSharedSpac2Session();
     bindEvents();
     setupMentionAutocomplete();
-    parseHashRoute();
+    parseHashRoute(true);
     renderSidebars();
     syncWithWorker();
   }
