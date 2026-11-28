@@ -118,7 +118,9 @@ video {
 
 .orbit-mark {
   width: 28px;
-  height: 22px;
+  height: 28px;
+  border-radius: 7px;
+  object-fit: cover;
   flex-shrink: 0;
 }
 

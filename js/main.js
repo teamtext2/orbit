@@ -13,7 +13,7 @@
 
   const CONFIG = {
     // Set your deployed Cloudflare Worker URL here (or override via localStorage.setItem('orbit_worker_url', ...))
-    WORKER_URL: localStorage.getItem('orbit_worker_url') || 'https://orbit-api.spac2.com',
+    WORKER_URL: localStorage.getItem('orbit_worker_url') || 'https://api.orbit.spac2.com',
     SPAC2_API_URL: 'https://api1.spac2.com',
     SPAC2_HOME_URL: `${SPAC2_ORIGIN}/`,
     ACCOUNT_LOGIN_URL: `${SPAC2_ORIGIN}/account/login.html`,
@@ -493,10 +493,7 @@
       <header class="view-topbar">
         <div class="topbar-row">
           <div class="brand-logo" data-nav="feed">
-            <svg class="orbit-mark" viewBox="0 0 36 28" fill="none" aria-hidden="true">
-              <ellipse cx="18" cy="14" rx="15" ry="7.5" transform="rotate(-24 18 14)" stroke="currentColor" stroke-width="2.2" />
-              <circle cx="10.5" cy="9.5" r="2.2" fill="currentColor" />
-            </svg>
+            <img class="orbit-mark" src="android-chrome-192x192.png" alt="Spac2 Orbit" />
             <span class="brand-text">
               <span class="brand-spac2">Spac2</span>
               <strong class="brand-orbit">Orbit</strong>
@@ -833,10 +830,7 @@
 
       <div class="account-hero">
         <div class="brand-logo">
-          <svg class="orbit-mark" viewBox="0 0 36 28" fill="none" aria-hidden="true">
-            <ellipse cx="18" cy="14" rx="15" ry="7.5" transform="rotate(-24 18 14)" stroke="currentColor" stroke-width="2.2" />
-            <circle cx="10.5" cy="9.5" r="2.2" fill="currentColor" />
-          </svg>
+          <img class="orbit-mark" src="android-chrome-192x192.png" alt="Spac2 Orbit" />
           <span class="brand-text">
             <span class="brand-spac2">Spac2</span>
             <strong class="brand-orbit">Orbit</strong>

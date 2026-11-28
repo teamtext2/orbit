@@ -37,18 +37,14 @@ orbit/
 
 ## Hướng dẫn triển khai Cloudflare (D1 + R2 + Worker)
 
-### 1. Tạo D1 Database & chạy Schema (kèm Index)
+### 1. Tạo D1 Database (Worker tự động tạo bảng & Index)
 
 ```bash
 cd orbit/api/cloudflare/worker
 npx wrangler d1 create spac2-orbit-db
 ```
 
-Copy `database_id` vừa tạo vào file `wrangler.toml`, sau đó chạy schema:
-
-```bash
-npx wrangler d1 execute spac2-orbit-db --remote --file=./schema.sql
-```
+Copy `database_id` vừa tạo vào file `wrangler.toml`. Bạn **không cần** chạy `schema.sql` thủ công vì `worker.js` sẽ tự động tạo toàn bộ 8 bảng và index ngay lần gọi đầu tiên (file `schema.sql` vẫn được giữ để tham khảo).
 
 ### 2. Tạo R2 Bucket lưu ảnh/video
 
@@ -70,7 +66,7 @@ npx wrangler secret put SPAC2_JWT_SECRET
 npx wrangler deploy
 ```
 
-Sau khi deploy xong, cập nhật `WORKER_URL` trong `orbit/js/main.js` (mặc định đang trỏ `https://orbit-api.spac2.com`), hoặc test nhanh trên trình duyệt bằng cách chạy:
+Sau khi deploy xong, `WORKER_URL` trong `orbit/js/main.js` đã trỏ sẵn tới `https://api.orbit.spac2.com`, hoặc test nhanh trên trình duyệt bằng cách chạy:
 
 ```js
 localStorage.setItem('orbit_worker_url', 'https://<your-worker-subdomain>.workers.dev');

@@ -2,10 +2,142 @@
  * Spac2 Orbit — Cloudflare Worker (D1 + R2 + Spac2 Unified JWT Auth)
  *
  * Handles:
+ * - Auto-initialization of D1 tables & indexes on first request (no manual schema.sql needed)
  * - Unified Spac2 HS256 JWT verification & automatic D1 user indexing
  * - Feed, Posts, Comments, Likes, Reposts, Follows, Blocks, Notifications, Search
  * - Media uploads & streaming via Cloudflare R2
  */
+
+let schemaReadyPromise = null;
+
+async function ensureSchema(env) {
+  if (!env.DB) return;
+  if (!schemaReadyPromise) {
+    schemaReadyPromise = (async () => {
+      const statements = [
+        // 1. Users
+        `CREATE TABLE IF NOT EXISTS users (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          spac2_user_id INTEGER UNIQUE,
+          handle TEXT NOT NULL UNIQUE,
+          email TEXT UNIQUE,
+          name TEXT NOT NULL,
+          avatar_url TEXT DEFAULT '',
+          banner_url TEXT DEFAULT '',
+          bio TEXT DEFAULT '',
+          followers_count INTEGER NOT NULL DEFAULT 0,
+          following_count INTEGER NOT NULL DEFAULT 0,
+          posts_count INTEGER NOT NULL DEFAULT 0,
+          created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL
+        )`,
+        `CREATE UNIQUE INDEX IF NOT EXISTS idx_users_handle ON users(handle)`,
+        `CREATE UNIQUE INDEX IF NOT EXISTS idx_users_spac2_id ON users(spac2_user_id)`,
+        `CREATE INDEX IF NOT EXISTS idx_users_email ON users(email)`,
+        `CREATE INDEX IF NOT EXISTS idx_users_created_at ON users(created_at DESC)`,
+
+        // 2. Posts
+        `CREATE TABLE IF NOT EXISTS posts (
+          id TEXT PRIMARY KEY,
+          user_id INTEGER NOT NULL,
+          content TEXT NOT NULL DEFAULT '',
+          media_url TEXT DEFAULT '',
+          media_type TEXT DEFAULT '',
+          visibility TEXT NOT NULL DEFAULT 'public',
+          likes_count INTEGER NOT NULL DEFAULT 0,
+          comments_count INTEGER NOT NULL DEFAULT 0,
+          reposts_count INTEGER NOT NULL DEFAULT 0,
+          created_at INTEGER NOT NULL,
+          FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+        )`,
+        `CREATE INDEX IF NOT EXISTS idx_posts_feed_latest ON posts(visibility, created_at DESC)`,
+        `CREATE INDEX IF NOT EXISTS idx_posts_user_timeline ON posts(user_id, created_at DESC)`,
+        `CREATE INDEX IF NOT EXISTS idx_posts_user_media ON posts(user_id, media_url, created_at DESC)`,
+
+        // 3. Comments
+        `CREATE TABLE IF NOT EXISTS comments (
+          id TEXT PRIMARY KEY,
+          post_id TEXT NOT NULL,
+          user_id INTEGER NOT NULL,
+          content TEXT NOT NULL,
+          created_at INTEGER NOT NULL,
+          FOREIGN KEY (post_id) REFERENCES posts(id) ON DELETE CASCADE,
+          FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+        )`,
+        `CREATE INDEX IF NOT EXISTS idx_comments_post ON comments(post_id, created_at ASC)`,
+        `CREATE INDEX IF NOT EXISTS idx_comments_user ON comments(user_id, created_at DESC)`,
+
+        // 4. Likes
+        `CREATE TABLE IF NOT EXISTS likes (
+          user_id INTEGER NOT NULL,
+          post_id TEXT NOT NULL,
+          created_at INTEGER NOT NULL,
+          PRIMARY KEY (user_id, post_id),
+          FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+          FOREIGN KEY (post_id) REFERENCES posts(id) ON DELETE CASCADE
+        )`,
+        `CREATE INDEX IF NOT EXISTS idx_likes_post ON likes(post_id)`,
+        `CREATE INDEX IF NOT EXISTS idx_likes_user ON likes(user_id, created_at DESC)`,
+
+        // 5. Reposts
+        `CREATE TABLE IF NOT EXISTS reposts (
+          user_id INTEGER NOT NULL,
+          post_id TEXT NOT NULL,
+          created_at INTEGER NOT NULL,
+          PRIMARY KEY (user_id, post_id),
+          FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+          FOREIGN KEY (post_id) REFERENCES posts(id) ON DELETE CASCADE
+        )`,
+        `CREATE INDEX IF NOT EXISTS idx_reposts_post ON reposts(post_id)`,
+        `CREATE INDEX IF NOT EXISTS idx_reposts_user ON reposts(user_id, created_at DESC)`,
+
+        // 6. Follows
+        `CREATE TABLE IF NOT EXISTS follows (
+          follower_id INTEGER NOT NULL,
+          following_id INTEGER NOT NULL,
+          created_at INTEGER NOT NULL,
+          PRIMARY KEY (follower_id, following_id),
+          FOREIGN KEY (follower_id) REFERENCES users(id) ON DELETE CASCADE,
+          FOREIGN KEY (following_id) REFERENCES users(id) ON DELETE CASCADE
+        )`,
+        `CREATE INDEX IF NOT EXISTS idx_follows_follower ON follows(follower_id, created_at DESC)`,
+        `CREATE INDEX IF NOT EXISTS idx_follows_following ON follows(following_id, created_at DESC)`,
+
+        // 7. Blocks
+        `CREATE TABLE IF NOT EXISTS blocks (
+          blocker_id INTEGER NOT NULL,
+          blocked_id INTEGER NOT NULL,
+          created_at INTEGER NOT NULL,
+          PRIMARY KEY (blocker_id, blocked_id),
+          FOREIGN KEY (blocker_id) REFERENCES users(id) ON DELETE CASCADE,
+          FOREIGN KEY (blocked_id) REFERENCES users(id) ON DELETE CASCADE
+        )`,
+        `CREATE INDEX IF NOT EXISTS idx_blocks_blocker ON blocks(blocker_id)`,
+
+        // 8. Notifications
+        `CREATE TABLE IF NOT EXISTS notifications (
+          id TEXT PRIMARY KEY,
+          user_id INTEGER NOT NULL,
+          actor_id INTEGER NOT NULL,
+          type TEXT NOT NULL,
+          post_id TEXT DEFAULT '',
+          message TEXT NOT NULL,
+          is_read INTEGER NOT NULL DEFAULT 0,
+          created_at INTEGER NOT NULL,
+          FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+          FOREIGN KEY (actor_id) REFERENCES users(id) ON DELETE CASCADE
+        )`,
+        `CREATE INDEX IF NOT EXISTS idx_notifications_user_unread ON notifications(user_id, is_read, created_at DESC)`,
+      ];
+
+      await env.DB.batch(statements.map((sql) => env.DB.prepare(sql)));
+    })().catch((err) => {
+      schemaReadyPromise = null;
+      throw err;
+    });
+  }
+  return schemaReadyPromise;
+}
 
 export default {
   async fetch(request, env, ctx) {
@@ -22,8 +154,11 @@ export default {
         return await handleServeMedia(url.pathname.slice('/media/'.length), env);
       }
 
+      // Auto-create D1 tables & indexes once per isolate if not yet initialized
+      await ensureSchema(env);
+
       if (url.pathname === '/api/health') {
-        return json({ status: 'ok', service: 'spac2-orbit-worker', ts: Date.now() }, 200, corsHeaders);
+        return json({ status: 'ok', service: 'spac2-orbit-worker', db_ready: true, ts: Date.now() }, 200, corsHeaders);
       }
 
       // Resolve optional authenticated Spac2 user
