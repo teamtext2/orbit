@@ -1,6 +1,6 @@
 /**
- * Spac2 Orbit — PWA Service Worker (No-Cache Mode for Development + Web Push)
- * Purges any previous orbit-* caches and passes all requests directly to the network.
+ * Spac2 Orbit — PWA Service Worker (Aggressive No-Cache + Web Push)
+ * Deletes all caches on activation and forces fresh network fetches for app shell assets.
  */
 
 self.addEventListener('install', () => {
@@ -11,15 +11,26 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches
       .keys()
-      .then((keys) =>
-        Promise.all(
-          keys
-            .filter((key) => key.startsWith('orbit-'))
-            .map((key) => caches.delete(key))
-        )
-      )
+      .then((keys) => Promise.all(keys.map((key) => caches.delete(key))))
       .then(() => self.clients.claim())
   );
+});
+
+self.addEventListener('fetch', (event) => {
+  const { request } = event;
+  if (request.method !== 'GET') return;
+  const url = new URL(request.url);
+  if (url.origin !== self.location.origin) return;
+
+  if (
+    request.mode === 'navigate' ||
+    /\.(html|css|js|json)(\?.*)?$/i.test(url.pathname) ||
+    url.pathname === '/'
+  ) {
+    event.respondWith(
+      fetch(request, { cache: 'no-store' }).catch(() => fetch(request))
+    );
+  }
 });
 
 self.addEventListener('message', (event) => {
@@ -33,15 +44,7 @@ self.addEventListener('message', (event) => {
 
   if (data.type === 'CLEAR_CACHE') {
     event.waitUntil(
-      caches
-        .keys()
-        .then((keys) =>
-          Promise.all(
-            keys
-              .filter((key) => key.startsWith('orbit-'))
-              .map((key) => caches.delete(key))
-          )
-        )
+      caches.keys().then((keys) => Promise.all(keys.map((key) => caches.delete(key))))
     );
   }
 });
@@ -60,8 +63,8 @@ self.addEventListener('push', (event) => {
   const title = payload.title || 'Spac2 Orbit';
   const options = {
     body: payload.body || 'You have a new notification.',
-    icon: payload.icon || '/android-chrome-192x192.png?v=2',
-    badge: '/favicon-48x48.png?v=2',
+    icon: payload.icon || '/android-chrome-192x192.png?v=4',
+    badge: '/favicon-48x48.png?v=4',
     tag: payload.tag || 'orbit-notif',
     renotify: true,
     data: {
