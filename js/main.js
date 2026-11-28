@@ -289,7 +289,11 @@
       state.user = { ...state.user, ...updatedUser };
       localStorage.setItem('spac2_user', JSON.stringify(state.user));
       localStorage.setItem('user-profile', JSON.stringify(state.user));
-      renderAll();
+      if (state.feedLoading) {
+        renderSidebars();
+      } else {
+        renderAll();
+      }
     } catch {
       // Keep existing local session if main API is unreachable
     }
@@ -771,7 +775,10 @@
     }
     if (!state.feedHasMore) return;
     state.feedLoadingMore = true;
-    renderFeedView();
+    const slot = document.getElementById('feedLoadMoreSlot');
+    if (slot) {
+      slot.innerHTML = `<div class="loading-more-row"><span class="mini-spinner" aria-hidden="true"></span><span>Loading more posts...</span></div>`;
+    }
     try {
       const data = await apiFetch(
         `/api/feed?tab=${encodeURIComponent(state.feedTab)}&limit=10&offset=${state.posts.length}`
@@ -781,6 +788,10 @@
         const fresh = data.posts.filter((p) => !existingIds.has(p.id));
         state.posts = [...state.posts, ...fresh];
         state.feedHasMore = Boolean(data.has_more);
+        if (slot && fresh.length && state.view === 'feed') {
+          slot.insertAdjacentHTML('beforebegin', fresh.map(renderPostCard).join(''));
+          observePostImpressions();
+        }
       } else {
         state.feedHasMore = false;
       }
@@ -788,7 +799,13 @@
       // Keep current list
     } finally {
       state.feedLoadingMore = false;
-      renderFeedView();
+      if (slot && state.view === 'feed') {
+        slot.innerHTML = state.feedHasMore
+          ? `<div style="padding:16px; text-align:center;"><button type="button" class="btn-secondary btn-sm" id="loadMoreFeedBtn">Load more</button></div>`
+          : '';
+        const btn = document.getElementById('loadMoreFeedBtn');
+        if (btn) btn.addEventListener('click', loadMoreFeed);
+      }
     }
   }
 
@@ -797,12 +814,13 @@
     if (offset > 0 && (state.profileLoadingMore || !state.profileHasMore)) return;
     state.profileLoading = offset === 0;
     state.profileLoadingMore = offset > 0;
+    const slot = document.getElementById('profileLoadMoreSlot');
     if (offset === 0) {
       state.profilePosts = [];
       state.profileHasMore = false;
       if (state.view === 'profile') renderProfileView();
-    } else if (state.view === 'profile') {
-      renderProfileView();
+    } else if (slot && state.view === 'profile') {
+      slot.innerHTML = `<div class="loading-more-row"><span class="mini-spinner" aria-hidden="true"></span><span>Loading more posts...</span></div>`;
     }
     try {
       const data = await apiFetch(
@@ -814,7 +832,12 @@
           state.profilePosts = data.posts;
         } else {
           const existingIds = new Set(state.profilePosts.map((p) => p.id));
-          state.profilePosts = [...state.profilePosts, ...data.posts.filter((p) => !existingIds.has(p.id))];
+          const fresh = data.posts.filter((p) => !existingIds.has(p.id));
+          state.profilePosts = [...state.profilePosts, ...fresh];
+          if (slot && fresh.length && state.view === 'profile' && state.profileTab === 'posts') {
+            slot.insertAdjacentHTML('beforebegin', fresh.map(renderPostCard).join(''));
+            observePostImpressions();
+          }
         }
         state.profileHasMore = Boolean(data.has_more);
       }
@@ -823,7 +846,15 @@
     } finally {
       state.profileLoading = false;
       state.profileLoadingMore = false;
-      if (state.view === 'profile') renderProfileView();
+      if (offset === 0 && state.view === 'profile') {
+        renderProfileView();
+      } else if (slot && state.view === 'profile') {
+        slot.innerHTML = state.profileHasMore
+          ? `<div style="padding:16px; text-align:center;"><button type="button" class="btn-secondary btn-sm" id="loadMoreProfileBtn">Load more</button></div>`
+          : '';
+        const btn = document.getElementById('loadMoreProfileBtn');
+        if (btn) btn.addEventListener('click', () => loadProfilePage(handle, state.profilePosts.length));
+      }
     }
   }
 
@@ -1191,15 +1222,17 @@
                 <p>Follow more people or publish your first post.</p>
               </div>`
         }
-        ${
-          state.feedLoadingMore
-            ? `<div class="loading-more-row"><span class="mini-spinner" aria-hidden="true"></span><span>Loading more posts...</span></div>`
-            : hasMore
-            ? `<div style="padding:16px; text-align:center;">
-                <button type="button" class="btn-secondary btn-sm" id="loadMoreFeedBtn">Load more</button>
-              </div>`
-            : ''
-        }
+        <div id="feedLoadMoreSlot">
+          ${
+            state.feedLoadingMore
+              ? `<div class="loading-more-row"><span class="mini-spinner" aria-hidden="true"></span><span>Loading more posts...</span></div>`
+              : hasMore
+              ? `<div style="padding:16px; text-align:center;">
+                  <button type="button" class="btn-secondary btn-sm" id="loadMoreFeedBtn">Load more</button>
+                </div>`
+              : ''
+          }
+        </div>
       </div>
     `;
     const loadMoreBtn = document.getElementById('loadMoreFeedBtn');
@@ -1759,15 +1792,17 @@
               </div>`
             : `<div class="empty-state"><h3>No photos or videos yet</h3></div>`
         }
-        ${
-          state.profileTab === 'posts' && state.profileLoadingMore
-            ? `<div class="loading-more-row"><span class="mini-spinner" aria-hidden="true"></span><span>Loading more posts...</span></div>`
-            : state.profileTab === 'posts' && profileHasMore
-            ? `<div style="padding:16px; text-align:center;">
-                <button type="button" class="btn-secondary btn-sm" id="loadMoreProfileBtn">Load more</button>
-              </div>`
-            : ''
-        }
+        <div id="profileLoadMoreSlot">
+          ${
+            state.profileTab === 'posts' && state.profileLoadingMore
+              ? `<div class="loading-more-row"><span class="mini-spinner" aria-hidden="true"></span><span>Loading more posts...</span></div>`
+              : state.profileTab === 'posts' && profileHasMore
+              ? `<div style="padding:16px; text-align:center;">
+                  <button type="button" class="btn-secondary btn-sm" id="loadMoreProfileBtn">Load more</button>
+                </div>`
+              : ''
+          }
+        </div>
       </div>
     `;
 
@@ -3672,7 +3707,7 @@
     bindEvents();
     setupMentionAutocomplete();
     parseHashRoute();
-    renderAll();
+    renderSidebars();
     syncWithWorker();
   }
 
