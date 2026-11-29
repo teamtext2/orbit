@@ -597,7 +597,20 @@
 
   function formatPostText(text) {
     const safe = escapeHtml(text);
-    return safe
+    const linkTokens = [];
+    const tokenized = safe.replace(
+      /(https?:\/\/[^\s<>"']+)/gi,
+      (rawUrl) => {
+        const clean = rawUrl.replace(/[.,!?;:)\]]+$/, '');
+        const trailing = rawUrl.slice(clean.length);
+        const token = `\u0000L${linkTokens.length}\u0000`;
+        linkTokens.push(
+          `<a href="${clean}" class="post-ext-link" target="_blank" rel="nofollow ugc noopener noreferrer" onclick="event.stopPropagation()">${clean}</a>`
+        );
+        return `${token}${trailing}`;
+      }
+    );
+    return tokenized
       .replace(
         /(#[a-zA-Z0-9_\u00C0-\u024F\u1E00-\u1EFF]+)/g,
         '<span class="hashtag" role="button" tabindex="0" data-trend="$1">$1</span>'
@@ -605,7 +618,8 @@
       .replace(
         /(^|[^a-zA-Z0-9_.-])@([a-zA-Z0-9_.-]{2,40})/g,
         '$1<span class="mention" role="button" tabindex="0" data-open-profile="$2">@$2</span>'
-      );
+      )
+      .replace(/\u0000L(\d+)\u0000/g, (_, idx) => linkTokens[Number(idx)] || '');
   }
 
   function computeTrendingTags(posts = state.posts) {
@@ -1082,8 +1096,14 @@
   }
 
   // --- Render Components ---
-  function parseSupportedVideoUrl(rawUrl) {
-    const trimmed = String(rawUrl || '').trim();
+  function extractFirstHttpUrl(rawInput) {
+    const match = String(rawInput || '').trim().match(/https?:\/\/[^\s<>"']+/i);
+    if (!match) return '';
+    return match[0].replace(/[.,!?;:)\]]+$/, '');
+  }
+
+  function parseSupportedVideoUrl(rawInput) {
+    const trimmed = extractFirstHttpUrl(rawInput);
     if (!trimmed) return null;
     let u;
     try {
@@ -1096,7 +1116,7 @@
     const cleanUrl = u.toString();
 
     // 1. YouTube
-    if (host === 'youtube.com' || host === 'm.youtube.com' || host === 'youtu.be' || host === 'youtube-nocookie.com') {
+    if (host === 'youtube.com' || host === 'm.youtube.com' || host === 'youtu.be' || host === 'youtube-nocookie.com' || host === 'music.youtube.com') {
       let vid = '';
       if (host === 'youtu.be') {
         vid = u.pathname.split('/').filter(Boolean)[0] || '';
@@ -1117,8 +1137,11 @@
       return null;
     }
 
-    // 2. Facebook
+    // 2. Facebook (resolve fb.watch or facebook.com/share/* short links first)
     if (host === 'facebook.com' || host === 'm.facebook.com' || host === 'web.facebook.com' || host === 'fb.watch') {
+      if (host === 'fb.watch' || u.pathname.startsWith('/share/')) {
+        return { needsResolve: true, url: cleanUrl };
+      }
       return {
         platform: 'Facebook',
         originalUrl: cleanUrl,
@@ -1127,27 +1150,33 @@
       };
     }
 
-    // 3. TikTok
-    if (host === 'tiktok.com' || host === 'm.tiktok.com' || host === 'vm.tiktok.com' || host === 'vt.tiktok.com') {
+    // 3. TikTok (resolve vt.tiktok.com / vm.tiktok.com / tiktok.com/t/* mobile share links)
+    if (host === 'tiktok.com' || host === 'm.tiktok.com' || host === 'vt.tiktok.com' || host === 'vm.tiktok.com') {
       const m = u.pathname.match(/\/video\/(\d+)/);
       if (m) {
         return {
           platform: 'TikTok',
-          originalUrl: cleanUrl,
+          originalUrl: `${u.origin}${u.pathname}`,
           embedUrl: `https://www.tiktok.com/embed/v2/${m[1]}`,
           aspect: 'portrait',
         };
       }
-      return { error: 'Please paste the full TikTok video link (tiktok.com/@user/video/...).' };
+      if (host === 'vt.tiktok.com' || host === 'vm.tiktok.com' || u.pathname.startsWith('/t/')) {
+        return { needsResolve: true, url: cleanUrl };
+      }
+      return { error: 'Please paste a valid TikTok video link.' };
     }
 
-    // 4. X / Twitter
-    if (host === 'x.com' || host === 'twitter.com' || host === 'mobile.twitter.com') {
+    // 4. X / Twitter (resolve t.co short links)
+    if (host === 'x.com' || host === 'twitter.com' || host === 'mobile.twitter.com' || host === 't.co') {
+      if (host === 't.co') {
+        return { needsResolve: true, url: cleanUrl };
+      }
       const m = u.pathname.match(/\/status\/(\d+)/);
       if (m) {
         return {
           platform: 'X',
-          originalUrl: cleanUrl,
+          originalUrl: `${u.origin}${u.pathname}`,
           embedUrl: `https://platform.twitter.com/embed/Tweet.html?id=${m[1]}`,
           aspect: 'tweet',
         };
@@ -1184,7 +1213,7 @@
             ? ''
             : `<div class="post-video-meta">
                 <span class="post-video-platform">${escapeHtml(parsed.platform)}</span>
-                <a href="${escapeHtml(parsed.originalUrl)}" target="_blank" rel="noopener noreferrer" class="post-video-ext">Open on ${escapeHtml(parsed.platform)} ↗</a>
+                <a href="${escapeHtml(parsed.originalUrl)}" target="_blank" rel="nofollow ugc noopener noreferrer" class="post-video-ext">Open on ${escapeHtml(parsed.platform)} ↗</a>
               </div>`
         }
       </div>
@@ -3724,13 +3753,42 @@
     const videoUrlInput = document.getElementById('composeVideoUrlInput');
     const videoUrlAddBtn = document.getElementById('composeVideoUrlAddBtn');
 
-    const addVideoLinkFromInput = () => {
+    const addVideoLinkFromInput = async () => {
       if (!videoUrlInput) return;
       const raw = videoUrlInput.value.trim();
-      const parsed = parseSupportedVideoUrl(raw);
+      let parsed = parseSupportedVideoUrl(raw);
       if (!parsed) {
         showToast('Only YouTube, Facebook, TikTok, or X video links are supported.');
         return;
+      }
+      if (parsed.needsResolve) {
+        if (!state.workerOnline) {
+          showToast('Please paste the full video URL when offline.');
+          return;
+        }
+        if (videoUrlAddBtn) {
+          videoUrlAddBtn.disabled = true;
+          videoUrlAddBtn.textContent = 'Resolving...';
+        }
+        try {
+          const res = await apiFetch('/api/video/resolve', {
+            method: 'POST',
+            body: JSON.stringify({ url: parsed.url }),
+          });
+          parsed = res && res.resolved_url ? parseSupportedVideoUrl(res.resolved_url) : null;
+        } catch (err) {
+          showToast(err.message || 'Could not resolve mobile share link.');
+          parsed = null;
+        } finally {
+          if (videoUrlAddBtn) {
+            videoUrlAddBtn.disabled = false;
+            videoUrlAddBtn.textContent = 'Add';
+          }
+        }
+        if (!parsed || parsed.needsResolve) {
+          showToast('Could not extract video from this share link.');
+          return;
+        }
       }
       if (parsed.error) {
         showToast(parsed.error);

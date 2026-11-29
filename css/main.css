@@ -570,6 +570,16 @@ video {
   text-decoration: underline;
 }
 
+.post-ext-link {
+  color: var(--accent);
+  text-decoration: none;
+  word-break: break-all;
+}
+
+.post-ext-link:hover {
+  text-decoration: underline;
+}
+
 .post-menu-wrap {
   position: relative;
 }

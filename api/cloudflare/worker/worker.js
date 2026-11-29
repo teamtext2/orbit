@@ -277,6 +277,13 @@ export default {
         return json({ user: synced }, 200, corsHeaders);
       }
 
+      // Resolve Mobile Share Video Links (YouTube, Facebook, TikTok, X)
+      if (url.pathname === '/api/video/resolve' && request.method === 'POST') {
+        if (!currentUser) return json({ error: 'Unauthorized' }, 401, corsHeaders);
+        const body = await request.json().catch(() => ({}));
+        return await handleResolveVideoUrl(body, corsHeaders);
+      }
+
       // Media Upload to R2
       if (url.pathname === '/api/media/upload' && request.method === 'POST') {
         if (!currentUser) return json({ error: 'Unauthorized' }, 401, corsHeaders);
@@ -1205,6 +1212,81 @@ async function handleRealtimeSync(env, currentUser, since, postId, tab, corsHead
     200,
     corsHeaders
   );
+}
+
+function isAllowedVideoSourceHost(hostname) {
+  const host = String(hostname || '').toLowerCase().replace(/^www\./, '');
+  const allowed = [
+    'youtube.com', 'm.youtube.com', 'youtu.be', 'youtube-nocookie.com', 'music.youtube.com',
+    'facebook.com', 'm.facebook.com', 'web.facebook.com', 'fb.watch',
+    'tiktok.com', 'm.tiktok.com', 'vt.tiktok.com', 'vm.tiktok.com',
+    'x.com', 'twitter.com', 'mobile.twitter.com', 't.co',
+  ];
+  return allowed.includes(host);
+}
+
+async function handleResolveVideoUrl(body, corsHeaders) {
+  const raw = String(body.url || '').trim();
+  const match = raw.match(/https?:\/\/[^\s<>"']+/i);
+  if (!match) {
+    return json({ error: 'No valid video URL found.' }, 400, corsHeaders);
+  }
+
+  let currentUrl = match[0].replace(/[.,!?;:)\]]+$/, '');
+  let parsed;
+  try {
+    parsed = new URL(currentUrl);
+  } catch {
+    return json({ error: 'Invalid URL.' }, 400, corsHeaders);
+  }
+  if ((parsed.protocol !== 'https:' && parsed.protocol !== 'http:') || !isAllowedVideoSourceHost(parsed.hostname)) {
+    return json({ error: 'Only YouTube, Facebook, TikTok, and X video links are supported.' }, 400, corsHeaders);
+  }
+
+  // Follow up to 5 redirects safely to resolve mobile share short links (vt.tiktok.com, fb.watch, facebook.com/share/, t.co)
+  for (let hop = 0; hop < 5; hop++) {
+    const h = parsed.hostname.toLowerCase().replace(/^www\./, '');
+    const needsHop =
+      h === 'vt.tiktok.com' ||
+      h === 'vm.tiktok.com' ||
+      h === 'fb.watch' ||
+      h === 't.co' ||
+      (h.endsWith('tiktok.com') && parsed.pathname.startsWith('/t/')) ||
+      (h.endsWith('facebook.com') && parsed.pathname.startsWith('/share/'));
+
+    if (!needsHop) break;
+
+    try {
+      const resp = await fetch(currentUrl, {
+        method: 'GET',
+        redirect: 'manual',
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (compatible; Spac2OrbitBot/1.0)',
+          'Accept': 'text/html,application/xhtml+xml',
+        },
+      });
+      const loc = resp.headers.get('location');
+      if (!loc) break;
+      const nextParsed = new URL(loc, currentUrl);
+      if (nextParsed.protocol !== 'https:' && nextParsed.protocol !== 'http:') break;
+      currentUrl = nextParsed.toString();
+      parsed = nextParsed;
+    } catch {
+      break;
+    }
+  }
+
+  // Strip noisy tracking params while keeping essential video query params
+  const finalHost = parsed.hostname.toLowerCase().replace(/^www\./, '');
+  if (finalHost.endsWith('tiktok.com') || finalHost === 'x.com' || finalHost.endsWith('twitter.com')) {
+    currentUrl = `${parsed.origin}${parsed.pathname}`;
+  }
+
+  if (!isSupportedVideoEmbedUrl(currentUrl)) {
+    return json({ error: 'Could not extract a supported video from this link.' }, 400, corsHeaders);
+  }
+
+  return json({ resolved_url: currentUrl }, 200, corsHeaders);
 }
 
 function isSupportedVideoEmbedUrl(rawUrl) {
