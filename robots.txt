@@ -2,6 +2,7 @@ User-agent: *
 Allow: /$
 Allow: /index.html
 Allow: /manifest.json
+Allow: /blog.html
 Allow: /privacy.html
 Allow: /terms.html
 Allow: /sitemap.xml

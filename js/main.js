@@ -193,24 +193,41 @@
       headers.set('Content-Type', 'application/json');
     }
 
-    const res = await fetch(`${CONFIG.WORKER_URL}${path}`, {
-      ...options,
-      headers,
-    });
+    const timeoutMs = options.timeoutMs || (options.body instanceof FormData ? 45000 : 15000);
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timerId = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
 
-    if (!res.ok) {
-      const errData = await res.json().catch(() => ({}));
-      throw new Error(errData.error || `HTTP ${res.status}`);
+    try {
+      const res = await fetch(`${CONFIG.WORKER_URL}${path}`, {
+        ...options,
+        headers,
+        signal: controller ? controller.signal : options.signal,
+      });
+
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData.error || `HTTP ${res.status}`);
+      }
+      return await res.json();
+    } catch (err) {
+      if (err && err.name === 'AbortError') {
+        throw new Error('Request timed out. Please check your connection.');
+      }
+      throw err;
+    } finally {
+      if (timerId) clearTimeout(timerId);
     }
-    return res.json();
   }
 
   async function refreshSpac2ProfileFromMainApi() {
     if (!state.token) return;
     const base = (localStorage.getItem('server-url') || CONFIG.SPAC2_API_URL).replace(/\/+$/, '');
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timerId = controller ? setTimeout(() => controller.abort(), 6000) : null;
     try {
       const res = await fetch(`${base}/api/auth/me`, {
         headers: { Authorization: `Bearer ${state.token}` },
+        signal: controller ? controller.signal : undefined,
       });
       if (!res.ok) return;
       const p = await res.json();
@@ -240,6 +257,8 @@
       }
     } catch {
       // Keep existing local session if main API is unreachable
+    } finally {
+      if (timerId) clearTimeout(timerId);
     }
   }
 
@@ -281,7 +300,8 @@
   }
 
   async function syncWithWorker() {
-    await refreshSpac2ProfileFromMainApi();
+    // Run Spac2 profile refresh in background so it NEVER blocks initial feed loading on new devices
+    refreshSpac2ProfileFromMainApi();
     try {
       let data = null;
       try {
@@ -2726,7 +2746,7 @@
   }
 
   async function uploadMediaToR2(file, folder = 'orbit') {
-    if (!file || !state.workerOnline) return null;
+    if (!file) return null;
     const formData = new FormData();
     formData.append('file', file);
     formData.append('folder', folder);
@@ -2767,7 +2787,7 @@
       liked_by_me: false,
       reposted_by_me: false,
       comments: [],
-      _uploading: Boolean(hasFileUpload && state.workerOnline),
+      _uploading: Boolean(hasFileUpload),
       _uploadError: '',
     };
 
@@ -2778,12 +2798,15 @@
     saveDemoPosts();
     renderActiveView();
 
-    if (!state.workerOnline) {
-      showToast('Done');
+    // 2. Always attempt background compression (<200KB) + R2 upload + D1 save when authenticated
+    if (!state.token) {
+      optimisticPost._uploading = false;
+      optimisticPost._uploadError = 'Not signed in';
+      showToast('Please sign in to publish posts.');
+      renderActiveView();
       return;
     }
 
-    // 2. Background compression (<200KB) + R2 upload + D1 save without blocking UI
     state.backgroundUploads += 1;
     updateUploadStatusUI();
 
@@ -2820,6 +2843,7 @@
           }),
         });
 
+        state.workerOnline = true;
         if (res && res.post) {
           optimisticPost.id = res.post.id;
           optimisticPost.media_url = res.post.media_url || finalUrls[0] || '';
@@ -2831,6 +2855,8 @@
           optimisticPost.media_urls = finalUrls;
         }
         optimisticPost._uploading = false;
+        optimisticPost._uploadError = '';
+        state.feedCache[state.feedTab] = { posts: state.posts, hasMore: state.feedHasMore };
         showToast('Done');
       } catch (err) {
         optimisticPost._uploading = false;
