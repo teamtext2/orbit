@@ -1157,9 +1157,12 @@
       return null;
     }
 
-    // 2. Facebook (resolve fb.watch or facebook.com/share/* short links first)
-    if (host === 'facebook.com' || host === 'm.facebook.com' || host === 'web.facebook.com' || host === 'fb.watch') {
-      if (host === 'fb.watch' || u.pathname.startsWith('/share/')) {
+    // 2. Facebook (resolve fb.watch, fb.com, l.facebook.com, or facebook.com/share/* short links)
+    if (host === 'facebook.com' || host === 'm.facebook.com' || host === 'web.facebook.com' || host === 'fb.watch' || host === 'fb.com' || host === 'l.facebook.com') {
+      if (host === 'l.facebook.com' && u.pathname === '/l.php' && u.searchParams.get('u')) {
+        return parseSupportedVideoUrl(u.searchParams.get('u'));
+      }
+      if (host === 'fb.watch' || host === 'fb.com' || u.pathname.startsWith('/share/')) {
         return { needsResolve: true, url: cleanUrl };
       }
       return {
@@ -1172,7 +1175,7 @@
 
     // 3. TikTok (resolve vt.tiktok.com / vm.tiktok.com / tiktok.com/t/* mobile share links)
     if (host === 'tiktok.com' || host === 'm.tiktok.com' || host === 'vt.tiktok.com' || host === 'vm.tiktok.com') {
-      const m = u.pathname.match(/\/video\/(\d+)/);
+      const m = u.pathname.match(/\/(?:video|photo)\/(\d+)/);
       if (m) {
         return {
           platform: 'TikTok',
@@ -1187,8 +1190,8 @@
       return { error: 'Please paste a valid TikTok video link.' };
     }
 
-    // 4. X / Twitter (resolve t.co short links)
-    if (host === 'x.com' || host === 'twitter.com' || host === 'mobile.twitter.com' || host === 't.co') {
+    // 4. X / Twitter (support x.com, twitter.com, fxtwitter, vxtwitter, t.co)
+    if (host === 'x.com' || host === 'twitter.com' || host === 'mobile.twitter.com' || host === 't.co' || host === 'fxtwitter.com' || host === 'vxtwitter.com' || host === 'fixupx.com') {
       if (host === 't.co') {
         return { needsResolve: true, url: cleanUrl };
       }
@@ -1196,7 +1199,7 @@
       if (m) {
         return {
           platform: 'X',
-          originalUrl: `${u.origin}${u.pathname}`,
+          originalUrl: `https://x.com${u.pathname}`,
           embedUrl: `https://platform.twitter.com/embed/Tweet.html?id=${m[1]}`,
           aspect: 'tweet',
         };
@@ -3786,19 +3789,13 @@
     const videoUrlInput = document.getElementById('composeVideoUrlInput');
     const videoUrlAddBtn = document.getElementById('composeVideoUrlAddBtn');
 
-    const addVideoLinkFromInput = async () => {
-      if (!videoUrlInput) return;
-      const raw = videoUrlInput.value.trim();
-      let parsed = parseSupportedVideoUrl(raw);
+    const attachVideoFromRawInput = async (rawText, { silentError = false } = {}) => {
+      let parsed = parseSupportedVideoUrl(rawText);
       if (!parsed) {
-        showToast('Only YouTube, Facebook, TikTok, or X video links are supported.');
-        return;
+        if (!silentError) showToast('Only YouTube, Facebook, TikTok, or X video links are supported.');
+        return false;
       }
       if (parsed.needsResolve) {
-        if (!state.workerOnline) {
-          showToast('Please paste the full video URL when offline.');
-          return;
-        }
         if (videoUrlAddBtn) {
           videoUrlAddBtn.disabled = true;
           videoUrlAddBtn.textContent = 'Resolving...';
@@ -3808,9 +3805,10 @@
             method: 'POST',
             body: JSON.stringify({ url: parsed.url }),
           });
+          state.workerOnline = true;
           parsed = res && res.resolved_url ? parseSupportedVideoUrl(res.resolved_url) : null;
         } catch (err) {
-          showToast(err.message || 'Could not resolve mobile share link.');
+          if (!silentError) showToast(err.message || 'Could not resolve mobile share link.');
           parsed = null;
         } finally {
           if (videoUrlAddBtn) {
@@ -3819,13 +3817,13 @@
           }
         }
         if (!parsed || parsed.needsResolve) {
-          showToast('Could not extract video from this share link.');
-          return;
+          if (!silentError) showToast('Could not extract video from this share link.');
+          return false;
         }
       }
       if (parsed.error) {
-        showToast(parsed.error);
-        return;
+        if (!silentError) showToast(parsed.error);
+        return false;
       }
       state.modalMediaItems = [
         {
@@ -3835,10 +3833,16 @@
           previewUrl: parsed.originalUrl,
         },
       ];
-      videoUrlInput.value = '';
+      if (videoUrlInput) videoUrlInput.value = '';
       if (videoUrlRow) videoUrlRow.hidden = true;
       updateComposeModalMedia();
       updateComposeCounter();
+      return true;
+    };
+
+    const addVideoLinkFromInput = async () => {
+      if (!videoUrlInput) return;
+      await attachVideoFromRawInput(videoUrlInput.value.trim(), { silentError: false });
     };
 
     if (videoToggleBtn && videoUrlRow) {
@@ -3855,6 +3859,44 @@
         if (e.key === 'Enter') {
           e.preventDefault();
           addVideoLinkFromInput();
+        }
+      });
+      videoUrlInput.addEventListener('paste', () => {
+        setTimeout(() => addVideoLinkFromInput(), 0);
+      });
+    }
+
+    // Auto-extract video link when pasting or dragging into Compose Modal
+    const composeTextareaEl = document.getElementById('composeTextarea');
+    if (composeTextareaEl) {
+      composeTextareaEl.addEventListener('paste', (e) => {
+        if (state.modalMediaItems.length > 0) return;
+        const pasted = e.clipboardData ? e.clipboardData.getData('text/plain') : '';
+        if (pasted && parseSupportedVideoUrl(pasted)) {
+          setTimeout(() => {
+            attachVideoFromRawInput(pasted, { silentError: true });
+          }, 0);
+        }
+      });
+    }
+
+    const composeSheetEl = document.querySelector('#composeModal .compose-sheet');
+    if (composeSheetEl) {
+      composeSheetEl.addEventListener('dragover', (e) => {
+        e.preventDefault();
+      });
+      composeSheetEl.addEventListener('drop', (e) => {
+        e.preventDefault();
+        const droppedText =
+          (e.dataTransfer && (e.dataTransfer.getData('text/uri-list') || e.dataTransfer.getData('text/plain'))) || '';
+        if (droppedText && parseSupportedVideoUrl(droppedText)) {
+          attachVideoFromRawInput(droppedText, { silentError: false });
+          return;
+        }
+        const droppedFiles = e.dataTransfer && e.dataTransfer.files ? Array.from(e.dataTransfer.files) : [];
+        const imageFiles = droppedFiles.filter((f) => f.type && f.type.startsWith('image/'));
+        if (imageFiles.length) {
+          handleMediaSelect({ target: { files: imageFiles, value: '' } }, 'modal', 'image');
         }
       });
     }
