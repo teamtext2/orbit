@@ -1082,6 +1082,115 @@
   }
 
   // --- Render Components ---
+  function parseSupportedVideoUrl(rawUrl) {
+    const trimmed = String(rawUrl || '').trim();
+    if (!trimmed) return null;
+    let u;
+    try {
+      u = new URL(trimmed);
+    } catch {
+      return null;
+    }
+    if (u.protocol !== 'https:' && u.protocol !== 'http:') return null;
+    const host = u.hostname.toLowerCase().replace(/^www\./, '');
+    const cleanUrl = u.toString();
+
+    // 1. YouTube
+    if (host === 'youtube.com' || host === 'm.youtube.com' || host === 'youtu.be' || host === 'youtube-nocookie.com') {
+      let vid = '';
+      if (host === 'youtu.be') {
+        vid = u.pathname.split('/').filter(Boolean)[0] || '';
+      } else if (u.pathname.startsWith('/watch')) {
+        vid = u.searchParams.get('v') || '';
+      } else {
+        const m = u.pathname.match(/^\/(?:shorts|live|embed)\/([A-Za-z0-9_-]{6,})/);
+        if (m) vid = m[1];
+      }
+      if (/^[A-Za-z0-9_-]{6,}$/.test(vid)) {
+        return {
+          platform: 'YouTube',
+          originalUrl: cleanUrl,
+          embedUrl: `https://www.youtube.com/embed/${vid}?rel=0`,
+          aspect: 'landscape',
+        };
+      }
+      return null;
+    }
+
+    // 2. Facebook
+    if (host === 'facebook.com' || host === 'm.facebook.com' || host === 'web.facebook.com' || host === 'fb.watch') {
+      return {
+        platform: 'Facebook',
+        originalUrl: cleanUrl,
+        embedUrl: `https://www.facebook.com/plugins/video.php?href=${encodeURIComponent(cleanUrl)}&show_text=false&width=560`,
+        aspect: 'landscape',
+      };
+    }
+
+    // 3. TikTok
+    if (host === 'tiktok.com' || host === 'm.tiktok.com' || host === 'vm.tiktok.com' || host === 'vt.tiktok.com') {
+      const m = u.pathname.match(/\/video\/(\d+)/);
+      if (m) {
+        return {
+          platform: 'TikTok',
+          originalUrl: cleanUrl,
+          embedUrl: `https://www.tiktok.com/embed/v2/${m[1]}`,
+          aspect: 'portrait',
+        };
+      }
+      return { error: 'Please paste the full TikTok video link (tiktok.com/@user/video/...).' };
+    }
+
+    // 4. X / Twitter
+    if (host === 'x.com' || host === 'twitter.com' || host === 'mobile.twitter.com') {
+      const m = u.pathname.match(/\/status\/(\d+)/);
+      if (m) {
+        return {
+          platform: 'X',
+          originalUrl: cleanUrl,
+          embedUrl: `https://platform.twitter.com/embed/Tweet.html?id=${m[1]}`,
+          aspect: 'tweet',
+        };
+      }
+      return null;
+    }
+
+    return null;
+  }
+
+  function renderVideoEmbedHtml(rawUrl, isPreview = false) {
+    const parsed = parseSupportedVideoUrl(rawUrl);
+    if (!parsed || parsed.error) return '';
+    const frameClass =
+      parsed.aspect === 'portrait'
+        ? 'post-video-frame is-portrait'
+        : parsed.aspect === 'tweet'
+        ? 'post-video-frame is-tweet'
+        : 'post-video-frame';
+    return `
+      <div class="post-video-embed" onclick="event.stopPropagation()">
+        <div class="${frameClass}">
+          <iframe
+            src="${escapeHtml(parsed.embedUrl)}"
+            title="${escapeHtml(parsed.platform)} video"
+            loading="lazy"
+            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+            allowfullscreen
+            referrerpolicy="strict-origin-when-cross-origin"
+          ></iframe>
+        </div>
+        ${
+          isPreview
+            ? ''
+            : `<div class="post-video-meta">
+                <span class="post-video-platform">${escapeHtml(parsed.platform)}</span>
+                <a href="${escapeHtml(parsed.originalUrl)}" target="_blank" rel="noopener noreferrer" class="post-video-ext">Open on ${escapeHtml(parsed.platform)} ↗</a>
+              </div>`
+        }
+      </div>
+    `;
+  }
+
   function renderPostMedia(post) {
     const mediaUrls = Array.isArray(post.media_urls) && post.media_urls.length
       ? post.media_urls
@@ -1099,6 +1208,13 @@
          </div>`
       : '';
     const nsfwClass = isLockedNsfw ? ' is-nsfw-locked' : '';
+
+    if (post.media_type === 'video_embed' || (post.media_type === 'video' && parseSupportedVideoUrl(mediaUrls[0]))) {
+      const embedHtml = renderVideoEmbedHtml(mediaUrls[0], false);
+      if (embedHtml) {
+        return `<div class="post-media${nsfwClass}">${embedHtml}${nsfwOverlayHtml}</div>`;
+      }
+    }
 
     if (post.media_type === 'video') {
       return `<div class="post-media${nsfwClass}"><video src="${escapeHtml(mediaUrls[0])}" controls playsinline preload="metadata"></video>${nsfwOverlayHtml}</div>`;
@@ -2593,6 +2709,8 @@
     const previewUrls = mediaItems.map((m) => m.previewUrl).filter(Boolean);
     const mediaType = mediaItems.length ? mediaItems[0].type : '';
 
+    const hasFileUpload = mediaItems.some((m) => m.file);
+
     // 1. Show post IMMEDIATELY with Base64 / local preview
     const optimisticPost = {
       id: `post-${Date.now()}`,
@@ -2615,7 +2733,7 @@
       liked_by_me: false,
       reposted_by_me: false,
       comments: [],
-      _uploading: Boolean(mediaItems.length && state.workerOnline),
+      _uploading: Boolean(hasFileUpload && state.workerOnline),
       _uploadError: '',
     };
 
@@ -2642,6 +2760,9 @@
         if (mediaItems.length) {
           finalUrls = await Promise.all(
             mediaItems.map(async (item) => {
+              if (item.type === 'video_embed') {
+                return item.originalUrl || item.previewUrl;
+              }
               let fileToUpload = item.file;
               if (item.type === 'image') {
                 fileToUpload = await compressImageUnder200KB(item.file);
@@ -2730,7 +2851,13 @@
     }
 
     box.hidden = false;
-    if (state.modalMediaItems[0].type === 'video') {
+    if (state.modalMediaItems[0].type === 'video_embed') {
+      box.className = 'compose-media-preview';
+      box.innerHTML = `
+        ${renderVideoEmbedHtml(state.modalMediaItems[0].originalUrl, true)}
+        <button type="button" class="media-remove-btn" data-remove-modal-media="0" aria-label="Remove media">×</button>
+      `;
+    } else if (state.modalMediaItems[0].type === 'video') {
       box.className = 'compose-media-preview';
       box.innerHTML = `
         <video src="${state.modalMediaItems[0].previewUrl}" controls></video>
@@ -3591,6 +3718,55 @@
     document.getElementById('composeTextarea').addEventListener('input', updateComposeCounter);
     document.getElementById('composeImageInput').addEventListener('change', (e) => handleMediaSelect(e, 'modal', 'image'));
     document.getElementById('composeCameraInput')?.addEventListener('change', (e) => handleMediaSelect(e, 'modal', 'image'));
+
+    const videoToggleBtn = document.getElementById('composeVideoLinkToggleBtn');
+    const videoUrlRow = document.getElementById('composeVideoUrlRow');
+    const videoUrlInput = document.getElementById('composeVideoUrlInput');
+    const videoUrlAddBtn = document.getElementById('composeVideoUrlAddBtn');
+
+    const addVideoLinkFromInput = () => {
+      if (!videoUrlInput) return;
+      const raw = videoUrlInput.value.trim();
+      const parsed = parseSupportedVideoUrl(raw);
+      if (!parsed) {
+        showToast('Only YouTube, Facebook, TikTok, or X video links are supported.');
+        return;
+      }
+      if (parsed.error) {
+        showToast(parsed.error);
+        return;
+      }
+      state.modalMediaItems = [
+        {
+          type: 'video_embed',
+          platform: parsed.platform,
+          originalUrl: parsed.originalUrl,
+          previewUrl: parsed.originalUrl,
+        },
+      ];
+      videoUrlInput.value = '';
+      if (videoUrlRow) videoUrlRow.hidden = true;
+      updateComposeModalMedia();
+      updateComposeCounter();
+    };
+
+    if (videoToggleBtn && videoUrlRow) {
+      videoToggleBtn.addEventListener('click', () => {
+        videoUrlRow.hidden = !videoUrlRow.hidden;
+        if (!videoUrlRow.hidden) videoUrlInput?.focus();
+      });
+    }
+    if (videoUrlAddBtn) {
+      videoUrlAddBtn.addEventListener('click', addVideoLinkFromInput);
+    }
+    if (videoUrlInput) {
+      videoUrlInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          addVideoLinkFromInput();
+        }
+      });
+    }
     document.getElementById('composeSubmitBtn').addEventListener('click', async () => {
       const content = document.getElementById('composeTextarea').value.trim();
       const visibility = document.getElementById('composeVisibility').value;

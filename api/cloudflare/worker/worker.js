@@ -1207,6 +1207,21 @@ async function handleRealtimeSync(env, currentUser, since, postId, tab, corsHead
   );
 }
 
+function isSupportedVideoEmbedUrl(rawUrl) {
+  try {
+    const u = new URL(String(rawUrl || '').trim());
+    if (u.protocol !== 'https:' && u.protocol !== 'http:') return false;
+    const host = u.hostname.toLowerCase().replace(/^www\./, '');
+    if (host === 'youtube.com' || host === 'm.youtube.com' || host === 'youtu.be' || host === 'youtube-nocookie.com') return true;
+    if (host === 'facebook.com' || host === 'm.facebook.com' || host === 'web.facebook.com' || host === 'fb.watch') return true;
+    if (host === 'tiktok.com' || host === 'm.tiktok.com') return /\/video\/\d+/.test(u.pathname);
+    if (host === 'x.com' || host === 'twitter.com' || host === 'mobile.twitter.com') return /\/status\/\d+/.test(u.pathname);
+    return false;
+  } catch {
+    return false;
+  }
+}
+
 async function handleCreatePost(env, currentUser, body, corsHeaders, ctx) {
   const content = String(body.content || '').trim().slice(0, 5000);
   const rawUrls = Array.isArray(body.media_urls)
@@ -1216,6 +1231,9 @@ async function handleCreatePost(env, currentUser, body, corsHeaders, ctx) {
   const mediaUrls = rawUrls.length ? rawUrls : (singleUrl ? [singleUrl] : []);
   const storedMediaUrl = mediaUrls.length > 1 ? JSON.stringify(mediaUrls) : (mediaUrls[0] || '');
   const mediaType = String(body.media_type || (mediaUrls.length ? 'image' : '')).trim();
+  if (mediaType === 'video_embed' && (!mediaUrls[0] || !isSupportedVideoEmbedUrl(mediaUrls[0]))) {
+    return json({ error: 'Only YouTube, Facebook, TikTok, and X video links are supported.' }, 400, corsHeaders);
+  }
   const visibility = ['public', 'friends', 'followers', 'private'].includes(body.visibility) ? body.visibility : 'public';
   const isNsfw = body.is_nsfw ? 1 : 0;
 

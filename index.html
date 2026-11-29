@@ -90,7 +90,7 @@
   }
   </script>
 
-  <link rel="stylesheet" href="css/main.css?v=23" />
+  <link rel="stylesheet" href="css/main.css?v=24" />
 </head>
 
 <body>
@@ -278,6 +278,10 @@
         </div>
         <textarea id="composeTextarea" class="compose-textarea" placeholder="What's new?" rows="5"
           maxlength="5000"></textarea>
+        <div id="composeVideoUrlRow" class="compose-video-url-row" hidden>
+          <input type="url" id="composeVideoUrlInput" placeholder="Paste YouTube, Facebook, TikTok, or X video link..." autocomplete="off" />
+          <button type="button" class="btn-primary btn-sm" id="composeVideoUrlAddBtn">Add</button>
+        </div>
         <div id="composeMediaPreview" class="compose-media-preview" hidden></div>
         <div class="compose-toolbar">
           <div class="compose-tools-left">
@@ -297,6 +301,12 @@
                 <circle cx="12" cy="13" r="4" />
               </svg>
             </label>
+            <button type="button" class="icon-btn" id="composeVideoLinkToggleBtn" title="Add video link (YouTube, Facebook, TikTok, X)" aria-label="Add video link">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="2.5" y="6" width="14" height="12" rx="2.5" />
+                <path d="m16.5 10 5-3v10l-5-3Z" />
+              </svg>
+            </button>
             <label class="nsfw-toggle" title="Mark as 18+ sensitive content">
               <input type="checkbox" id="composeNsfwToggle" />
               <span class="nsfw-switch"></span>
@@ -324,10 +334,10 @@
   <!-- Toast Notification -->
   <div class="orbit-toast" id="orbitToast" role="status" aria-live="polite" hidden></div>
 
-  <script src="js/main.js?v=23"></script>
+  <script src="js/main.js?v=24"></script>
   <script>
     (function () {
-      const APP_BUILD = '20261128-v23';
+      const APP_BUILD = '20261128-v24';
       const prevBuild = localStorage.getItem('orbit_app_build');
       const isNewBuild = prevBuild !== APP_BUILD;
 
@@ -348,7 +358,7 @@
 
         window.addEventListener('load', () => {
           navigator.serviceWorker
-            .register('/sw.js?v=23', { scope: '/', updateViaCache: 'none' })
+            .register('/sw.js?v=24', { scope: '/', updateViaCache: 'none' })
             .then((reg) => {
               reg.update().catch(() => { });
               if (reg.waiting) {
