@@ -2279,6 +2279,11 @@
     }
   }
 
+  function getPostShareUrl(postId) {
+    const base = CONFIG.WORKER_URL.replace(/\/+$/, '');
+    return `${base}/p/${encodeURIComponent(postId)}`;
+  }
+
   function renderPostDetailView() {
     const el = document.getElementById('view-post');
     const post = state.posts.find((p) => p.id === state.activePostId);
@@ -3569,7 +3574,7 @@
       if (copyBtn) {
         e.stopPropagation();
         const pid = copyBtn.getAttribute('data-copy-link');
-        navigator.clipboard?.writeText(`${window.location.origin}${window.location.pathname}#post/${pid}`);
+        navigator.clipboard?.writeText(getPostShareUrl(pid));
         state.openMenuPostId = null;
         showToast('Post link copied.');
         renderActiveView();
@@ -3685,9 +3690,11 @@
             apiFetch(`/api/posts/${encodeURIComponent(pid)}/repost`, { method: 'POST' }).catch(() => null);
           }
         } else if (action === 'share') {
-          const url = `${window.location.origin}${window.location.pathname}#post/${pid}`;
+          const url = getPostShareUrl(pid);
+          const shareTitle = post.user ? `${post.user.name || post.user.handle} on Spac2 Orbit` : 'Spac2 Orbit';
+          const shareText = post.content ? String(post.content).slice(0, 140) : '';
           if (navigator.share) {
-            navigator.share({ title: 'Spac2 Orbit', url }).catch(() => {});
+            navigator.share({ title: shareTitle, text: shareText, url }).catch(() => {});
           } else {
             navigator.clipboard?.writeText(url);
             showToast('Post link copied.');

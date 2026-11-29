@@ -256,6 +256,14 @@ export default {
       // Auto-create D1 tables & indexes once per isolate if not yet initialized
       await ensureSchema(env);
 
+      // Per-Post Open Graph Share Card: GET /p/<postId>
+      if (request.method === 'GET' && url.pathname.startsWith('/p/')) {
+        const sharePostId = decodeURIComponent(url.pathname.slice('/p/'.length)).replace(/\/+$/, '');
+        if (sharePostId) {
+          return await handleServePostOpenGraph(env, sharePostId);
+        }
+      }
+
       if (url.pathname === '/' || url.pathname === '/api/health') {
         return json({ status: 'ok', service: 'spac2-orbit-worker', db_ready: true, ts: Date.now() }, 200, corsHeaders);
       }
@@ -1401,6 +1409,93 @@ async function handleCreatePost(env, currentUser, body, corsHeaders, ctx) {
     201,
     corsHeaders
   );
+}
+
+function escapeOgHtml(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+async function handleServePostOpenGraph(env, postId) {
+  const targetAppUrl = `https://orbit.spac2.com/#post/${encodeURIComponent(postId)}`;
+  const shareUrl = `https://api.orbit.spac2.com/p/${encodeURIComponent(postId)}`;
+  const defaultImage = 'https://orbit.spac2.com/media/thum.png?v=7';
+
+  let ogTitle = 'Spac2 Orbit — Share every moment';
+  let ogDesc = 'Connect fast, share photos, posts, and ideas across the Spac2 ecosystem.';
+  let ogImage = defaultImage;
+
+  try {
+    const row = await env.DB.prepare(
+      `SELECT p.id, p.content, p.media_url, p.media_type, p.visibility, p.is_nsfw,
+              u.handle, COALESCE(NULLIF(op.display_name, ''), u.name) AS name
+       FROM posts p
+       JOIN users u ON u.id = p.user_id
+       LEFT JOIN orbit_user_profiles op ON op.user_id = u.id
+       WHERE p.id = ? LIMIT 1`
+    ).bind(postId).first();
+
+    if (row && row.visibility === 'public') {
+      const authorName = row.name || row.handle || 'Spac2 User';
+      ogTitle = `${authorName} (@${row.handle}) on Spac2 Orbit`;
+
+      const rawText = String(row.content || '').replace(/\s+/g, ' ').trim();
+      if (rawText) {
+        ogDesc = rawText.length > 180 ? `${rawText.slice(0, 177)}...` : rawText;
+      } else if (row.media_type === 'video' || row.media_type === 'video_embed') {
+        ogDesc = `Watch video shared by @${row.handle} on Spac2 Orbit.`;
+      } else {
+        ogDesc = `View post by @${row.handle} on Spac2 Orbit.`;
+      }
+
+      const urls = parseMediaUrls(row.media_url);
+      if (urls.length && !row.is_nsfw && (row.media_type === 'image' || !row.media_type)) {
+        ogImage = urls[0];
+      }
+    }
+  } catch {
+    // Fallback to default OG tags on error
+  }
+
+  const html = `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>${escapeOgHtml(ogTitle)}</title>
+  <meta name="description" content="${escapeOgHtml(ogDesc)}" />
+  <meta property="og:type" content="article" />
+  <meta property="og:site_name" content="Spac2 Orbit" />
+  <meta property="og:title" content="${escapeOgHtml(ogTitle)}" />
+  <meta property="og:description" content="${escapeOgHtml(ogDesc)}" />
+  <meta property="og:url" content="${escapeOgHtml(shareUrl)}" />
+  <meta property="og:image" content="${escapeOgHtml(ogImage)}" />
+  <meta property="og:image:alt" content="${escapeOgHtml(ogTitle)}" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:site" content="@spac2com" />
+  <meta name="twitter:title" content="${escapeOgHtml(ogTitle)}" />
+  <meta name="twitter:description" content="${escapeOgHtml(ogDesc)}" />
+  <meta name="twitter:image" content="${escapeOgHtml(ogImage)}" />
+  <link rel="canonical" href="${escapeOgHtml(targetAppUrl)}" />
+  <meta http-equiv="refresh" content="0;url=${escapeOgHtml(targetAppUrl)}" />
+  <script>window.location.replace(${JSON.stringify(targetAppUrl)});</script>
+</head>
+<body style="font-family:sans-serif;padding:24px;color:#0f1419;">
+  <p>Opening post on <a href="${escapeOgHtml(targetAppUrl)}">Spac2 Orbit</a>...</p>
+</body>
+</html>`;
+
+  return new Response(html, {
+    status: 200,
+    headers: {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Cache-Control': 'public, max-age=120',
+    },
+  });
 }
 
 async function handleGetPostDetail(env, currentUser, postId, corsHeaders) {
