@@ -67,6 +67,7 @@
     feedVisibleCount: 10,
     profileTab: 'posts',
     profilePosts: [],
+    profileReposts: [],
     profileUser: null,
     profileLoading: false,
     profileHasMore: false,
@@ -870,6 +871,9 @@
     try {
       const data = await fetchFeedWithFallback(tab, 10, 0);
       state.workerOnline = true;
+      if (Array.isArray(data.reposts) && offset === 0) {
+        state.profileReposts = data.reposts;
+      }
       if (Array.isArray(data.posts)) {
         state.posts = data.posts;
         state.feedHasMore = Boolean(data.has_more);
@@ -894,6 +898,9 @@
     try {
       const data = await fetchFeedWithFallback(state.feedTab, 10, 0);
       state.workerOnline = true;
+      if (Array.isArray(data.reposts) && offset === 0) {
+        state.profileReposts = data.reposts;
+      }
       if (Array.isArray(data.posts)) {
         state.posts = data.posts;
         state.feedHasMore = Boolean(data.has_more);
@@ -963,6 +970,7 @@
     const slot = document.getElementById('profileLoadMoreSlot');
     if (offset === 0 && !isSameProfileWithData) {
       state.profilePosts = [];
+      state.profileReposts = [];
       state.profileHasMore = false;
       if (state.view === 'profile') renderProfileView();
     } else if (offset > 0 && slot && state.view === 'profile') {
@@ -980,6 +988,9 @@
         } else if (state.user && data.user.handle !== state.user.handle) {
           state.followingHandles.delete(data.user.handle);
         }
+      }
+      if (Array.isArray(data.reposts) && offset === 0) {
+        state.profileReposts = data.reposts;
       }
       if (Array.isArray(data.posts)) {
         if (offset === 0) {
@@ -1906,6 +1917,11 @@
         };
 
     const mediaPosts = userPosts.filter((p) => p.media_url);
+    const repostPosts = state.workerOnline
+      ? state.profileReposts
+      : isMe
+      ? state.posts.filter((p) => p.reposted_by_me)
+      : [];
     const isFollowing = state.followingHandles.has(targetHandle);
     const notifyMode = state.followNotifyModes[targetHandle] || 'all';
     const notifyBtnMeta =
@@ -2002,6 +2018,7 @@
 
       <div class="tab-bar">
         <button type="button" class="tab-btn ${state.profileTab === 'posts' ? 'is-active' : ''}" data-profile-tab="posts">Posts</button>
+        <button type="button" class="tab-btn ${state.profileTab === 'reposts' ? 'is-active' : ''}" data-profile-tab="reposts">Reposts</button>
         <button type="button" class="tab-btn ${state.profileTab === 'media' ? 'is-active' : ''}" data-profile-tab="media">Media</button>
       </div>
 
@@ -2031,6 +2048,12 @@
               : userPosts.length
               ? userPosts.map(renderPostCard).join('')
               : `<div class="empty-state"><h3>No posts yet</h3><p>Posts by @${escapeHtml(targetHandle)} will appear here.</p></div>`
+            : state.profileTab === 'reposts'
+            ? state.profileLoading && repostPosts.length === 0
+              ? renderPostSkeletons(3, false)
+              : repostPosts.length
+              ? repostPosts.map(renderPostCard).join('')
+              : `<div class="empty-state"><h3>No reposts yet</h3><p>Posts reposted by @${escapeHtml(targetHandle)} will appear here.</p></div>`
             : mediaPosts.length
             ? `<div class="media-grid">
                 ${mediaPosts
@@ -3940,7 +3963,10 @@
         e.stopPropagation();
         const action = actionBtn.getAttribute('data-action');
         const pid = actionBtn.getAttribute('data-post-id');
-        const post = state.posts.find((p) => p.id === pid);
+        const post =
+          state.posts.find((p) => p.id === pid) ||
+          state.profilePosts.find((p) => p.id === pid) ||
+          state.profileReposts.find((p) => p.id === pid);
         if (!post) return;
 
         if (action === 'comment') {
@@ -3958,6 +3984,17 @@
           if (!requireAuth()) return;
           post.reposted_by_me = !post.reposted_by_me;
           post.reposts_count = Math.max(0, (post.reposts_count || 0) + (post.reposted_by_me ? 1 : -1));
+          const viewingOwnProfile =
+            state.profileUser && state.user && state.profileUser.handle === state.user.handle;
+          if (viewingOwnProfile) {
+            if (post.reposted_by_me) {
+              if (!state.profileReposts.some((p) => p.id === post.id)) {
+                state.profileReposts = [post, ...state.profileReposts];
+              }
+            } else {
+              state.profileReposts = state.profileReposts.filter((p) => p.id !== post.id);
+            }
+          }
           saveDemoPosts();
           renderActiveView();
           if (state.workerOnline) {

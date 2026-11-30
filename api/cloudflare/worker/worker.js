@@ -2085,6 +2085,35 @@ async function handleGetUserProfile(env, currentUser, handle, limit, offset, cor
   const results = postsRes.results || [];
   const hasMore = results.length > limit;
 
+  let repostRows = [];
+  if (offset === 0) {
+    const repostsRes = await env.DB.prepare(
+      `SELECT p.*, u.handle, u.is_verified,
+              COALESCE(NULLIF(op.display_name, ''), u.name) AS name,
+              COALESCE(NULLIF(op.avatar_url, ''), u.avatar_url) AS avatar_url,
+              COALESCE(NULLIF(op.bio, ''), u.bio) AS bio,
+              EXISTS(SELECT 1 FROM likes l WHERE l.post_id = p.id AND l.user_id = ?) AS liked_by_me,
+              EXISTS(SELECT 1 FROM reposts r2 WHERE r2.post_id = p.id AND r2.user_id = ?) AS reposted_by_me
+       FROM reposts rp
+       JOIN posts p ON p.id = rp.post_id
+       JOIN users u ON u.id = p.user_id
+       LEFT JOIN orbit_user_profiles op ON op.user_id = u.id
+       WHERE rp.user_id = ?
+         AND (
+           p.visibility = 'public'
+           OR p.user_id = ?
+           OR (
+             p.visibility IN ('friends', 'followers')
+             AND (? > 0)
+             AND EXISTS(SELECT 1 FROM follows f1 WHERE f1.follower_id = p.user_id AND f1.following_id = ?)
+             AND EXISTS(SELECT 1 FROM follows f2 WHERE f2.follower_id = ? AND f2.following_id = p.user_id)
+           )
+         )
+       ORDER BY rp.created_at DESC LIMIT 30`
+    ).bind(viewerId, viewerId, user.id, viewerId, viewerId, viewerId, viewerId).all();
+    repostRows = repostsRes.results || [];
+  }
+
   let isFollowing = false;
   let followNotifyMode = 'all';
   if (currentUser) {
@@ -2102,6 +2131,7 @@ async function handleGetUserProfile(env, currentUser, handle, limit, offset, cor
       is_following: isFollowing,
       follow_notify_mode: followNotifyMode,
       posts: mapPostRows(results.slice(0, limit)),
+      reposts: mapPostRows(repostRows),
       has_more: hasMore,
     },
     200,
