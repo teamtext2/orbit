@@ -317,11 +317,17 @@
       const workerInput = document.getElementById('workerUrlInput');
       const keyInput = document.getElementById('adminKeyInput');
       const errorBanner = document.getElementById('errorBanner');
+      const connectBtn = document.getElementById('connectBtn');
+      const refreshBtn = document.getElementById('refreshBtn');
 
       workerInput.value = localStorage.getItem('orbit_worker_url') || 'https://api.orbit.spac2.com';
       keyInput.value = sessionStorage.getItem('orbit_admin_key') || '';
 
       let activeTab = 'reports';
+      let isConnected = false;
+      let lastLoadAllAt = 0;
+      const controllers = {};
+      const loaded = { stats: false, reports: false, posts: false, users: false };
 
       function esc(str) {
         return String(str || '')
@@ -335,8 +341,15 @@
         return ts ? new Date(Number(ts)).toLocaleString() : '';
       }
 
-      async function adminFetch(path, opts = {}) {
+      async function adminFetch(path, opts = {}, abortKey = null) {
         const base = workerInput.value.trim().replace(/\/+$/, '');
+        if (!base) throw new Error('Worker URL is required.');
+
+        if (abortKey) {
+          if (controllers[abortKey]) controllers[abortKey].abort();
+          controllers[abortKey] = new AbortController();
+        }
+
         const headers = new Headers(opts.headers || {});
         const adminKey = keyInput.value.trim();
         const jwt = localStorage.getItem('auth_token') || localStorage.getItem('spac2_jwt') || '';
@@ -344,7 +357,11 @@
         if (jwt) headers.set('Authorization', `Bearer ${jwt}`);
         if (opts.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
 
-        const res = await fetch(`${base}${path}`, { ...opts, headers });
+        const res = await fetch(`${base}${path}`, {
+          ...opts,
+          headers,
+          signal: abortKey ? controllers[abortKey].signal : opts.signal,
+        });
         const data = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
         return data;
@@ -355,26 +372,30 @@
         errorBanner.hidden = !msg;
       }
 
-      async function loadStats() {
-        const s = await adminFetch('/api/admin/stats');
+      async function loadStats(force = false) {
+        if (loaded.stats && !force) return;
+        const s = await adminFetch('/api/admin/stats', {}, 'stats');
+        loaded.stats = true;
         document.getElementById('statPosts').textContent = s.total_posts;
         document.getElementById('statUsers').textContent = s.total_users;
         document.getElementById('statPending').textContent = s.pending_reports;
         document.getElementById('statPush').textContent = s.push_subscriptions;
       }
 
-      async function loadReports() {
+      async function loadReports(force = false) {
+        if (loaded.reports && !force) return;
         const status = document.getElementById('reportStatusFilter').value;
         const container = document.getElementById('reportsList');
         container.innerHTML = '<p class="muted">Loading reports...</p>';
-        const data = await adminFetch(`/api/admin/reports?status=${encodeURIComponent(status)}`);
+        const data = await adminFetch(`/api/admin/reports?status=${encodeURIComponent(status)}`, {}, 'reports');
+        loaded.reports = true;
         const reports = data.reports || [];
         if (!reports.length) {
           container.innerHTML = '<p class="muted">No reports found.</p>';
           return;
         }
         container.innerHTML = reports.map((r) => `
-          <div class="item-card">
+          <div class="item-card" data-report-card="${esc(r.id)}">
             <div class="item-header">
               <div>
                 <span class="pill ${r.status === 'pending' ? 'pill-warn' : 'pill-ok'}">${esc(r.status)}</span>
@@ -389,7 +410,7 @@
               <div>${esc(r.post.content) || '<span class="muted">(No text)</span>'}</div>
               ${
                 r.post.media_urls && r.post.media_urls.length
-                  ? `<div class="media-thumbs">${r.post.media_urls.map((u) => `<a href="${esc(u)}" target="_blank" rel="noopener"><img src="${esc(u)}" alt="Media" /></a>`).join('')}</div>`
+                  ? `<div class="media-thumbs">${r.post.media_urls.map((u) => `<a href="${esc(u)}" target="_blank" rel="noopener"><img src="${esc(u)}" alt="Media" loading="lazy" decoding="async" /></a>`).join('')}</div>`
                   : ''
               }
             </div>
@@ -405,27 +426,38 @@
             const id = btn.getAttribute('data-resolve-id');
             const action = btn.getAttribute('data-action');
             if (action === 'delete_post' && !confirm('Delete this post permanently from D1 & R2?')) return;
-            await adminFetch(`/api/admin/reports/${encodeURIComponent(id)}/resolve`, {
-              method: 'POST',
-              body: JSON.stringify({ action }),
-            });
-            await loadAll();
+            btn.disabled = true;
+            try {
+              await adminFetch(`/api/admin/reports/${encodeURIComponent(id)}/resolve`, {
+                method: 'POST',
+                body: JSON.stringify({ action }),
+              });
+              const card = container.querySelector(`[data-report-card="${CSS.escape(id)}"]`);
+              if (card) card.remove();
+              loaded.stats = false;
+              loaded.posts = false;
+            } catch (err) {
+              showError(err.message);
+              btn.disabled = false;
+            }
           };
         });
       }
 
-      async function loadPosts() {
+      async function loadPosts(force = false) {
+        if (loaded.posts && !force) return;
         const q = document.getElementById('postSearchInput').value.trim();
         const container = document.getElementById('postsList');
         container.innerHTML = '<p class="muted">Loading posts...</p>';
-        const data = await adminFetch(`/api/admin/posts?q=${encodeURIComponent(q)}&limit=40&offset=0`);
+        const data = await adminFetch(`/api/admin/posts?q=${encodeURIComponent(q)}&limit=40&offset=0`, {}, 'posts');
+        loaded.posts = true;
         const posts = data.posts || [];
         if (!posts.length) {
           container.innerHTML = '<p class="muted">No posts found.</p>';
           return;
         }
         container.innerHTML = posts.map((p) => `
-          <div class="item-card">
+          <div class="item-card" data-post-card="${esc(p.id)}">
             <div class="item-header">
               <div>
                 <strong>${esc(p.user.name)}</strong> <span class="muted">@${esc(p.user.handle)} · ${fmtDate(p.created_at)}</span>
@@ -436,7 +468,7 @@
             <div>${esc(p.content) || '<span class="muted">(No text)</span>'}</div>
             ${
               p.media_urls && p.media_urls.length
-                ? `<div class="media-thumbs">${p.media_urls.map((u) => `<a href="${esc(u)}" target="_blank" rel="noopener"><img src="${esc(u)}" alt="Media" /></a>`).join('')}</div>`
+                ? `<div class="media-thumbs">${p.media_urls.map((u) => `<a href="${esc(u)}" target="_blank" rel="noopener"><img src="${esc(u)}" alt="Media" loading="lazy" decoding="async" /></a>`).join('')}</div>`
                 : ''
             }
             <div class="actions-row">
@@ -449,17 +481,28 @@
           btn.onclick = async () => {
             const pid = btn.getAttribute('data-admin-delete-post');
             if (!confirm('Delete this post permanently from D1 & R2?')) return;
-            await adminFetch(`/api/admin/posts/${encodeURIComponent(pid)}`, { method: 'DELETE' });
-            await loadAll();
+            btn.disabled = true;
+            try {
+              await adminFetch(`/api/admin/posts/${encodeURIComponent(pid)}`, { method: 'DELETE' });
+              const card = container.querySelector(`[data-post-card="${CSS.escape(pid)}"]`);
+              if (card) card.remove();
+              loaded.stats = false;
+              loaded.reports = false;
+            } catch (err) {
+              showError(err.message);
+              btn.disabled = false;
+            }
           };
         });
       }
 
-      async function loadUsers() {
+      async function loadUsers(force = false) {
+        if (loaded.users && !force) return;
         const q = document.getElementById('userSearchInput').value.trim();
         const container = document.getElementById('usersList');
         container.innerHTML = '<p class="muted">Loading users...</p>';
-        const data = await adminFetch(`/api/admin/users?q=${encodeURIComponent(q)}&limit=40&offset=0`);
+        const data = await adminFetch(`/api/admin/users?q=${encodeURIComponent(q)}&limit=40&offset=0`, {}, 'users');
+        loaded.users = true;
         const users = data.users || [];
         if (!users.length) {
           container.innerHTML = '<p class="muted">No users found.</p>';
@@ -471,11 +514,11 @@
             <div style="display:flex; align-items:center; gap:12px; min-width:0;">
               ${
                 u.avatar_url
-                  ? `<img src="${esc(u.avatar_url)}" alt="${esc(u.name)}" style="width:42px; height:42px; border-radius:50%; object-fit:cover; border:1px solid var(--border);" />`
+                  ? `<img src="${esc(u.avatar_url)}" alt="${esc(u.name)}" loading="lazy" decoding="async" style="width:42px; height:42px; border-radius:50%; object-fit:cover; border:1px solid var(--border);" />`
                   : `<div style="width:42px; height:42px; border-radius:50%; background:#fff2e6; color:var(--accent); display:flex; align-items:center; justify-content:center; font-weight:800;">${esc((u.name || u.handle || '?').slice(0, 1).toUpperCase())}</div>`
               }
               <div style="min-width:0;">
-                <div style="font-weight:700;">
+                <div style="font-weight:700;" data-user-name-row="${esc(u.handle)}">
                   ${esc(u.name)}${u.is_verified ? verifiedSvg : ''}
                   ${u.is_verified ? '<span class="pill pill-ok" style="margin-left:6px;">Verified</span>' : ''}
                 </div>
@@ -483,7 +526,7 @@
               </div>
             </div>
             <div>
-              <button type="button" class="btn ${u.is_verified ? 'btn-secondary' : 'btn-primary'}" data-verify-handle="${esc(u.handle)}" data-next-verified="${u.is_verified ? '0' : '1'}">
+              <button type="button" class="btn ${u.is_verified ? 'btn-secondary' : 'btn-primary'}" data-verify-handle="${esc(u.handle)}" data-user-name="${esc(u.name)}" data-next-verified="${u.is_verified ? '0' : '1'}">
                 ${u.is_verified ? 'Revoke Verified' : 'Grant Verified (Tích xanh)'}
               </button>
             </div>
@@ -493,45 +536,79 @@
         container.querySelectorAll('[data-verify-handle]').forEach((btn) => {
           btn.onclick = async () => {
             const handle = btn.getAttribute('data-verify-handle');
+            const displayName = btn.getAttribute('data-user-name') || handle;
             const nextVal = btn.getAttribute('data-next-verified') === '1';
             btn.disabled = true;
             try {
-              await adminFetch(`/api/admin/users/${encodeURIComponent(handle)}/verify`, {
+              const res = await adminFetch(`/api/admin/users/${encodeURIComponent(handle)}/verify`, {
                 method: 'POST',
                 body: JSON.stringify({ is_verified: nextVal }),
               });
-              await loadUsers();
+              const nowVerified = Boolean(res.is_verified);
+              btn.setAttribute('data-next-verified', nowVerified ? '0' : '1');
+              btn.className = `btn ${nowVerified ? 'btn-secondary' : 'btn-primary'}`;
+              btn.textContent = nowVerified ? 'Revoke Verified' : 'Grant Verified (Tích xanh)';
+              const nameRow = container.querySelector(`[data-user-name-row="${CSS.escape(handle)}"]`);
+              if (nameRow) {
+                nameRow.innerHTML = `${esc(displayName)}${nowVerified ? verifiedSvg : ''}${nowVerified ? '<span class="pill pill-ok" style="margin-left:6px;">Verified</span>' : ''}`;
+              }
             } catch (err) {
               showError(err.message);
+            } finally {
               btn.disabled = false;
             }
           };
         });
       }
 
-      async function loadAll() {
+      async function loadActiveTab(force = false) {
+        if (activeTab === 'reports') await loadReports(force);
+        else if (activeTab === 'posts') await loadPosts(force);
+        else await loadUsers(force);
+      }
+
+      async function loadAll(force = false) {
+        const now = Date.now();
+        if (force && now - lastLoadAllAt < 800) return;
+        lastLoadAllAt = now;
         showError('');
+        connectBtn.disabled = true;
+        refreshBtn.disabled = true;
         try {
-          await loadStats();
-          if (activeTab === 'reports') await loadReports();
-          else if (activeTab === 'posts') await loadPosts();
-          else await loadUsers();
+          await loadStats(force);
+          isConnected = true;
+          await loadActiveTab(force);
         } catch (err) {
-          showError(err.message);
+          if (err.name !== 'AbortError') {
+            showError(err.message);
+          }
+        } finally {
+          connectBtn.disabled = false;
+          refreshBtn.disabled = false;
         }
       }
 
-      document.getElementById('connectBtn').onclick = () => {
+      connectBtn.onclick = () => {
         localStorage.setItem('orbit_worker_url', workerInput.value.trim());
         sessionStorage.setItem('orbit_admin_key', keyInput.value.trim());
-        loadAll();
+        loadAll(true);
       };
-      document.getElementById('refreshBtn').onclick = loadAll;
-      document.getElementById('reportStatusFilter').onchange = loadReports;
-      document.getElementById('postSearchBtn').onclick = loadPosts;
-      document.getElementById('postSearchInput').onkeydown = (e) => { if (e.key === 'Enter') loadPosts(); };
-      document.getElementById('userSearchBtn').onclick = loadUsers;
-      document.getElementById('userSearchInput').onkeydown = (e) => { if (e.key === 'Enter') loadUsers(); };
+      refreshBtn.onclick = () => {
+        if (!isConnected && !keyInput.value.trim()) {
+          showError('Click Connect first.');
+          return;
+        }
+        loadAll(true);
+      };
+      document.getElementById('reportStatusFilter').onchange = () => isConnected && loadReports(true).catch((e) => e.name !== 'AbortError' && showError(e.message));
+      document.getElementById('postSearchBtn').onclick = () => isConnected && loadPosts(true).catch((e) => e.name !== 'AbortError' && showError(e.message));
+      document.getElementById('postSearchInput').onkeydown = (e) => {
+        if (e.key === 'Enter' && isConnected) loadPosts(true).catch((err) => err.name !== 'AbortError' && showError(err.message));
+      };
+      document.getElementById('userSearchBtn').onclick = () => isConnected && loadUsers(true).catch((e) => e.name !== 'AbortError' && showError(e.message));
+      document.getElementById('userSearchInput').onkeydown = (e) => {
+        if (e.key === 'Enter' && isConnected) loadUsers(true).catch((err) => err.name !== 'AbortError' && showError(err.message));
+      };
 
       document.querySelectorAll('[data-tab]').forEach((btn) => {
         btn.onclick = () => {
@@ -540,12 +617,15 @@
           document.getElementById('reportsPanel').hidden = activeTab !== 'reports';
           document.getElementById('postsPanel').hidden = activeTab !== 'posts';
           document.getElementById('usersPanel').hidden = activeTab !== 'users';
-          loadAll();
+          if (isConnected) {
+            loadActiveTab(false).catch((err) => err.name !== 'AbortError' && showError(err.message));
+          }
         };
       });
 
-      if (keyInput.value || localStorage.getItem('auth_token') || localStorage.getItem('spac2_jwt')) {
-        loadAll();
+      // Only auto-connect if Admin Key was explicitly entered in this session tab
+      if (sessionStorage.getItem('orbit_admin_key')) {
+        loadAll(true);
       }
     })();
   </script>
