@@ -2501,16 +2501,21 @@
                       }
                       const callLinkMatch = m.content ? String(m.content).match(/#call\/([a-zA-Z0-9_-]+)/) : null;
                       const callRoomId = callLinkMatch ? callLinkMatch[1] : '';
+                      const callEnded = Boolean(callRoomId && /\[ended\]/i.test(String(m.content || '')));
                       const bubbleHtml = callRoomId
-                        ? `<div class="call-invite-card">
+                        ? `<div class="call-invite-card ${callEnded ? 'is-ended' : ''}">
                             <div class="call-invite-head">
                               <span class="call-invite-icon">${ICONS.video}</span>
                               <div class="call-invite-meta">
                                 <strong>Cuộc gọi Video P2P</strong>
-                                <span>Phòng riêng 2 người</span>
+                                <span>${callEnded ? 'Cuộc gọi đã kết thúc' : 'Phòng riêng 2 người'}</span>
                               </div>
                             </div>
-                            <button type="button" class="btn-primary btn-sm" data-join-call="${escapeHtml(callRoomId)}">Tham gia cuộc gọi</button>
+                            ${
+                              callEnded
+                                ? `<button type="button" class="btn-secondary btn-sm" disabled>Đã kết thúc</button>`
+                                : `<button type="button" class="btn-primary btn-sm" data-join-call="${escapeHtml(callRoomId)}">Tham gia cuộc gọi</button>`
+                            }
                           </div>`
                         : m.content
                         ? `<div class="chat-bubble">${formatPostText(m.content)}</div>`
@@ -3905,6 +3910,10 @@
         if (!callState.remoteStream.getTracks().some((t) => t.id === event.track.id)) {
           callState.remoteStream.addTrack(event.track);
         }
+        // Re-wrap MediaStream when video track arrives so mobile browsers render video immediately
+        if (event.track.kind === 'video') {
+          callState.remoteStream = new MediaStream(callState.remoteStream.getTracks());
+        }
       } else if (event.streams && event.streams[0]) {
         callState.remoteStream = event.streams[0];
       }
@@ -4115,6 +4124,11 @@
           name: state.user ? state.user.name : 'Guest',
         }),
       });
+      if (joinRes.ended) {
+        showToast('Cuộc gọi này đã kết thúc.');
+        leaveCallRoom(true);
+        return;
+      }
       if (joinRes.full) {
         showToast('Phòng gọi đã đủ 2 người.');
         leaveCallRoom(true);
@@ -4149,6 +4163,11 @@
     const prevRoomId = callState.roomId;
     const prevPeerId = callState.peerId;
     if (prevRoomId && prevPeerId) {
+      state.chatMessages = state.chatMessages.map((m) =>
+        m.content && m.content.includes(`#call/${prevRoomId}`) && !/\[ended\]/i.test(m.content)
+          ? { ...m, content: `${m.content} [ended]` }
+          : m
+      );
       fetch(`${CONFIG.WORKER_URL}/api/call/room/${encodeURIComponent(prevRoomId)}/signal`, {
         method: 'POST',
         keepalive: true,

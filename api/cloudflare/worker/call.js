@@ -42,6 +42,14 @@ export async function handleCallSignalRoute(request, url, env, corsHeaders) {
       env.DB.prepare(`DELETE FROM call_signals WHERE created_at < ?`).bind(staleSignalCutoff),
     ]);
 
+    // Check if this call room was already ended
+    const endedSig = await env.DB.prepare(
+      `SELECT 1 FROM call_signals WHERE room_id = ? AND type = 'hangup' LIMIT 1`
+    ).bind(roomId).first().catch(() => null);
+    if (endedSig) {
+      return callJson({ ended: true, error: 'Cuộc gọi đã kết thúc.' }, 410, corsHeaders);
+    }
+
     const peersRes = await env.DB.prepare(
       `SELECT peer_id, handle, name, role, last_seen FROM call_peers WHERE room_id = ? ORDER BY last_seen ASC`
     ).bind(roomId).all();
@@ -108,7 +116,12 @@ export async function handleCallSignalRoute(request, url, env, corsHeaders) {
 
     if (type === 'hangup') {
       batch.push(
-        env.DB.prepare(`DELETE FROM call_peers WHERE room_id = ? AND peer_id = ?`).bind(roomId, peerId)
+        env.DB.prepare(`DELETE FROM call_peers WHERE room_id = ? AND peer_id = ?`).bind(roomId, peerId),
+        env.DB.prepare(
+          `UPDATE chat_messages
+           SET content = content || ' [ended]'
+           WHERE content LIKE ? AND content NOT LIKE '%[ended]%'`
+        ).bind(`%#call/${roomId}%`)
       );
     } else {
       batch.push(
