@@ -23,6 +23,7 @@ export async function handleCallSignalRoute(request, url, env, corsHeaders) {
       { urls: 'stun:stun.cloudflare.com:3478' },
       { urls: 'stun:stun.l.google.com:19302' },
     ];
+    let cfStatus = 0;
     if (env.CF_TURN_KEY_ID && env.CF_TURN_API_TOKEN) {
       try {
         const resp = await fetch(
@@ -36,17 +37,23 @@ export async function handleCallSignalRoute(request, url, env, corsHeaders) {
             body: JSON.stringify({ ttl: 86400 }),
           }
         );
+        cfStatus = resp.status;
         if (resp.ok) {
           const data = await resp.json();
-          if (data && Array.isArray(data.iceServers) && data.iceServers.length) {
-            return callJson({ iceServers: data.iceServers, provider: 'cloudflare-turn' }, 200, corsHeaders);
+          const servers = Array.isArray(data?.iceServers)
+            ? data.iceServers
+            : data?.iceServers && typeof data.iceServers === 'object'
+            ? [data.iceServers]
+            : [];
+          if (servers.length) {
+            return callJson({ iceServers: servers, provider: 'cloudflare-turn', force_relay: true }, 200, corsHeaders);
           }
         }
       } catch {
         // Fallback if Cloudflare TURN API is temporarily unreachable
       }
     }
-    return callJson({ iceServers: fallbackServers, provider: 'fallback' }, 200, corsHeaders);
+    return callJson({ iceServers: fallbackServers, provider: 'fallback', force_relay: false, cf_status: cfStatus }, 200, corsHeaders);
   }
 
   const match = url.pathname.match(/^\/api\/call\/room\/([^/]+)\/(join|signal|poll)$/);

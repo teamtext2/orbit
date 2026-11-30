@@ -3877,6 +3877,7 @@
     roomId: null,
     peerId: null,
     iceServers: CALL_ICE_SERVERS,
+    forceRelay: false,
     pollTimer: null,
     pollBusy: false,
     lastSignalTs: 0,
@@ -3948,10 +3949,14 @@
     if (callState.pc) {
       try { callState.pc.close(); } catch { /* ignore */ }
     }
-    const pc = new RTCPeerConnection({
+    const pcConfig = {
       iceServers: callState.iceServers || CALL_ICE_SERVERS,
       iceCandidatePoolSize: 6,
-    });
+    };
+    if (callState.forceRelay) {
+      pcConfig.iceTransportPolicy = 'relay';
+    }
+    const pc = new RTCPeerConnection(pcConfig);
     callState.pc = pc;
     callState.remoteStream = new MediaStream();
 
@@ -4213,8 +4218,10 @@
       ]);
       if (iceRes && Array.isArray(iceRes.iceServers) && iceRes.iceServers.length && iceRes.provider === 'cloudflare-turn') {
         callState.iceServers = iceRes.iceServers;
+        callState.forceRelay = Boolean(iceRes.force_relay !== false);
       } else {
         callState.iceServers = CALL_ICE_SERVERS;
+        callState.forceRelay = true;
       }
       if (joinRes.ended) {
         showToast('Cuộc gọi này đã kết thúc.');
