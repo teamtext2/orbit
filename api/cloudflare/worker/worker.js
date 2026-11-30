@@ -47,6 +47,7 @@ async function ensureSchema(env) {
           media_type TEXT DEFAULT '',
           visibility TEXT NOT NULL DEFAULT 'public',
           is_nsfw INTEGER NOT NULL DEFAULT 0,
+          quote_post_id TEXT DEFAULT '',
           likes_count INTEGER NOT NULL DEFAULT 0,
           comments_count INTEGER NOT NULL DEFAULT 0,
           reposts_count INTEGER NOT NULL DEFAULT 0,
@@ -226,6 +227,7 @@ async function ensureSchema(env) {
         `ALTER TABLE comments ADD COLUMN reply_to_name TEXT NOT NULL DEFAULT ''`,
         `ALTER TABLE comments ADD COLUMN likes_count INTEGER NOT NULL DEFAULT 0`,
         `ALTER TABLE posts ADD COLUMN is_nsfw INTEGER NOT NULL DEFAULT 0`,
+        `ALTER TABLE posts ADD COLUMN quote_post_id TEXT NOT NULL DEFAULT ''`,
         `ALTER TABLE posts ADD COLUMN highlight_notified INTEGER NOT NULL DEFAULT 0`,
         `ALTER TABLE users ADD COLUMN is_verified INTEGER NOT NULL DEFAULT 0`,
         `ALTER TABLE follows ADD COLUMN notify_mode TEXT NOT NULL DEFAULT 'all'`,
@@ -574,7 +576,8 @@ export default {
              AND (p.content LIKE ? OR u.handle LIKE ? OR u.name LIKE ? OR op.display_name LIKE ?)
            ORDER BY p.created_at DESC LIMIT 30`
         ).bind(viewerId, viewerId, likeQ, likeQ, likeQ, likeQ).all();
-        return json({ posts: mapPostRows(rows.results || []) }, 200, corsHeaders);
+        const posts = await attachQuotePosts(env, mapPostRows(rows.results || []), viewerId);
+        return json({ posts }, 200, corsHeaders);
       }
 
       // Admin Routes (/hero/)
@@ -845,6 +848,8 @@ function mapPostRows(rows) {
       media_type: r.media_type,
       visibility: r.visibility,
       is_nsfw: Boolean(r.is_nsfw),
+      quote_post_id: r.quote_post_id || '',
+      quoted_post: null,
       likes_count: r.likes_count,
       comments_count: r.comments_count,
       reposts_count: r.reposts_count,
@@ -860,6 +865,49 @@ function mapPostRows(rows) {
       },
     };
   });
+}
+
+async function attachQuotePosts(env, posts, viewerId = -1) {
+  if (!Array.isArray(posts) || !posts.length) return posts;
+  const quoteIds = [...new Set(posts.map((p) => p.quote_post_id).filter(Boolean))];
+  if (!quoteIds.length) return posts;
+
+  const placeholders = quoteIds.map(() => '?').join(',');
+  const res = await env.DB.prepare(
+    `SELECT p.*, u.handle, u.is_verified,
+            COALESCE(NULLIF(op.display_name, ''), u.name) AS name,
+            COALESCE(NULLIF(op.avatar_url, ''), u.avatar_url) AS avatar_url,
+            COALESCE(NULLIF(op.bio, ''), u.bio) AS bio
+     FROM posts p
+     JOIN users u ON u.id = p.user_id
+     LEFT JOIN orbit_user_profiles op ON op.user_id = u.id
+     WHERE p.id IN (${placeholders})
+       AND p.user_id NOT IN (SELECT blocked_id FROM blocks WHERE blocker_id = ?)
+       AND (
+         p.visibility = 'public'
+         OR (
+           p.visibility IN ('friends', 'followers')
+           AND (? > 0)
+           AND (
+             p.user_id = ?
+             OR (
+               EXISTS(SELECT 1 FROM follows f1 WHERE f1.follower_id = p.user_id AND f1.following_id = ?)
+               AND EXISTS(SELECT 1 FROM follows f2 WHERE f2.follower_id = ? AND f2.following_id = p.user_id)
+             )
+           )
+         )
+         OR (p.visibility = 'private' AND p.user_id = ?)
+       )`
+  ).bind(...quoteIds, viewerId, viewerId, viewerId, viewerId, viewerId, viewerId).all();
+
+  const mapped = mapPostRows(res.results || []);
+  const quoteMap = new Map(mapped.map((q) => [q.id, q]));
+  for (const p of posts) {
+    if (p.quote_post_id) {
+      p.quoted_post = quoteMap.get(p.quote_post_id) || null;
+    }
+  }
+  return posts;
 }
 
 async function handleGetFeed(request, env, currentUser, tab, limit, offset, seed, excludeIds, corsHeaders) {
@@ -928,7 +976,8 @@ async function handleGetFeed(request, env, currentUser, tab, limit, offset, seed
   const rows = await env.DB.prepare(sql).bind(...params).all();
   const results = rows.results || [];
   const hasMore = results.length > limit;
-  return json({ posts: mapPostRows(results.slice(0, limit)), has_more: hasMore }, 200, corsHeaders);
+  const posts = await attachQuotePosts(env, mapPostRows(results.slice(0, limit)), viewerId);
+  return json({ posts, has_more: hasMore }, 200, corsHeaders);
 }
 
 function hashSeedToUnit(seedStr, postId) {
@@ -1126,7 +1175,8 @@ async function handleGetForYouFeed(request, env, currentUser, limit, offset, see
 
   const pageRows = ordered.slice(offset, offset + limit);
   const hasMore = offset + limit < ordered.length;
-  return json({ posts: mapPostRows(pageRows), has_more: hasMore }, 200, corsHeaders);
+  const posts = await attachQuotePosts(env, mapPostRows(pageRows), viewerId);
+  return json({ posts, has_more: hasMore }, 200, corsHeaders);
 }
 
 async function handleTrackImpressions(request, env, currentUser, body, corsHeaders) {
@@ -1251,10 +1301,12 @@ async function handleRealtimeSync(env, currentUser, since, postId, tab, corsHead
 
   const [postsRes, commentsRes, notifsRes] = await Promise.all(promises);
 
+  const newPosts = await attachQuotePosts(env, mapPostRows(postsRes.results || []), viewerId);
+
   return json(
     {
       server_ts: serverTs,
-      new_posts: mapPostRows(postsRes.results || []),
+      new_posts: newPosts,
       new_comments: (commentsRes.results || []).map((c) => ({
         id: c.id,
         parent_id: c.parent_id || '',
@@ -1418,9 +1470,18 @@ async function handleCreatePost(env, currentUser, body, corsHeaders, ctx) {
   }
   const visibility = ['public', 'friends', 'followers', 'private'].includes(body.visibility) ? body.visibility : 'public';
   const isNsfw = body.is_nsfw ? 1 : 0;
+  const quotePostId = String(body.quote_post_id || '').trim();
 
-  if (!content && mediaUrls.length === 0) {
+  if (!content && mediaUrls.length === 0 && !quotePostId) {
     return json({ error: 'Post cannot be empty' }, 400, corsHeaders);
+  }
+
+  let quotedPostRecord = null;
+  if (quotePostId) {
+    quotedPostRecord = await env.DB.prepare(`SELECT id, user_id FROM posts WHERE id = ? LIMIT 1`).bind(quotePostId).first();
+    if (!quotedPostRecord) {
+      return json({ error: 'Quoted post not found' }, 404, corsHeaders);
+    }
   }
 
   const id = crypto.randomUUID();
@@ -1428,11 +1489,17 @@ async function handleCreatePost(env, currentUser, body, corsHeaders, ctx) {
 
   const batch = [
     env.DB.prepare(
-      `INSERT INTO posts (id, user_id, content, media_url, media_type, visibility, is_nsfw, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-    ).bind(id, currentUser.id, content, storedMediaUrl, mediaType, visibility, isNsfw, now),
+      `INSERT INTO posts (id, user_id, content, media_url, media_type, visibility, is_nsfw, quote_post_id, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).bind(id, currentUser.id, content, storedMediaUrl, mediaType, visibility, isNsfw, quotePostId, now),
     env.DB.prepare(`UPDATE users SET posts_count = posts_count + 1 WHERE id = ?`).bind(currentUser.id),
   ];
+
+  if (quotePostId) {
+    batch.push(
+      env.DB.prepare(`UPDATE posts SET reposts_count = reposts_count + 1 WHERE id = ?`).bind(quotePostId)
+    );
+  }
 
   // Notify followers who opted into 'all' posts when posting public/followers post
   let followerIds = [];
@@ -1474,29 +1541,36 @@ async function handleCreatePost(env, currentUser, body, corsHeaders, ctx) {
     if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(notifyTask);
   }
 
+  const createdPost = {
+    id,
+    content,
+    media_url: mediaUrls[0] || '',
+    media_urls: mediaUrls,
+    media_type: mediaType,
+    visibility,
+    is_nsfw: Boolean(isNsfw),
+    quote_post_id: quotePostId,
+    quoted_post: null,
+    likes_count: 0,
+    comments_count: 0,
+    reposts_count: 0,
+    liked_by_me: false,
+    reposted_by_me: false,
+    created_at: now,
+    user: {
+      handle: currentUser.handle,
+      name: currentUser.name,
+      avatar_url: currentUser.avatar_url,
+      bio: currentUser.bio,
+    },
+  };
+  if (quotePostId) {
+    await attachQuotePosts(env, [createdPost], currentUser.id);
+  }
+
   return json(
     {
-      post: {
-        id,
-        content,
-        media_url: mediaUrls[0] || '',
-        media_urls: mediaUrls,
-        media_type: mediaType,
-        visibility,
-        is_nsfw: Boolean(isNsfw),
-        likes_count: 0,
-        comments_count: 0,
-        reposts_count: 0,
-        liked_by_me: false,
-        reposted_by_me: false,
-        created_at: now,
-        user: {
-          handle: currentUser.handle,
-          name: currentUser.name,
-          avatar_url: currentUser.avatar_url,
-          bio: currentUser.bio,
-        },
-      },
+      post: createdPost,
     },
     201,
     corsHeaders
@@ -1723,7 +1797,7 @@ async function handleGetPostDetail(env, currentUser, postId, corsHeaders) {
      WHERE c.post_id = ? ORDER BY c.created_at ASC LIMIT 200`
   ).bind(viewerId, postId).all();
 
-  const post = mapPostRows([row])[0];
+  const [post] = await attachQuotePosts(env, mapPostRows([row]), viewerId);
   post.comments = (commentsRes.results || []).map((c) => ({
     id: c.id,
     parent_id: c.parent_id || '',
@@ -2139,8 +2213,8 @@ async function handleGetUserProfile(env, currentUser, handle, limit, offset, cor
       user,
       is_following: isFollowing,
       follow_notify_mode: followNotifyMode,
-      posts: mapPostRows(results.slice(0, limit)),
-      reposts: mapPostRows(repostRows),
+      posts: await attachQuotePosts(env, mapPostRows(results.slice(0, limit)), viewerId),
+      reposts: await attachQuotePosts(env, mapPostRows(repostRows), viewerId),
       has_more: hasMore,
     },
     200,

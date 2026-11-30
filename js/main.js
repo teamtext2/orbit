@@ -82,6 +82,8 @@
     followLoading: false,
     profileHandle: null,
     activePostId: null,
+    openRepostMenuPostId: null,
+    quotingPost: null,
     searchQuery: '',
     searchResults: null,
     searchLoading: false,
@@ -376,8 +378,9 @@
     }
 
     await Promise.all(auxTasks);
-    syncPushStatus();
+    await syncPushStatus();
     renderAll();
+    setTimeout(maybeShowPushPrompt, 1200);
     if (state.workerOnline) {
       if (state.view === 'profile') {
         const targetHandle = state.profileHandle || (state.user ? state.user.handle : null);
@@ -566,6 +569,66 @@
     } catch (err) {
       showToast(`Push setup failed: ${err.message || 'Unknown error'}`);
     }
+  }
+
+  function maybeShowPushPrompt() {
+    if (!state.token || !state.user) return;
+    if (!('Notification' in window) || !('serviceWorker' in navigator) || !('PushManager' in window)) return;
+    if (isIosNonStandalone()) return;
+    if (Notification.permission !== 'default' || state.pushSubscribed) return;
+
+    try {
+      if (sessionStorage.getItem('orbit_push_prompt_shown')) return;
+      const dismissedAt = Number(localStorage.getItem('orbit_push_prompt_dismissed_at') || 0);
+      if (dismissedAt && Date.now() - dismissedAt < 3 * 24 * 60 * 60 * 1000) return;
+    } catch {
+      // Ignore storage errors
+    }
+
+    const composeModal = document.getElementById('composeModal');
+    const genericModal = document.getElementById('genericModal');
+    if ((composeModal && !composeModal.hidden) || (genericModal && !genericModal.hidden)) return;
+
+    openPushPermissionPrompt();
+  }
+
+  function openPushPermissionPrompt() {
+    const modal = document.getElementById('genericModal');
+    const box = document.getElementById('genericModalContent');
+    if (!modal || !box) return;
+
+    try {
+      sessionStorage.setItem('orbit_push_prompt_shown', '1');
+    } catch {
+      // Ignore storage errors
+    }
+
+    box.innerHTML = `
+      <div class="push-prompt-card">
+        <div class="push-prompt-icon" aria-hidden="true">${ICONS.bellActive}</div>
+        <h3>Turn on notifications?</h3>
+        <p>Get notified right away when someone likes, comments, reposts, or mentions you on Orbit.</p>
+        <div class="push-prompt-actions">
+          <button type="button" class="btn-secondary" id="pushPromptLaterBtn">Not now</button>
+          <button type="button" class="btn-primary" id="pushPromptEnableBtn">Enable notifications</button>
+        </div>
+      </div>
+    `;
+    modal.hidden = false;
+
+    document.getElementById('pushPromptLaterBtn')?.addEventListener('click', () => {
+      try {
+        localStorage.setItem('orbit_push_prompt_dismissed_at', String(Date.now()));
+      } catch {
+        // Ignore storage errors
+      }
+      modal.hidden = true;
+    });
+
+    document.getElementById('pushPromptEnableBtn')?.addEventListener('click', async () => {
+      modal.hidden = true;
+      await togglePushNotifications();
+    });
   }
 
   function saveDemoPosts() {
@@ -1354,6 +1417,42 @@
     `;
   }
 
+  function renderQuotedPostCard(quotedPost, quotePostId = '', isInsideCompose = false) {
+    if (!quotedPost) {
+      if (!quotePostId) return '';
+      return `<div class="quoted-post-card is-unavailable">Original post is unavailable.</div>`;
+    }
+    const qu = quotedPost.user || { handle: 'spac2', name: 'Spac2 User', avatar_url: '' };
+    const qUrls = Array.isArray(quotedPost.media_urls) && quotedPost.media_urls.length
+      ? quotedPost.media_urls
+      : quotedPost.media_url
+      ? [quotedPost.media_url]
+      : [];
+    let qMediaHtml = '';
+    if (quotedPost.is_nsfw && qUrls.length) {
+      qMediaHtml = `<div class="quoted-post-media-badge">18+ Sensitive media</div>`;
+    } else if (quotedPost.media_type === 'video_embed' && qUrls[0]) {
+      qMediaHtml = `<div class="quoted-post-media-badge">Attached video link</div>`;
+    } else if (quotedPost.media_type === 'video' && qUrls[0]) {
+      qMediaHtml = `<div class="quoted-post-media"><video src="${escapeHtml(qUrls[0])}" muted playsinline preload="metadata"></video></div>`;
+    } else if (qUrls[0]) {
+      qMediaHtml = `<div class="quoted-post-media"><img src="${escapeHtml(qUrls[0])}" alt="Quoted media" loading="lazy" /></div>`;
+    }
+    const clickAttr = isInsideCompose ? '' : `data-open-quoted-post="${escapeHtml(quotedPost.id)}"`;
+    return `
+      <div class="quoted-post-card" ${clickAttr}>
+        <div class="quoted-post-header">
+          ${renderAvatar(qu, 'avatar-sm')}
+          <span class="quoted-post-name">${escapeHtml(qu.name)}${renderVerifiedBadge(qu)}</span>
+          <span class="quoted-post-handle">@${escapeHtml(qu.handle)}</span>
+          <span class="quoted-post-time">· ${formatRelativeTime(quotedPost.created_at)}</span>
+        </div>
+        ${quotedPost.content ? `<p class="quoted-post-text">${formatPostText(quotedPost.content)}</p>` : ''}
+        ${qMediaHtml}
+      </div>
+    `;
+  }
+
   function renderVisibilityBadge(visibility) {
     if (visibility === 'friends' || visibility === 'followers') {
       return '<span class="post-vis-badge is-friends" title="Friends (mutual followers only)">Friends</span>';
@@ -1373,6 +1472,10 @@
     const displayContent = isTruncated ? `${rawContent.slice(0, 500).trimEnd()}...` : rawContent;
 
     const menuOpen = state.openMenuPostId === post.id;
+    const repostMenuOpen = state.openRepostMenuPostId === post.id;
+    const quotedHtml = (post.quoted_post || post.quote_post_id)
+      ? renderQuotedPostCard(post.quoted_post, post.quote_post_id, false)
+      : '';
 
     return `
       <article class="post-card" data-post-id="${escapeHtml(post.id)}">
@@ -1423,15 +1526,32 @@
             isTruncated ? ' <span class="post-read-more">See more</span>' : ''
           }</p>
           ${mediaHtml}
+          ${quotedHtml}
           <div class="post-actions">
             <button type="button" class="action-btn" data-action="comment" data-post-id="${escapeHtml(post.id)}" aria-label="Comment">
               ${ICONS.comment}
               <span>${post.comments_count || ''}</span>
             </button>
-            <button type="button" class="action-btn ${post.reposted_by_me ? 'is-reposted' : ''}" data-action="repost" data-post-id="${escapeHtml(post.id)}" aria-label="Repost">
-              ${ICONS.repost}
-              <span>${post.reposts_count || ''}</span>
-            </button>
+            <div class="repost-menu-wrap">
+              <button type="button" class="action-btn ${post.reposted_by_me ? 'is-reposted' : ''}" data-action="repost" data-post-id="${escapeHtml(post.id)}" aria-label="Repost">
+                ${ICONS.repost}
+                <span>${post.reposts_count || ''}</span>
+              </button>
+              ${
+                repostMenuOpen
+                  ? `<div class="repost-dropdown">
+                      <button type="button" data-repost-direct="${escapeHtml(post.id)}">
+                        ${ICONS.repost}
+                        <span>${post.reposted_by_me ? 'Undo repost' : 'Repost'}</span>
+                      </button>
+                      <button type="button" data-repost-quote="${escapeHtml(post.id)}">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+                        <span>Quote post</span>
+                      </button>
+                    </div>`
+                  : ''
+              }
+            </div>
             <button type="button" class="action-btn ${post.liked_by_me ? 'is-liked' : ''}" data-action="like" data-post-id="${escapeHtml(post.id)}" aria-label="Like">
               ${post.liked_by_me ? ICONS.heartFilled : ICONS.heart}
               <span>${post.likes_count || ''}</span>
@@ -3042,8 +3162,8 @@
     return res.url;
   }
 
-  async function publishPost({ content, mediaItems = [], visibility, isNsfw = false }) {
-    if (!content && mediaItems.length === 0) return;
+  async function publishPost({ content, mediaItems = [], visibility, isNsfw = false, quotePost = null }) {
+    if (!content && mediaItems.length === 0 && !quotePost) return;
 
     const previewUrls = mediaItems.map((m) => m.previewUrl).filter(Boolean);
     const mediaType = mediaItems.length ? mediaItems[0].type : '';
@@ -3065,6 +3185,8 @@
       media_type: mediaType,
       visibility: visibility || 'public',
       is_nsfw: Boolean(isNsfw),
+      quote_post_id: quotePost ? quotePost.id : '',
+      quoted_post: quotePost || null,
       created_at: Date.now(),
       likes_count: 0,
       comments_count: 0,
@@ -3075,6 +3197,10 @@
       _uploading: Boolean(hasFileUpload),
       _uploadError: '',
     };
+
+    if (quotePost) {
+      quotePost.reposts_count = (quotePost.reposts_count || 0) + 1;
+    }
 
     state.posts.unshift(optimisticPost);
     if (state.profilePosts.length || state.view === 'profile') {
@@ -3125,6 +3251,7 @@
             media_type: mediaType,
             visibility: visibility || 'public',
             is_nsfw: Boolean(isNsfw),
+            quote_post_id: quotePost ? quotePost.id : '',
           }),
         });
 
@@ -3155,8 +3282,30 @@
     })();
   }
 
+  function updateComposeQuotePreview() {
+    const box = document.getElementById('composeQuotePreview');
+    if (!box) return;
+    if (!state.quotingPost) {
+      box.hidden = true;
+      box.innerHTML = '';
+      return;
+    }
+    box.hidden = false;
+    box.innerHTML = `
+      ${renderQuotedPostCard(state.quotingPost, state.quotingPost.id, true)}
+      <button type="button" class="compose-quote-remove" id="composeQuoteRemoveBtn" aria-label="Remove quoted post">×</button>
+    `;
+    document.getElementById('composeQuoteRemoveBtn')?.addEventListener('click', () => {
+      state.quotingPost = null;
+      const textarea = document.getElementById('composeTextarea');
+      if (textarea) textarea.placeholder = "What's new?";
+      updateComposeQuotePreview();
+      updateComposeCounter();
+    });
+  }
+
   // --- Compose Modal ---
-  function openComposeModal(initialAction) {
+  function openComposeModal(initialAction, quotePost = null) {
     if (!requireAuth()) return;
     const modal = document.getElementById('composeModal');
     const avatarEl = document.getElementById('composeAvatar');
@@ -3166,10 +3315,13 @@
 
     const textarea = document.getElementById('composeTextarea');
     textarea.value = '';
+    textarea.placeholder = quotePost ? 'Add a comment...' : "What's new?";
     const nsfwToggle = document.getElementById('composeNsfwToggle');
     if (nsfwToggle) nsfwToggle.checked = false;
     state.modalMediaItems = [];
+    state.quotingPost = quotePost || null;
     updateComposeModalMedia();
+    updateComposeQuotePreview();
     updateComposeCounter();
     modal.hidden = false;
     setTimeout(() => {
@@ -3183,6 +3335,8 @@
   }
 
   function closeComposeModal() {
+    state.quotingPost = null;
+    updateComposeQuotePreview();
     document.getElementById('composeModal').hidden = true;
   }
 
@@ -3262,7 +3416,7 @@
     const left = 5000 - textarea.value.length;
     document.getElementById('composeCharCount').textContent = String(left);
     document.getElementById('composeSubmitBtn').disabled =
-      !textarea.value.trim() && state.modalMediaItems.length === 0;
+      !textarea.value.trim() && state.modalMediaItems.length === 0 && !state.quotingPost;
   }
 
   function openPostImageCropper(file, onConfirm, onCancel = null) {
@@ -3959,14 +4113,73 @@
         return;
       }
 
-      // Close open post dropdown if clicking outside
+      // Close open post/repost dropdowns if clicking outside
       if (state.openMenuPostId && !e.target.closest('.post-dropdown')) {
         state.openMenuPostId = null;
+        renderActiveView();
+      }
+      if (state.openRepostMenuPostId && !e.target.closest('.repost-menu-wrap')) {
+        state.openRepostMenuPostId = null;
         renderActiveView();
       }
       if (state.openFollowNotifyMenu && !e.target.closest('.follow-notify-wrap')) {
         state.openFollowNotifyMenu = false;
         renderProfileView();
+      }
+
+      const openQuotedPost = e.target.closest('[data-open-quoted-post]');
+      if (openQuotedPost) {
+        e.stopPropagation();
+        const qid = openQuotedPost.getAttribute('data-open-quoted-post');
+        if (qid) navigate('post', { postId: qid });
+        return;
+      }
+
+      const directRepostBtn = e.target.closest('[data-repost-direct]');
+      if (directRepostBtn) {
+        e.stopPropagation();
+        const pid = directRepostBtn.getAttribute('data-repost-direct');
+        state.openRepostMenuPostId = null;
+        if (!requireAuth()) return;
+        const post =
+          state.posts.find((p) => p.id === pid) ||
+          state.profilePosts.find((p) => p.id === pid) ||
+          state.profileReposts.find((p) => p.id === pid);
+        if (!post) return;
+        post.reposted_by_me = !post.reposted_by_me;
+        post.reposts_count = Math.max(0, (post.reposts_count || 0) + (post.reposted_by_me ? 1 : -1));
+        const viewingOwnProfile =
+          state.profileUser && state.user && state.profileUser.handle === state.user.handle;
+        if (viewingOwnProfile) {
+          if (post.reposted_by_me) {
+            if (!state.profileReposts.some((p) => p.id === post.id)) {
+              state.profileReposts = [post, ...state.profileReposts];
+            }
+          } else {
+            state.profileReposts = state.profileReposts.filter((p) => p.id !== post.id);
+          }
+        }
+        saveDemoPosts();
+        renderActiveView();
+        if (state.workerOnline) {
+          apiFetch(`/api/posts/${encodeURIComponent(pid)}/repost`, { method: 'POST' }).catch(() => null);
+        }
+        return;
+      }
+
+      const quoteRepostBtn = e.target.closest('[data-repost-quote]');
+      if (quoteRepostBtn) {
+        e.stopPropagation();
+        const pid = quoteRepostBtn.getAttribute('data-repost-quote');
+        state.openRepostMenuPostId = null;
+        renderActiveView();
+        if (!requireAuth()) return;
+        const post =
+          state.posts.find((p) => p.id === pid) ||
+          state.profilePosts.find((p) => p.id === pid) ||
+          state.profileReposts.find((p) => p.id === pid);
+        if (post) openComposeModal(null, post);
+        return;
       }
 
       const openProfile = e.target.closest('[data-open-profile]');
@@ -4000,24 +4213,9 @@
           }
         } else if (action === 'repost') {
           if (!requireAuth()) return;
-          post.reposted_by_me = !post.reposted_by_me;
-          post.reposts_count = Math.max(0, (post.reposts_count || 0) + (post.reposted_by_me ? 1 : -1));
-          const viewingOwnProfile =
-            state.profileUser && state.user && state.profileUser.handle === state.user.handle;
-          if (viewingOwnProfile) {
-            if (post.reposted_by_me) {
-              if (!state.profileReposts.some((p) => p.id === post.id)) {
-                state.profileReposts = [post, ...state.profileReposts];
-              }
-            } else {
-              state.profileReposts = state.profileReposts.filter((p) => p.id !== post.id);
-            }
-          }
-          saveDemoPosts();
+          state.openMenuPostId = null;
+          state.openRepostMenuPostId = state.openRepostMenuPostId === pid ? null : pid;
           renderActiveView();
-          if (state.workerOnline) {
-            apiFetch(`/api/posts/${encodeURIComponent(pid)}/repost`, { method: 'POST' }).catch(() => null);
-          }
         } else if (action === 'share') {
           const url = getPostShareUrl(pid);
           openShareModal({ type: 'post', post, url });
@@ -4197,12 +4395,15 @@
       const content = document.getElementById('composeTextarea').value.trim();
       const visibility = document.getElementById('composeVisibility').value;
       const isNsfw = Boolean(document.getElementById('composeNsfwToggle')?.checked);
+      const quotePost = state.quotingPost;
+      const mediaItems = [...state.modalMediaItems];
       closeComposeModal();
       await publishPost({
         content,
-        mediaItems: [...state.modalMediaItems],
+        mediaItems,
         visibility,
         isNsfw,
+        quotePost,
       });
       state.modalMediaItems = [];
       renderActiveView();

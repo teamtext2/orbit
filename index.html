@@ -90,7 +90,7 @@
   }
   </script>
 
-  <link rel="stylesheet" href="css/main.css?v=33" />
+  <link rel="stylesheet" href="css/main.css?v=35" />
 </head>
 
 <body>
@@ -283,6 +283,7 @@
           <button type="button" class="btn-primary btn-sm" id="composeVideoUrlAddBtn">Add</button>
         </div>
         <div id="composeMediaPreview" class="compose-media-preview" hidden></div>
+        <div id="composeQuotePreview" class="compose-quote-preview" hidden></div>
         <div class="compose-toolbar">
           <div class="compose-tools-left">
             <label class="icon-btn" title="Add photos" aria-label="Add photos">
@@ -334,10 +335,10 @@
   <!-- Toast Notification -->
   <div class="orbit-toast" id="orbitToast" role="status" aria-live="polite" hidden></div>
 
-  <script src="js/main.js?v=33"></script>
+  <script src="js/main.js?v=35"></script>
   <script>
     (function () {
-      const APP_BUILD = '20261130-v33';
+      const APP_BUILD = '20261130-v35';
       const prevBuild = localStorage.getItem('orbit_app_build');
       const isNewBuild = prevBuild !== APP_BUILD;
 
@@ -358,7 +359,7 @@
 
         window.addEventListener('load', () => {
           navigator.serviceWorker
-            .register('/sw.js?v=33', { scope: '/', updateViaCache: 'none' })
+            .register('/sw.js?v=35', { scope: '/', updateViaCache: 'none' })
             .then((reg) => {
               reg.update().catch(() => { });
               if (reg.waiting) {

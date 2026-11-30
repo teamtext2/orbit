@@ -34,6 +34,8 @@ CREATE TABLE IF NOT EXISTS posts (
   media_url TEXT DEFAULT '',
   media_type TEXT DEFAULT '', -- '' | 'image' | 'video'
   visibility TEXT NOT NULL DEFAULT 'public', -- 'public' | 'followers' | 'private'
+  is_nsfw INTEGER NOT NULL DEFAULT 0,
+  quote_post_id TEXT DEFAULT '',
   likes_count INTEGER NOT NULL DEFAULT 0,
   comments_count INTEGER NOT NULL DEFAULT 0,
   reposts_count INTEGER NOT NULL DEFAULT 0,
