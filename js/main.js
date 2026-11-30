@@ -312,92 +312,121 @@
     }
   }
 
+  let syncInFlight = null;
+
   async function syncWithWorker() {
-    // Run Spac2 profile refresh in background so it NEVER blocks initial feed loading on new devices
-    refreshSpac2ProfileFromMainApi();
-    try {
-      let data = null;
+    if (syncInFlight) return syncInFlight;
+    syncInFlight = (async () => {
+      // Run Spac2 profile refresh in background so it NEVER blocks initial feed loading on new devices
+      refreshSpac2ProfileFromMainApi();
+      let feedLoaded = false;
       try {
-        data = await fetchFeedWithFallback(state.feedTab, 10, 0);
-      } catch {
-        // Retry once after brief delay for transient cold-start/network glitches
-        await new Promise((r) => setTimeout(r, 450));
-        data = await fetchFeedWithFallback(state.feedTab, 10, 0);
-      }
-      state.workerOnline = true;
-      if (data && Array.isArray(data.posts)) {
-        state.posts = data.posts;
-        state.feedHasMore = Boolean(data.has_more);
-        state.feedCache[state.feedTab] = { posts: data.posts, hasMore: state.feedHasMore };
-        if (state.feedTab === 'foryou') rememberForYouPosts(data.posts);
-      }
-    } catch {
-      state.workerOnline = false;
-    } finally {
-      state.feedLoading = false;
-    }
-
-    // Load auth sync, notifications & trends independently so feed errors never block them
-    const auxTasks = [
-      apiFetch('/api/trends')
-        .then((trendsData) => {
-          if (trendsData && Array.isArray(trendsData.trends)) {
-            state.trends = trendsData.trends;
-            state.workerOnline = true;
+        let data = null;
+        const retryDelays = [600, 1400];
+        for (let attempt = 0; attempt <= retryDelays.length; attempt += 1) {
+          try {
+            data = await fetchFeedWithFallback(state.feedTab, 10, 0);
+            break;
+          } catch (err) {
+            if (attempt >= retryDelays.length) throw err;
+            await new Promise((r) => setTimeout(r, retryDelays[attempt]));
           }
-        })
-        .catch(() => null),
-    ];
+        }
+        state.workerOnline = true;
+        feedLoaded = true;
+        if (data && Array.isArray(data.posts)) {
+          state.posts = data.posts;
+          state.feedHasMore = Boolean(data.has_more);
+          state.feedCache[state.feedTab] = { posts: data.posts, hasMore: state.feedHasMore };
+          if (state.feedTab === 'foryou') rememberForYouPosts(data.posts);
+        }
+      } catch {
+        state.workerOnline = false;
+      } finally {
+        state.feedLoading = false;
+      }
 
-    if (state.token) {
-      auxTasks.push(
-        apiFetch('/api/auth/sync', {
-          method: 'POST',
-          body: JSON.stringify({ user: state.user }),
-        })
-          .then((me) => {
-            if (me && me.user) {
-              state.user = { ...state.user, ...me.user };
-              localStorage.setItem('spac2_user', JSON.stringify(state.user));
-              localStorage.setItem('user-profile', JSON.stringify(state.user));
+      // Load auth sync, notifications & trends independently so feed errors never block them
+      const auxTasks = [
+        apiFetch('/api/trends')
+          .then((trendsData) => {
+            if (trendsData && Array.isArray(trendsData.trends)) {
+              state.trends = trendsData.trends;
               state.workerOnline = true;
             }
           })
           .catch(() => null),
-        apiFetch('/api/notifications')
-          .then((notifData) => {
-            if (notifData && Array.isArray(notifData.notifications)) {
-              state.notifications = notifData.notifications.slice(0, 10);
-              if (state.view === 'notifications') {
-                markNotificationsReadAndUpdateBadges();
-              }
-            }
-          })
-          .catch(() => null)
-      );
-    }
+      ];
 
-    await Promise.all(auxTasks);
-    await syncPushStatus();
-    renderAll();
-    setTimeout(maybeShowPushPrompt, 1200);
-    if (state.workerOnline) {
-      if (state.view === 'profile') {
-        const targetHandle = state.profileHandle || (state.user ? state.user.handle : null);
-        if (targetHandle && (!state.profileUser || state.profileUser.handle !== targetHandle) && !state.profileLoading) {
-          loadProfilePage(targetHandle, 0);
-        }
-      } else if (state.view === 'post' && state.activePostId) {
-        if (!state.posts.some((p) => p.id === state.activePostId)) {
-          loadPostDetail(state.activePostId);
-        }
-      } else if (state.view === 'follow') {
-        if (!state.followLoading && !state.followersList.length && !state.followingList.length) {
-          loadFollowLists(state.followTargetHandle || (state.user ? state.user.handle : null));
+      if (state.token) {
+        auxTasks.push(
+          apiFetch('/api/auth/sync', {
+            method: 'POST',
+            body: JSON.stringify({ user: state.user }),
+          })
+            .then((me) => {
+              if (me && me.user) {
+                state.user = { ...state.user, ...me.user };
+                localStorage.setItem('spac2_user', JSON.stringify(state.user));
+                localStorage.setItem('user-profile', JSON.stringify(state.user));
+                state.workerOnline = true;
+              }
+            })
+            .catch(() => null),
+          apiFetch('/api/notifications')
+            .then((notifData) => {
+              if (notifData && Array.isArray(notifData.notifications)) {
+                state.notifications = notifData.notifications.slice(0, 10);
+                if (state.view === 'notifications') {
+                  markNotificationsReadAndUpdateBadges();
+                }
+              }
+            })
+            .catch(() => null)
+        );
+      }
+
+      await Promise.all(auxTasks);
+
+      // If feed failed on cold start but auxTasks proved Worker is online, recover the feed automatically
+      if (!feedLoaded && state.workerOnline) {
+        try {
+          const recovered = await fetchFeedWithFallback(state.feedTab, 10, 0);
+          if (recovered && Array.isArray(recovered.posts)) {
+            state.posts = recovered.posts;
+            state.feedHasMore = Boolean(recovered.has_more);
+            state.feedCache[state.feedTab] = { posts: recovered.posts, hasMore: state.feedHasMore };
+            if (state.feedTab === 'foryou') rememberForYouPosts(recovered.posts);
+          }
+        } catch {
+          // Keep existing state if recovery fails
         }
       }
-    }
-    startRealtimeSync();
+
+      await syncPushStatus();
+      renderAll();
+      setTimeout(maybeShowPushPrompt, 1200);
+      if (state.workerOnline) {
+        if (state.view === 'profile') {
+          const targetHandle = state.profileHandle || (state.user ? state.user.handle : null);
+          if (targetHandle && (!state.profileUser || state.profileUser.handle !== targetHandle) && !state.profileLoading) {
+            loadProfilePage(targetHandle, 0);
+          }
+        } else if (state.view === 'post' && state.activePostId) {
+          if (!state.posts.some((p) => p.id === state.activePostId)) {
+            loadPostDetail(state.activePostId);
+          }
+        } else if (state.view === 'follow') {
+          if (!state.followLoading && !state.followersList.length && !state.followingList.length) {
+            loadFollowLists(state.followTargetHandle || (state.user ? state.user.handle : null));
+          }
+        }
+      }
+      startRealtimeSync();
+    })().finally(() => {
+      syncInFlight = null;
+    });
+    return syncInFlight;
   }
 
   let realtimeTimer = null;
@@ -2082,8 +2111,10 @@
         </div>
       </header>
 
-      <div class="profile-banner">
-        ${profile.banner_url ? `<img src="${escapeHtml(profile.banner_url)}" alt="Cover photo" />` : ''}
+      <div class="profile-hero-wrap">
+        <div class="profile-banner">
+          ${profile.banner_url ? `<img src="${escapeHtml(profile.banner_url)}" alt="Cover photo" />` : ''}
+        </div>
       </div>
 
       <div class="profile-info">
@@ -2143,18 +2174,18 @@
         </div>
         <h2 class="profile-name">${escapeHtml(profile.name)}${renderVerifiedBadge(profile)}</h2>
         <div class="profile-handle">@${escapeHtml(profile.handle)}</div>
-        <p class="profile-bio">${escapeHtml(profile.bio || 'No bio yet.')}</p>
+        <p class="profile-bio ${profile.bio ? '' : 'is-empty'}">${escapeHtml(profile.bio || 'No bio yet.')}</p>
         <div class="profile-stats">
           <button type="button" class="profile-stat-btn" data-open-follow="${escapeHtml(targetHandle)}" data-follow-tab-target="following">
-            <strong>${profile.following_count ?? state.followingHandles.size}</strong> Following
+            <strong>${profile.following_count ?? state.followingHandles.size}</strong> <span>Following</span>
           </button>
           <button type="button" class="profile-stat-btn" data-open-follow="${escapeHtml(targetHandle)}" data-follow-tab-target="followers">
-            <strong>${profile.followers_count ?? 0}</strong> Followers
+            <strong>${profile.followers_count ?? 0}</strong> <span>Followers</span>
           </button>
         </div>
       </div>
 
-      <div class="tab-bar">
+      <div class="tab-bar profile-tab-bar">
         <button type="button" class="tab-btn ${state.profileTab === 'posts' ? 'is-active' : ''}" data-profile-tab="posts">Posts</button>
         <button type="button" class="tab-btn ${state.profileTab === 'reposts' ? 'is-active' : ''}" data-profile-tab="reposts">Reposts</button>
         <button type="button" class="tab-btn ${state.profileTab === 'media' ? 'is-active' : ''}" data-profile-tab="media">Media</button>
@@ -2162,7 +2193,7 @@
 
       ${
         isMe
-          ? `<div class="inline-composer composer-launch-bar" data-open-compose>
+          ? `<div class="inline-composer composer-launch-bar profile-composer-card" data-open-compose>
               ${renderAvatar(profile, 'avatar-md')}
               <button type="button" class="composer-launch-prompt" data-open-compose>Post...</button>
               <div class="composer-launch-tools">
@@ -4429,7 +4460,22 @@
     });
 
     document.addEventListener('visibilitychange', () => {
-      if (!document.hidden) pollRealtimeOnce();
+      if (!document.hidden) {
+        if (!state.workerOnline && !syncInFlight) {
+          state.feedLoading = true;
+          renderActiveView();
+          syncWithWorker();
+        } else {
+          pollRealtimeOnce();
+        }
+      }
+    });
+    window.addEventListener('online', () => {
+      if (!state.workerOnline && !syncInFlight) {
+        state.feedLoading = true;
+        renderActiveView();
+        syncWithWorker();
+      }
     });
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.addEventListener('message', (event) => {

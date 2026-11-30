@@ -1435,38 +1435,68 @@ video {
 }
 
 /* Profile View */
+.profile-hero-wrap {
+  padding: 12px 16px 0;
+}
+
 .profile-banner {
-  height: 140px;
+  height: 176px;
+  border-radius: 22px;
   background: linear-gradient(135deg, #FC8424 0%, #ffa357 55%, #ffe5cf 100%);
   position: relative;
   overflow: hidden;
+  border: 1px solid rgba(15, 20, 25, 0.06);
+  box-shadow: 0 8px 24px rgba(15, 20, 25, 0.07);
+}
+
+.profile-banner::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgba(15, 20, 25, 0) 55%, rgba(15, 20, 25, 0.16) 100%);
+  pointer-events: none;
 }
 
 .profile-banner img {
   width: 100%;
   height: 100%;
   object-fit: cover;
+  display: block;
 }
 
 .profile-info {
-  padding: 0 16px 16px;
+  padding: 0 20px 16px;
 }
 
 .profile-avatar-row {
   display: flex;
   align-items: flex-end;
   justify-content: space-between;
-  margin-top: -41px;
-  margin-bottom: 10px;
+  gap: 12px;
+  margin-top: -46px;
+  margin-bottom: 12px;
+  padding: 0 2px;
   position: relative;
   z-index: 2;
 }
 
+.profile-avatar-row .avatar-xl {
+  width: 86px;
+  height: 86px;
+  font-size: 30px;
+  border: 4px solid var(--bg);
+  box-shadow: 0 6px 20px rgba(15, 20, 25, 0.14);
+}
+
 .profile-name {
   margin: 0;
-  font-size: 20px;
+  font-size: 21px;
   font-weight: 800;
   letter-spacing: -0.02em;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
 }
 
 .profile-handle {
@@ -1478,15 +1508,40 @@ video {
 .profile-bio {
   margin: 10px 0 0;
   font-size: 14.5px;
-  line-height: 1.45;
+  line-height: 1.5;
+  color: var(--text);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.profile-bio.is-empty {
+  color: var(--text-soft);
 }
 
 .profile-stats {
   display: flex;
-  gap: 16px;
-  margin-top: 12px;
-  font-size: 14px;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 14px;
+  font-size: 13.5px;
   color: var(--text-muted);
+}
+
+.profile-stats .profile-stat-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 13px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  transition: background 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
+}
+
+.profile-stats .profile-stat-btn:hover {
+  background: var(--bg-hover);
+  border-color: var(--border-strong);
+  text-decoration: none;
 }
 
 .profile-stats strong {
@@ -1494,18 +1549,84 @@ video {
   font-weight: 700;
 }
 
+.profile-tab-bar {
+  margin: 2px 16px 10px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: var(--bg-subtle);
+  gap: 4px;
+}
+
+.profile-tab-bar .tab-btn {
+  border-radius: var(--radius-pill);
+  padding: 8px 12px;
+  font-size: 13.5px;
+  color: var(--text-muted);
+}
+
+.profile-tab-bar .tab-btn::after {
+  display: none;
+}
+
+.profile-tab-bar .tab-btn.is-active {
+  background: var(--bg);
+  color: var(--text);
+  font-weight: 700;
+  box-shadow: 0 2px 8px rgba(15, 20, 25, 0.08);
+}
+
+.profile-composer-card {
+  margin: 4px 16px 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  background: var(--bg-subtle);
+}
+
+@media (max-width: 600px) {
+  .profile-hero-wrap {
+    padding: 10px 12px 0;
+  }
+
+  .profile-banner {
+    height: 148px;
+    border-radius: 18px;
+  }
+
+  .profile-info {
+    padding: 0 14px 14px;
+  }
+
+  .profile-avatar-row .avatar-xl {
+    width: 78px;
+    height: 78px;
+    margin-top: 0;
+  }
+
+  .profile-tab-bar {
+    margin: 2px 12px 8px;
+  }
+
+  .profile-composer-card {
+    margin: 4px 12px 10px;
+  }
+}
+
 /* Media Grid in Profile */
 .media-grid {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
-  gap: 2px;
-  padding: 2px;
+  gap: 6px;
+  padding: 8px 16px 16px;
 }
 
 .media-grid-item {
   aspect-ratio: 1;
   overflow: hidden;
+  border-radius: 14px;
   background: var(--bg-subtle);
+  border: 1px solid var(--border);
   cursor: pointer;
 }
 
@@ -1513,6 +1634,11 @@ video {
   width: 100%;
   height: 100%;
   object-fit: cover;
+  transition: transform 0.22s ease;
+}
+
+.media-grid-item:hover img {
+  transform: scale(1.04);
 }
 
 /* Account / Settings View (Screen 4 in mockup) */

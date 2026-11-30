@@ -9,12 +9,18 @@
  */
 
 let schemaReadyPromise = null;
+const SCHEMA_VERSION = '20261130-quote-v1';
 const DEFAULT_AVATAR_URL = 'https://orbit.spac2.com/media/default-avatar.svg';
 
 async function ensureSchema(env) {
   if (!env.DB) return;
   if (!schemaReadyPromise) {
     schemaReadyPromise = (async () => {
+      const verRow = await env.DB.prepare(
+        `SELECT value FROM app_settings WHERE key = 'schema_version' LIMIT 1`
+      ).first().catch(() => null);
+      if (verRow && verRow.value === SCHEMA_VERSION) return;
+
       const statements = [
         // 1. Users
         `CREATE TABLE IF NOT EXISTS users (
@@ -239,6 +245,11 @@ async function ensureSchema(env) {
       await env.DB.prepare(
         `CREATE INDEX IF NOT EXISTS idx_comments_parent ON comments(parent_id, created_at ASC)`
       ).run();
+
+      await env.DB.prepare(
+        `INSERT INTO app_settings (key, value) VALUES ('schema_version', ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value`
+      ).bind(SCHEMA_VERSION).run().catch(() => null);
     })().catch((err) => {
       schemaReadyPromise = null;
       throw err;
