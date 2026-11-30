@@ -153,7 +153,7 @@ export async function handleCallSignalRoute(request, url, env, corsHeaders) {
       env.DB.prepare(
         `SELECT id, sender_peer_id, type, payload, created_at
          FROM call_signals
-         WHERE room_id = ? AND sender_peer_id != ? AND created_at > ?
+         WHERE room_id = ? AND sender_peer_id != ? AND created_at >= ?
          ORDER BY created_at ASC
          LIMIT 50`
       ).bind(roomId, peerId, since).all(),

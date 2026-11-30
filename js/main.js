@@ -2235,10 +2235,13 @@
     document.documentElement.style.setProperty('--chat-top', `${Math.round(top)}px`);
   }
 
-  function scrollChatToBottom() {
+  function scrollChatToBottom(force = true) {
     requestAnimationFrame(() => {
       const list = document.getElementById('chatMessagesList');
-      if (list) list.scrollTop = list.scrollHeight;
+      if (!list) return;
+      if (force || list.scrollHeight - list.scrollTop - list.clientHeight < 140) {
+        list.scrollTop = list.scrollHeight;
+      }
     });
   }
 
@@ -2390,8 +2393,7 @@
       state.chatSending = false;
       if (state.view === 'chat') {
         renderChatView();
-        scrollChatToBottom();
-        document.getElementById('chatMessageInput')?.focus();
+        scrollChatToBottom(false);
       }
     }
   }
@@ -2425,6 +2427,122 @@
     }
   }
 
+  function buildChatMessagesHtml(p) {
+    const loadingOlderHtml = state.chatLoadingMore
+      ? `<div class="loading-more-row" style="padding:6px 0;"><span class="mini-spinner" aria-hidden="true"></span><span>Loading older messages...</span></div>`
+      : '';
+    if (state.chatLoading) {
+      return `${loadingOlderHtml}<div class="empty-state"><p>Loading messages...</p></div>`;
+    }
+    if (!state.chatMessages.length) {
+      return `${loadingOlderHtml}<div class="empty-state"><h3>Say hi to @${escapeHtml(p.handle)}</h3><p>Send a text message or share a post from your feed.</p></div>`;
+    }
+    const lastMineIdx = state.chatMessages.map((x) => x.is_mine).lastIndexOf(true);
+    return (
+      loadingOlderHtml +
+      state.chatMessages
+        .map((m, idx) => {
+          const isLastMine = m.is_mine && idx === lastMineIdx;
+          let statusHtml = '';
+          if (m.is_mine) {
+            if (m._sending) {
+              statusHtml = ` · <span class="chat-msg-status">Đang gửi...</span>`;
+            } else if (m.is_read) {
+              statusHtml = isLastMine
+                ? ` · <span class="chat-msg-status is-seen">✓✓ Đã xem</span>`
+                : ` <span class="chat-msg-status is-seen" title="Đã xem">✓✓</span>`;
+            } else if (m.is_delivered) {
+              statusHtml = isLastMine
+                ? ` · <span class="chat-msg-status is-delivered">✓✓ Đã nhận</span>`
+                : ` <span class="chat-msg-status is-delivered" title="Đã nhận">✓✓</span>`;
+            } else {
+              statusHtml = isLastMine
+                ? ` · <span class="chat-msg-status">✓ Đã gửi</span>`
+                : ` <span class="chat-msg-status" title="Đã gửi">✓</span>`;
+            }
+          }
+          const callLinkMatch = m.content ? String(m.content).match(/#call\/([a-zA-Z0-9_-]+)/) : null;
+          const callRoomId = callLinkMatch ? callLinkMatch[1] : '';
+          const callEnded = Boolean(callRoomId && /\[ended\]/i.test(String(m.content || '')));
+          const bubbleHtml = callRoomId
+            ? `<div class="call-invite-card ${callEnded ? 'is-ended' : ''}">
+                <div class="call-invite-head">
+                  <span class="call-invite-icon">${ICONS.video}</span>
+                  <div class="call-invite-meta">
+                    <strong>Cuộc gọi Video P2P</strong>
+                    <span>${callEnded ? 'Cuộc gọi đã kết thúc' : 'Phòng riêng 2 người'}</span>
+                  </div>
+                </div>
+                ${
+                  callEnded
+                    ? `<button type="button" class="btn-secondary btn-sm" disabled>Đã kết thúc</button>`
+                    : `<button type="button" class="btn-primary btn-sm" data-join-call="${escapeHtml(callRoomId)}">Tham gia cuộc gọi</button>`
+                }
+              </div>`
+            : m.content
+            ? `<div class="chat-bubble">${formatPostText(m.content)}</div>`
+            : '';
+          return `
+            <div class="chat-msg-row ${m.is_mine ? 'is-mine' : 'is-theirs'}">
+              <div class="chat-bubble-row">
+                <div class="chat-bubble-wrap" data-chat-dbl-like="${escapeHtml(m.id)}">
+                  ${bubbleHtml}
+                  ${
+                    m.shared_post || m.shared_post_id
+                      ? `<div class="chat-shared-post-wrap">${renderQuotedPostCard(m.shared_post, m.shared_post_id, false)}</div>`
+                      : ''
+                  }
+                  ${
+                    m.likes_count > 0
+                      ? `<button type="button" class="chat-heart-pill ${m.liked_by_me ? 'is-liked' : ''}" data-chat-like="${escapeHtml(m.id)}" aria-label="Heart reaction">❤️${
+                          m.likes_count > 1 ? ` <span>${m.likes_count}</span>` : ''
+                        }</button>`
+                      : ''
+                  }
+                </div>
+                ${
+                  !m._sending
+                    ? `<button type="button" class="chat-heart-btn ${m.liked_by_me ? 'is-liked' : ''}" data-chat-like="${escapeHtml(m.id)}" aria-label="React with heart" title="Thả tim">
+                        ${m.liked_by_me ? ICONS.heartFilled : ICONS.heart}
+                      </button>`
+                    : ''
+                }
+              </div>
+              <div class="chat-msg-time">${formatRelativeTime(m.created_at)}${statusHtml}</div>
+            </div>`;
+        })
+        .join('')
+    );
+  }
+
+  function bindChatMessagesEvents(chatListEl) {
+    if (!chatListEl) return;
+    chatListEl.querySelectorAll('[data-chat-like]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        toggleChatMessageLike(btn.getAttribute('data-chat-like'));
+      });
+    });
+    chatListEl.querySelectorAll('[data-chat-dbl-like]').forEach((wrap) => {
+      let lastTap = 0;
+      wrap.addEventListener('dblclick', (e) => {
+        if (e.target.closest('[data-open-quoted-post]') || e.target.closest('a')) return;
+        toggleChatMessageLike(wrap.getAttribute('data-chat-dbl-like'));
+      });
+      wrap.addEventListener('touchend', (e) => {
+        if (e.target.closest('[data-open-quoted-post]') || e.target.closest('a') || e.target.closest('[data-chat-like]')) return;
+        const now = Date.now();
+        if (now - lastTap < 280) {
+          e.preventDefault();
+          toggleChatMessageLike(wrap.getAttribute('data-chat-dbl-like'));
+          lastTap = 0;
+        } else {
+          lastTap = now;
+        }
+      });
+    });
+  }
+
   function renderChatView() {
     const el = document.getElementById('view-chat');
     if (!el) return;
@@ -2448,6 +2566,31 @@
 
     if (state.chatActiveHandle) {
       const p = state.chatActivePartner || { handle: state.chatActiveHandle, name: state.chatActiveHandle, avatar_url: '' };
+      const existingList = document.getElementById('chatMessagesList');
+      if (existingList && existingList.getAttribute('data-chat-handle') === String(state.chatActiveHandle)) {
+        const prevTop = existingList.scrollTop;
+        const prevHeight = existingList.scrollHeight;
+        const wasNearBottom = prevHeight - prevTop - existingList.clientHeight < 140;
+        existingList.innerHTML = buildChatMessagesHtml(p);
+        bindChatMessagesEvents(existingList);
+        const headerUser = el.querySelector('.chat-room-header-user');
+        if (headerUser && p.name) {
+          headerUser.innerHTML = `
+            ${renderAvatar(p, 'avatar-sm')}
+            <div class="chat-room-header-meta">
+              <strong>${escapeHtml(p.name || p.handle)}${renderVerifiedBadge(p)}</strong>
+              <span>@${escapeHtml(p.handle)}</span>
+            </div>
+          `;
+        }
+        if (wasNearBottom) {
+          existingList.scrollTop = existingList.scrollHeight;
+        } else {
+          existingList.scrollTop = prevTop;
+        }
+        return;
+      }
+
       el.innerHTML = `
         <div class="chat-room">
           <header class="view-topbar">
@@ -2468,90 +2611,8 @@
             </div>
           </header>
 
-          <div class="chat-messages-list" id="chatMessagesList">
-            ${
-              state.chatLoadingMore
-                ? `<div class="loading-more-row" style="padding:6px 0;"><span class="mini-spinner" aria-hidden="true"></span><span>Loading older messages...</span></div>`
-                : ''
-            }
-            ${
-              state.chatLoading
-                ? `<div class="empty-state"><p>Loading messages...</p></div>`
-                : state.chatMessages.length
-                ? state.chatMessages
-                    .map((m, idx) => {
-                      const isLastMine = m.is_mine && idx === state.chatMessages.map((x) => x.is_mine).lastIndexOf(true);
-                      let statusHtml = '';
-                      if (m.is_mine) {
-                        if (m._sending) {
-                          statusHtml = ` · <span class="chat-msg-status">Đang gửi...</span>`;
-                        } else if (m.is_read) {
-                          statusHtml = isLastMine
-                            ? ` · <span class="chat-msg-status is-seen">✓✓ Đã xem</span>`
-                            : ` <span class="chat-msg-status is-seen" title="Đã xem">✓✓</span>`;
-                        } else if (m.is_delivered) {
-                          statusHtml = isLastMine
-                            ? ` · <span class="chat-msg-status is-delivered">✓✓ Đã nhận</span>`
-                            : ` <span class="chat-msg-status is-delivered" title="Đã nhận">✓✓</span>`;
-                        } else {
-                          statusHtml = isLastMine
-                            ? ` · <span class="chat-msg-status">✓ Đã gửi</span>`
-                            : ` <span class="chat-msg-status" title="Đã gửi">✓</span>`;
-                        }
-                      }
-                      const callLinkMatch = m.content ? String(m.content).match(/#call\/([a-zA-Z0-9_-]+)/) : null;
-                      const callRoomId = callLinkMatch ? callLinkMatch[1] : '';
-                      const callEnded = Boolean(callRoomId && /\[ended\]/i.test(String(m.content || '')));
-                      const bubbleHtml = callRoomId
-                        ? `<div class="call-invite-card ${callEnded ? 'is-ended' : ''}">
-                            <div class="call-invite-head">
-                              <span class="call-invite-icon">${ICONS.video}</span>
-                              <div class="call-invite-meta">
-                                <strong>Cuộc gọi Video P2P</strong>
-                                <span>${callEnded ? 'Cuộc gọi đã kết thúc' : 'Phòng riêng 2 người'}</span>
-                              </div>
-                            </div>
-                            ${
-                              callEnded
-                                ? `<button type="button" class="btn-secondary btn-sm" disabled>Đã kết thúc</button>`
-                                : `<button type="button" class="btn-primary btn-sm" data-join-call="${escapeHtml(callRoomId)}">Tham gia cuộc gọi</button>`
-                            }
-                          </div>`
-                        : m.content
-                        ? `<div class="chat-bubble">${formatPostText(m.content)}</div>`
-                        : '';
-                      return `
-                <div class="chat-msg-row ${m.is_mine ? 'is-mine' : 'is-theirs'}">
-                  <div class="chat-bubble-row">
-                    <div class="chat-bubble-wrap" data-chat-dbl-like="${escapeHtml(m.id)}">
-                      ${bubbleHtml}
-                      ${
-                        m.shared_post || m.shared_post_id
-                          ? `<div class="chat-shared-post-wrap">${renderQuotedPostCard(m.shared_post, m.shared_post_id, false)}</div>`
-                          : ''
-                      }
-                      ${
-                        m.likes_count > 0
-                          ? `<button type="button" class="chat-heart-pill ${m.liked_by_me ? 'is-liked' : ''}" data-chat-like="${escapeHtml(m.id)}" aria-label="Heart reaction">❤️${
-                              m.likes_count > 1 ? ` <span>${m.likes_count}</span>` : ''
-                            }</button>`
-                          : ''
-                      }
-                    </div>
-                    ${
-                      !m._sending
-                        ? `<button type="button" class="chat-heart-btn ${m.liked_by_me ? 'is-liked' : ''}" data-chat-like="${escapeHtml(m.id)}" aria-label="React with heart" title="Thả tim">
-                            ${m.liked_by_me ? ICONS.heartFilled : ICONS.heart}
-                          </button>`
-                        : ''
-                    }
-                  </div>
-                  <div class="chat-msg-time">${formatRelativeTime(m.created_at)}${statusHtml}</div>
-                </div>`;
-                    })
-                    .join('')
-                : `<div class="empty-state"><h3>Say hi to @${escapeHtml(p.handle)}</h3><p>Send a text message or share a post from your feed.</p></div>`
-            }
+          <div class="chat-messages-list" id="chatMessagesList" data-chat-handle="${escapeHtml(state.chatActiveHandle)}">
+            ${buildChatMessagesHtml(p)}
           </div>
 
           <form class="chat-composer-bar" id="chatMessageForm">
@@ -2569,31 +2630,8 @@
             loadOlderChatMessages();
           }
         }, { passive: true });
+        bindChatMessagesEvents(chatListEl);
       }
-      document.getElementById('chatMessagesList')?.querySelectorAll('[data-chat-like]').forEach((btn) => {
-        btn.addEventListener('click', (e) => {
-          e.stopPropagation();
-          toggleChatMessageLike(btn.getAttribute('data-chat-like'));
-        });
-      });
-      document.getElementById('chatMessagesList')?.querySelectorAll('[data-chat-dbl-like]').forEach((wrap) => {
-        let lastTap = 0;
-        wrap.addEventListener('dblclick', (e) => {
-          if (e.target.closest('[data-open-quoted-post]') || e.target.closest('a')) return;
-          toggleChatMessageLike(wrap.getAttribute('data-chat-dbl-like'));
-        });
-        wrap.addEventListener('touchend', (e) => {
-          if (e.target.closest('[data-open-quoted-post]') || e.target.closest('a') || e.target.closest('[data-chat-like]')) return;
-          const now = Date.now();
-          if (now - lastTap < 280) {
-            e.preventDefault();
-            toggleChatMessageLike(wrap.getAttribute('data-chat-dbl-like'));
-            lastTap = 0;
-          } else {
-            lastTap = now;
-          }
-        });
-      });
       document.getElementById('chatBackToThreadsBtn')?.addEventListener('click', () => {
         navigate('chat', { chatHandle: null });
       });
@@ -3812,11 +3850,27 @@
     }
   }
 
-  // --- 1-on-1 P2P Video Call (WebRTC + Durable Object WebSocket Ping/Pong) ---
+  // --- 1-on-1 P2P Video Call (WebRTC + D1 Signaling + STUN/TURN Relay) ---
   const CALL_ICE_SERVERS = [
     { urls: 'stun:stun.cloudflare.com:3478' },
     { urls: 'stun:stun.l.google.com:19302' },
     { urls: 'stun:stun1.l.google.com:19302' },
+    { urls: 'stun:stun2.l.google.com:19302' },
+    {
+      urls: 'turn:openrelay.metered.ca:80',
+      username: 'openrelayproject',
+      credential: 'openrelayproject',
+    },
+    {
+      urls: 'turn:openrelay.metered.ca:443',
+      username: 'openrelayproject',
+      credential: 'openrelayproject',
+    },
+    {
+      urls: 'turns:openrelay.metered.ca:443?transport=tcp',
+      username: 'openrelayproject',
+      credential: 'openrelayproject',
+    },
   ];
 
   const callState = {
@@ -3825,7 +3879,10 @@
     pollTimer: null,
     pollBusy: false,
     lastSignalTs: 0,
+    seenSignalIds: new Set(),
     offerSent: false,
+    iceRetryCount: 0,
+    connectWatchdog: null,
     pc: null,
     localStream: null,
     remoteStream: null,
@@ -3890,7 +3947,10 @@
     if (callState.pc) {
       try { callState.pc.close(); } catch { /* ignore */ }
     }
-    const pc = new RTCPeerConnection({ iceServers: CALL_ICE_SERVERS });
+    const pc = new RTCPeerConnection({
+      iceServers: CALL_ICE_SERVERS,
+      iceCandidatePoolSize: 6,
+    });
     callState.pc = pc;
     callState.remoteStream = new MediaStream();
 
@@ -3944,6 +4004,8 @@
     pc.oniceconnectionstatechange = () => {
       const s = pc.iceConnectionState;
       if (s === 'connected' || s === 'completed') {
+        clearTimeout(callState.connectWatchdog);
+        callState.iceRetryCount = 0;
         callState.isConnected = true;
         if (!callState.connectedAt) {
           callState.connectedAt = Date.now();
@@ -3954,13 +4016,29 @@
       } else if (s === 'disconnected' || s === 'failed') {
         callState.status = 'Đang kết nối lại...';
         updateCallStatusUI();
-        if (typeof pc.restartIce === 'function') {
-          try { pc.restartIce(); } catch { /* ignore */ }
-        }
+        retryCallIceConnection();
       }
     };
 
     return pc;
+  }
+
+  async function retryCallIceConnection() {
+    if (!callState.pc || !callState.roomId || state.view !== 'call') return;
+    if (callState.iceRetryCount >= 3) return;
+    callState.iceRetryCount += 1;
+    try {
+      if (typeof callState.pc.restartIce === 'function') {
+        callState.pc.restartIce();
+      }
+      if (callState.role === 'caller') {
+        const offer = await callState.pc.createOffer({ iceRestart: true });
+        await callState.pc.setLocalDescription(offer);
+        await sendCallSignal('offer', { sdp: callState.pc.localDescription });
+      }
+    } catch {
+      // Ignore transient ICE restart error
+    }
   }
 
   async function flushPendingIceCandidates() {
@@ -3991,7 +4069,7 @@
   function scheduleCallPoll() {
     clearTimeout(callState.pollTimer);
     if (!callState.roomId || state.view !== 'call') return;
-    const delay = callState.isConnected ? 3500 : 900;
+    const delay = callState.isConnected ? 3500 : 500;
     callState.pollTimer = setTimeout(pollCallSignalsOnce, delay);
   }
 
@@ -4024,13 +4102,15 @@
 
       const signals = Array.isArray(res.signals) ? res.signals : [];
       for (const sig of signals) {
+        if (callState.seenSignalIds.has(sig.id)) continue;
+        callState.seenSignalIds.add(sig.id);
         if (sig.created_at > callState.lastSignalTs) {
           callState.lastSignalTs = sig.created_at;
         }
         if (sig.type === 'offer' && sig.payload && sig.payload.sdp) {
           callState.status = 'Đang kết nối P2P...';
           updateCallStatusUI();
-          const pc = createCallPeerConnection();
+          const pc = callState.pc || createCallPeerConnection();
           await pc.setRemoteDescription(new RTCSessionDescription(sig.payload.sdp));
           await flushPendingIceCandidates();
           const answer = await pc.createAnswer();
@@ -4073,7 +4153,10 @@
       ? crypto.randomUUID()
       : `p-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     callState.lastSignalTs = 0;
+    callState.seenSignalIds = new Set();
     callState.offerSent = false;
+    callState.iceRetryCount = 0;
+    clearTimeout(callState.connectWatchdog);
     callState.status = 'Đang xin quyền Camera & Mic...';
     callState.isConnected = false;
     callState.connectedAt = 0;
@@ -4151,6 +4234,12 @@
       }
       updateCallStatusUI();
       scheduleCallPoll();
+      clearTimeout(callState.connectWatchdog);
+      callState.connectWatchdog = setTimeout(() => {
+        if (state.view === 'call' && callState.roomId === roomId && !callState.isConnected && callState.pc) {
+          retryCallIceConnection();
+        }
+      }, 7500);
     } catch (err) {
       showToast(err.message || 'Không thể tham gia phòng gọi.');
       leaveCallRoom(true);
@@ -4159,6 +4248,7 @@
 
   function leaveCallRoom(navigateBack = true) {
     clearTimeout(callState.pollTimer);
+    clearTimeout(callState.connectWatchdog);
     clearInterval(callState.durationTimer);
     const prevRoomId = callState.roomId;
     const prevPeerId = callState.peerId;
