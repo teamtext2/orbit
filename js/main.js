@@ -2405,9 +2405,9 @@
     const q = (state.chatUserSearchQuery || '').trim();
     const threads = state.chatThreads || [];
     const threadHandles = new Set(threads.map((t) => t.user.handle.toLowerCase()));
-    const suggestions = (state.chatPickerUsers || []).filter((u) =>
-      q ? true : !threadHandles.has(u.handle.toLowerCase())
-    );
+    const suggestions = (state.chatPickerUsers || [])
+      .filter((u) => (q ? true : !threadHandles.has(u.handle.toLowerCase())))
+      .slice(0, q ? 6 : 5);
 
     el.innerHTML = `
       <header class="view-topbar">
@@ -2452,7 +2452,7 @@
         ${
           suggestions.length
             ? `<div style="padding:10px 16px 6px; font-size:12.5px; font-weight:700; color:var(--text-muted); text-transform:uppercase; letter-spacing:0.04em;">${
-                q ? 'Search results' : 'People on Orbit'
+                q ? 'Search results' : 'Following'
               }</div>
               ${suggestions
                 .map(
