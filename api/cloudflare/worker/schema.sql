@@ -151,3 +151,25 @@ CREATE INDEX IF NOT EXISTS idx_chat_pair ON chat_messages(sender_id, receiver_id
 CREATE INDEX IF NOT EXISTS idx_chat_receiver_unread ON chat_messages(receiver_id, is_read, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_chat_receiver_delivered ON chat_messages(receiver_id, is_delivered);
 CREATE INDEX IF NOT EXISTS idx_chat_created ON chat_messages(created_at DESC);
+
+-- 10. 1-on-1 P2P Video Call Signaling (D1-backed)
+CREATE TABLE IF NOT EXISTS call_peers (
+  room_id TEXT NOT NULL,
+  peer_id TEXT NOT NULL,
+  handle TEXT NOT NULL DEFAULT '',
+  name TEXT NOT NULL DEFAULT '',
+  role TEXT NOT NULL DEFAULT 'caller',
+  last_seen INTEGER NOT NULL,
+  PRIMARY KEY (room_id, peer_id)
+);
+
+CREATE TABLE IF NOT EXISTS call_signals (
+  id TEXT PRIMARY KEY,
+  room_id TEXT NOT NULL,
+  sender_peer_id TEXT NOT NULL,
+  type TEXT NOT NULL,
+  payload TEXT NOT NULL DEFAULT '{}',
+  created_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_call_signals_room ON call_signals(room_id, created_at ASC);

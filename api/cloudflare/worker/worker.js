@@ -6,10 +6,13 @@
  * - Unified Spac2 HS256 JWT verification & automatic D1 user indexing
  * - Feed, Posts, Comments, Likes, Reposts, Follows, Blocks, Notifications, Search
  * - Media uploads & streaming via Cloudflare R2
+ * - 1-on-1 P2P Video Call Signaling (D1-backed via call.js)
  */
 
+import { handleCallSignalRoute } from './call.js';
+
 let schemaReadyPromise = null;
-const SCHEMA_VERSION = '20261201-chat-v4';
+const SCHEMA_VERSION = '20261201-call-d1-v1';
 const DEFAULT_AVATAR_URL = 'https://orbit.spac2.com/media/default-avatar.svg';
 
 async function ensureSchema(env) {
@@ -242,6 +245,26 @@ async function ensureSchema(env) {
         `CREATE INDEX IF NOT EXISTS idx_chat_pair ON chat_messages(sender_id, receiver_id, created_at DESC)`,
         `CREATE INDEX IF NOT EXISTS idx_chat_receiver_unread ON chat_messages(receiver_id, is_read, created_at DESC)`,
         `CREATE INDEX IF NOT EXISTS idx_chat_created ON chat_messages(created_at DESC)`,
+
+        // 17. 1-on-1 P2P Video Call Signaling (D1-backed)
+        `CREATE TABLE IF NOT EXISTS call_peers (
+          room_id TEXT NOT NULL,
+          peer_id TEXT NOT NULL,
+          handle TEXT NOT NULL DEFAULT '',
+          name TEXT NOT NULL DEFAULT '',
+          role TEXT NOT NULL DEFAULT 'caller',
+          last_seen INTEGER NOT NULL,
+          PRIMARY KEY (room_id, peer_id)
+        )`,
+        `CREATE TABLE IF NOT EXISTS call_signals (
+          id TEXT PRIMARY KEY,
+          room_id TEXT NOT NULL,
+          sender_peer_id TEXT NOT NULL,
+          type TEXT NOT NULL,
+          payload TEXT NOT NULL DEFAULT '{}',
+          created_at INTEGER NOT NULL
+        )`,
+        `CREATE INDEX IF NOT EXISTS idx_call_signals_room ON call_signals(room_id, created_at ASC)`,
       ];
 
       await env.DB.batch(statements.map((sql) => env.DB.prepare(sql)));
@@ -302,6 +325,12 @@ export default {
 
       // Auto-create D1 tables & indexes once per isolate if not yet initialized
       await ensureSchema(env);
+
+      // 1-on-1 P2P Call Signaling (D1-backed)
+      if (url.pathname.startsWith('/api/call/room/')) {
+        const callRes = await handleCallSignalRoute(request, url, env, corsHeaders);
+        if (callRes) return callRes;
+      }
 
       // Per-Post Open Graph Share Card: GET /p/<postId>
       if (request.method === 'GET' && url.pathname.startsWith('/p/')) {
@@ -3415,12 +3444,20 @@ async function handleSendChatMessage(env, currentUser, body, corsHeaders, ctx) {
   ]);
 
   if (ctx && typeof ctx.waitUntil === 'function') {
+    const callMatch = content.match(/#call\/([a-zA-Z0-9_-]+)/);
+    const pushTitle = callMatch ? `${currentUser.name} is calling you` : `${currentUser.name} sent a message`;
+    const pushBody = callMatch
+      ? 'Tap to join the 1-on-1 P2P video call on Orbit.'
+      : sharedPostId && !content
+      ? 'Shared a post with you on Orbit.'
+      : content.slice(0, 120);
+    const pushUrl = callMatch ? `/#call/${callMatch[1]}` : `/#chat/${currentUser.handle}`;
     ctx.waitUntil(
       sendPushToUsers(env, [partner.id], {
-        title: `${currentUser.name} sent a message`,
-        body: sharedPostId && !content ? 'Shared a post with you on Orbit.' : content.slice(0, 120),
-        url: `/#chat/${currentUser.handle}`,
-        tag: `chat-${currentUser.handle}`,
+        title: pushTitle,
+        body: pushBody,
+        url: pushUrl,
+        tag: callMatch ? `call-${callMatch[1]}` : `chat-${currentUser.handle}`,
       })
     );
   }

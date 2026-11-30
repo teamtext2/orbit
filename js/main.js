@@ -94,6 +94,7 @@
     profileHandle: null,
     activePostId: null,
     postDetailLoading: false,
+    callRoomId: null,
     openRepostMenuPostId: null,
     quotingPost: null,
     searchQuery: '',
@@ -1021,6 +1022,11 @@
       state.viewScroll[prevKey] = getWindowScrollTop();
     }
 
+    // Clean up active P2P call if navigating away from call view
+    if (prevView === 'call' && view !== 'call') {
+      leaveCallRoom(false);
+    }
+
     state.view = view;
     if (opts.profileHandle !== undefined) state.profileHandle = opts.profileHandle;
     if (opts.postId !== undefined) state.activePostId = opts.postId;
@@ -1028,12 +1034,14 @@
     if (opts.followTargetHandle !== undefined) state.followTargetHandle = opts.followTargetHandle;
     if (opts.chatHandle !== undefined) state.chatActiveHandle = opts.chatHandle;
     else if (view === 'chat' && !opts.keepChatHandle) state.chatActiveHandle = null;
+    if (opts.callRoomId !== undefined) state.callRoomId = opts.callRoomId;
 
     // Update URL hash without reload (skip pushState when triggered by popstate/hashchange)
     let hash = `#${view}`;
     if (view === 'profile' && state.profileHandle) hash = `#profile/${state.profileHandle}`;
     if (view === 'post' && state.activePostId) hash = `#post/${state.activePostId}`;
     if (view === 'chat' && state.chatActiveHandle) hash = `#chat/${state.chatActiveHandle}`;
+    if (view === 'call' && state.callRoomId) hash = `#call/${state.callRoomId}`;
     if (view === 'notifications') {
       markNotificationsReadAndUpdateBadges();
     }
@@ -1085,6 +1093,9 @@
       } else {
         loadChatThreads();
       }
+    }
+    if (view === 'call' && state.callRoomId) {
+      startCallRoom(state.callRoomId);
     }
     if (view === 'profile') {
       const targetHandle = state.profileHandle || (state.user ? state.user.handle : null);
@@ -1419,6 +1430,10 @@
     }
     if (hash.startsWith('post/')) {
       return navigate('post', { postId: hash.slice('post/'.length), fromHistory });
+    }
+    if (hash.startsWith('call/')) {
+      const rid = hash.slice('call/'.length).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
+      if (rid) return navigate('call', { callRoomId: rid, fromHistory });
     }
     navigate('feed', { fromHistory });
   }
@@ -2447,6 +2462,9 @@
                   </div>
                 </div>
               </div>
+              <button type="button" class="icon-btn" id="chatStartCallBtn" title="Video Call (P2P)" aria-label="Start 1-on-1 Video Call">
+                ${ICONS.video}
+              </button>
             </div>
           </header>
 
@@ -2481,11 +2499,27 @@
                             : ` <span class="chat-msg-status" title="Đã gửi">✓</span>`;
                         }
                       }
+                      const callLinkMatch = m.content ? String(m.content).match(/#call\/([a-zA-Z0-9_-]+)/) : null;
+                      const callRoomId = callLinkMatch ? callLinkMatch[1] : '';
+                      const bubbleHtml = callRoomId
+                        ? `<div class="call-invite-card">
+                            <div class="call-invite-head">
+                              <span class="call-invite-icon">${ICONS.video}</span>
+                              <div class="call-invite-meta">
+                                <strong>Cuộc gọi Video P2P</strong>
+                                <span>Phòng riêng 2 người</span>
+                              </div>
+                            </div>
+                            <button type="button" class="btn-primary btn-sm" data-join-call="${escapeHtml(callRoomId)}">Tham gia cuộc gọi</button>
+                          </div>`
+                        : m.content
+                        ? `<div class="chat-bubble">${formatPostText(m.content)}</div>`
+                        : '';
                       return `
                 <div class="chat-msg-row ${m.is_mine ? 'is-mine' : 'is-theirs'}">
                   <div class="chat-bubble-row">
                     <div class="chat-bubble-wrap" data-chat-dbl-like="${escapeHtml(m.id)}">
-                      ${m.content ? `<div class="chat-bubble">${formatPostText(m.content)}</div>` : ''}
+                      ${bubbleHtml}
                       ${
                         m.shared_post || m.shared_post_id
                           ? `<div class="chat-shared-post-wrap">${renderQuotedPostCard(m.shared_post, m.shared_post_id, false)}</div>`
@@ -2557,6 +2591,14 @@
       });
       document.getElementById('chatBackToThreadsBtn')?.addEventListener('click', () => {
         navigate('chat', { chatHandle: null });
+      });
+
+      document.getElementById('chatStartCallBtn')?.addEventListener('click', async () => {
+        if (!requireAuth()) return;
+        const roomId = `c-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+        const callUrl = `${window.location.origin}/#call/${roomId}`;
+        await sendChatMessage(p.handle, `📹 Video Call: ${callUrl}`, '');
+        navigate('call', { callRoomId: roomId });
       });
 
       const form = document.getElementById('chatMessageForm');
@@ -3759,7 +3801,476 @@
       case 'post':
         renderPostDetailView();
         break;
+      case 'call':
+        renderCallView();
+        break;
     }
+  }
+
+  // --- 1-on-1 P2P Video Call (WebRTC + Durable Object WebSocket Ping/Pong) ---
+  const CALL_ICE_SERVERS = [
+    { urls: 'stun:stun.cloudflare.com:3478' },
+    { urls: 'stun:stun.l.google.com:19302' },
+    { urls: 'stun:stun1.l.google.com:19302' },
+  ];
+
+  const callState = {
+    roomId: null,
+    peerId: null,
+    pollTimer: null,
+    pollBusy: false,
+    lastSignalTs: 0,
+    offerSent: false,
+    pc: null,
+    localStream: null,
+    remoteStream: null,
+    durationTimer: null,
+    connectedAt: 0,
+    status: 'Đang kết nối...',
+    peerName: '',
+    isConnected: false,
+    micMuted: false,
+    camOff: false,
+    facingMode: 'user',
+    pendingCandidates: [],
+    role: 'caller',
+  };
+
+  function formatCallDuration(sec) {
+    const m = String(Math.floor(sec / 60)).padStart(2, '0');
+    const s = String(sec % 60).padStart(2, '0');
+    return `${m}:${s}`;
+  }
+
+  function updateCallStatusUI() {
+    const statusTextEl = document.getElementById('callStatusText');
+    const dotEl = document.getElementById('callStatusDot');
+    const placeholderEl = document.getElementById('callPlaceholder');
+    if (dotEl) dotEl.classList.toggle('is-connected', callState.isConnected);
+    if (statusTextEl) {
+      if (callState.isConnected && callState.connectedAt) {
+        const sec = Math.max(0, Math.floor((Date.now() - callState.connectedAt) / 1000));
+        statusTextEl.textContent = `${callState.peerName || 'Đã kết nối'} · ${formatCallDuration(sec)}`;
+      } else {
+        statusTextEl.textContent = callState.status;
+      }
+    }
+    if (placeholderEl) {
+      placeholderEl.hidden = callState.isConnected;
+      const pTitle = placeholderEl.querySelector('h3');
+      const pSub = placeholderEl.querySelector('p');
+      if (pTitle) pTitle.textContent = callState.peerName || 'Phòng gọi Video P2P';
+      if (pSub) pSub.textContent = callState.status;
+    }
+  }
+
+  function attachCallStreams() {
+    const localVideo = document.getElementById('callLocalVideo');
+    const remoteVideo = document.getElementById('callRemoteVideo');
+    if (localVideo && callState.localStream && localVideo.srcObject !== callState.localStream) {
+      localVideo.srcObject = callState.localStream;
+    }
+    if (remoteVideo && callState.remoteStream && remoteVideo.srcObject !== callState.remoteStream) {
+      remoteVideo.srcObject = callState.remoteStream;
+    }
+  }
+
+  function createCallPeerConnection() {
+    if (callState.pc) {
+      try { callState.pc.close(); } catch { /* ignore */ }
+    }
+    const pc = new RTCPeerConnection({ iceServers: CALL_ICE_SERVERS });
+    callState.pc = pc;
+    callState.remoteStream = new MediaStream();
+
+    if (callState.localStream) {
+      callState.localStream.getTracks().forEach((track) => {
+        pc.addTrack(track, callState.localStream);
+      });
+    }
+
+    pc.ontrack = (event) => {
+      if (event.streams && event.streams[0]) {
+        callState.remoteStream = event.streams[0];
+      } else if (event.track) {
+        callState.remoteStream.addTrack(event.track);
+      }
+      callState.isConnected = true;
+      if (!callState.connectedAt) {
+        callState.connectedAt = Date.now();
+        clearInterval(callState.durationTimer);
+        callState.durationTimer = setInterval(updateCallStatusUI, 1000);
+      }
+      attachCallStreams();
+      updateCallStatusUI();
+    };
+
+    pc.onicecandidate = (event) => {
+      if (event.candidate && callState.roomId && callState.peerId) {
+        apiFetch(`/api/call/room/${encodeURIComponent(callState.roomId)}/signal`, {
+          method: 'POST',
+          silent: true,
+          body: JSON.stringify({
+            peer_id: callState.peerId,
+            type: 'ice',
+            payload: event.candidate,
+          }),
+        }).catch(() => null);
+      }
+    };
+
+    pc.oniceconnectionstatechange = () => {
+      const s = pc.iceConnectionState;
+      if (s === 'connected' || s === 'completed') {
+        callState.isConnected = true;
+        if (!callState.connectedAt) {
+          callState.connectedAt = Date.now();
+          clearInterval(callState.durationTimer);
+          callState.durationTimer = setInterval(updateCallStatusUI, 1000);
+        }
+        updateCallStatusUI();
+      } else if (s === 'disconnected' || s === 'failed') {
+        callState.status = 'Đang kết nối lại...';
+        updateCallStatusUI();
+        if (typeof pc.restartIce === 'function') {
+          try { pc.restartIce(); } catch { /* ignore */ }
+        }
+      }
+    };
+
+    return pc;
+  }
+
+  async function flushPendingIceCandidates() {
+    if (!callState.pc || !callState.pc.remoteDescription) return;
+    while (callState.pendingCandidates.length) {
+      const c = callState.pendingCandidates.shift();
+      try {
+        await callState.pc.addIceCandidate(new RTCIceCandidate(c));
+      } catch {
+        // Ignore stale candidate
+      }
+    }
+  }
+
+  async function sendCallSignal(type, payload = {}) {
+    if (!callState.roomId || !callState.peerId) return;
+    await apiFetch(`/api/call/room/${encodeURIComponent(callState.roomId)}/signal`, {
+      method: 'POST',
+      silent: true,
+      body: JSON.stringify({
+        peer_id: callState.peerId,
+        type,
+        payload,
+      }),
+    });
+  }
+
+  function scheduleCallPoll() {
+    clearTimeout(callState.pollTimer);
+    if (!callState.roomId || state.view !== 'call') return;
+    const delay = callState.isConnected ? 3500 : 900;
+    callState.pollTimer = setTimeout(pollCallSignalsOnce, delay);
+  }
+
+  async function pollCallSignalsOnce() {
+    if (!callState.roomId || !callState.peerId || state.view !== 'call' || callState.pollBusy) {
+      scheduleCallPoll();
+      return;
+    }
+    callState.pollBusy = true;
+    try {
+      const roomId = callState.roomId;
+      const res = await apiFetch(
+        `/api/call/room/${encodeURIComponent(roomId)}/poll?peer_id=${encodeURIComponent(callState.peerId)}&since=${callState.lastSignalTs}`,
+        { silent: true }
+      );
+      if (callState.roomId !== roomId || state.view !== 'call') return;
+
+      if (res.other_peer) {
+        callState.peerName = res.other_peer.name || res.other_peer.handle || callState.peerName;
+        if (callState.role === 'caller' && !callState.offerSent) {
+          callState.offerSent = true;
+          callState.status = 'Đang kết nối P2P...';
+          updateCallStatusUI();
+          const pc = createCallPeerConnection();
+          const offer = await pc.createOffer();
+          await pc.setLocalDescription(offer);
+          await sendCallSignal('offer', { sdp: pc.localDescription });
+        }
+      }
+
+      const signals = Array.isArray(res.signals) ? res.signals : [];
+      for (const sig of signals) {
+        if (sig.created_at > callState.lastSignalTs) {
+          callState.lastSignalTs = sig.created_at;
+        }
+        if (sig.type === 'offer' && sig.payload && sig.payload.sdp) {
+          callState.status = 'Đang kết nối P2P...';
+          updateCallStatusUI();
+          const pc = createCallPeerConnection();
+          await pc.setRemoteDescription(new RTCSessionDescription(sig.payload.sdp));
+          await flushPendingIceCandidates();
+          const answer = await pc.createAnswer();
+          await pc.setLocalDescription(answer);
+          await sendCallSignal('answer', { sdp: pc.localDescription });
+        } else if (sig.type === 'answer' && sig.payload && sig.payload.sdp && callState.pc) {
+          await callState.pc.setRemoteDescription(new RTCSessionDescription(sig.payload.sdp));
+          await flushPendingIceCandidates();
+        } else if (sig.type === 'ice' && sig.payload) {
+          if (callState.pc && callState.pc.remoteDescription) {
+            try {
+              await callState.pc.addIceCandidate(new RTCIceCandidate(sig.payload));
+            } catch { /* ignore */ }
+          } else {
+            callState.pendingCandidates.push(sig.payload);
+          }
+        } else if (sig.type === 'hangup') {
+          showToast('Cuộc gọi đã kết thúc.');
+          leaveCallRoom(true);
+          return;
+        }
+      }
+    } catch {
+      // Retry on next poll tick
+    } finally {
+      callState.pollBusy = false;
+      scheduleCallPoll();
+    }
+  }
+
+  async function startCallRoom(roomId) {
+    if (!roomId) return;
+    if (callState.roomId === roomId && callState.localStream) {
+      renderCallView();
+      return;
+    }
+    leaveCallRoom(false);
+    callState.roomId = roomId;
+    callState.peerId = typeof crypto !== 'undefined' && crypto.randomUUID
+      ? crypto.randomUUID()
+      : `p-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    callState.lastSignalTs = 0;
+    callState.offerSent = false;
+    callState.status = 'Đang xin quyền Camera & Mic...';
+    callState.isConnected = false;
+    callState.connectedAt = 0;
+    callState.peerName = '';
+    callState.micMuted = false;
+    callState.camOff = false;
+    callState.pendingCandidates = [];
+    renderCallView();
+
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      callState.status = 'Trình duyệt không hỗ trợ gọi Video P2P.';
+      updateCallStatusUI();
+      return;
+    }
+
+    try {
+      callState.localStream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: callState.facingMode },
+        audio: true,
+      });
+    } catch {
+      try {
+        callState.localStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        callState.camOff = true;
+      } catch {
+        callState.status = 'Không thể truy cập Camera hoặc Micro.';
+        updateCallStatusUI();
+        return;
+      }
+    }
+
+    if (state.view !== 'call' || callState.roomId !== roomId) {
+      leaveCallRoom(false);
+      return;
+    }
+
+    attachCallStreams();
+    callState.status = 'Đang vào phòng gọi...';
+    updateCallStatusUI();
+
+    try {
+      const joinRes = await apiFetch(`/api/call/room/${encodeURIComponent(roomId)}/join`, {
+        method: 'POST',
+        silent: true,
+        body: JSON.stringify({
+          peer_id: callState.peerId,
+          handle: state.user ? state.user.handle : 'guest',
+          name: state.user ? state.user.name : 'Guest',
+        }),
+      });
+      if (joinRes.full) {
+        showToast('Phòng gọi đã đủ 2 người.');
+        leaveCallRoom(true);
+        return;
+      }
+      callState.role = joinRes.role || 'caller';
+      callState.lastSignalTs = Math.max(0, Number(joinRes.server_ts || Date.now()) - 15000);
+      if (joinRes.other_peer) {
+        callState.peerName = joinRes.other_peer.name || joinRes.other_peer.handle || '';
+        callState.status = 'Đang kết nối P2P...';
+        if (callState.role === 'caller' && !callState.offerSent) {
+          callState.offerSent = true;
+          const pc = createCallPeerConnection();
+          const offer = await pc.createOffer();
+          await pc.setLocalDescription(offer);
+          await sendCallSignal('offer', { sdp: pc.localDescription });
+        }
+      } else {
+        callState.status = 'Đang chờ người kia tham gia...';
+      }
+      updateCallStatusUI();
+      scheduleCallPoll();
+    } catch (err) {
+      showToast(err.message || 'Không thể tham gia phòng gọi.');
+      leaveCallRoom(true);
+    }
+  }
+
+  function leaveCallRoom(navigateBack = true) {
+    clearTimeout(callState.pollTimer);
+    clearInterval(callState.durationTimer);
+    const prevRoomId = callState.roomId;
+    const prevPeerId = callState.peerId;
+    if (prevRoomId && prevPeerId) {
+      fetch(`${CONFIG.WORKER_URL}/api/call/room/${encodeURIComponent(prevRoomId)}/signal`, {
+        method: 'POST',
+        keepalive: true,
+        headers: {
+          'Content-Type': 'application/json',
+          ...(state.token ? { Authorization: `Bearer ${state.token}` } : {}),
+        },
+        body: JSON.stringify({ peer_id: prevPeerId, type: 'hangup', payload: {} }),
+      }).catch(() => null);
+    }
+    if (callState.pc) {
+      try { callState.pc.close(); } catch { /* ignore */ }
+      callState.pc = null;
+    }
+    if (callState.localStream) {
+      callState.localStream.getTracks().forEach((t) => {
+        try { t.stop(); } catch { /* ignore */ }
+      });
+      callState.localStream = null;
+    }
+    callState.remoteStream = null;
+    callState.roomId = null;
+    callState.peerId = null;
+    callState.offerSent = false;
+    callState.pollBusy = false;
+    callState.isConnected = false;
+    callState.connectedAt = 0;
+    callState.pendingCandidates = [];
+    if (navigateBack && state.view === 'call') {
+      goBackInApp('chat');
+    }
+  }
+
+  function toggleCallMic() {
+    if (!callState.localStream) return;
+    callState.micMuted = !callState.micMuted;
+    callState.localStream.getAudioTracks().forEach((t) => {
+      t.enabled = !callState.micMuted;
+    });
+    document.getElementById('callMicBtn')?.classList.toggle('is-off', callState.micMuted);
+  }
+
+  function toggleCallCamera() {
+    if (!callState.localStream) return;
+    callState.camOff = !callState.camOff;
+    callState.localStream.getVideoTracks().forEach((t) => {
+      t.enabled = !callState.camOff;
+    });
+    document.getElementById('callCamBtn')?.classList.toggle('is-off', callState.camOff);
+  }
+
+  async function switchCallCamera() {
+    if (!callState.localStream || !navigator.mediaDevices) return;
+    const nextFacing = callState.facingMode === 'user' ? 'environment' : 'user';
+    try {
+      const nextStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: nextFacing } });
+      const newTrack = nextStream.getVideoTracks()[0];
+      if (!newTrack) return;
+      const oldTrack = callState.localStream.getVideoTracks()[0];
+      if (oldTrack) {
+        callState.localStream.removeTrack(oldTrack);
+        oldTrack.stop();
+      }
+      callState.localStream.addTrack(newTrack);
+      newTrack.enabled = !callState.camOff;
+      if (callState.pc) {
+        const sender = callState.pc.getSenders().find((s) => s.track && s.track.kind === 'video');
+        if (sender) await sender.replaceTrack(newTrack);
+      }
+      callState.facingMode = nextFacing;
+      document.getElementById('callLocalPip')?.classList.toggle('is-mirrored', nextFacing === 'user');
+      attachCallStreams();
+    } catch {
+      showToast('Không thể chuyển camera.');
+    }
+  }
+
+  function renderCallView() {
+    const el = document.getElementById('view-call');
+    if (!el) return;
+    const roomId = state.callRoomId || callState.roomId || '';
+    const callUrl = `${window.location.origin}/#call/${roomId}`;
+
+    el.innerHTML = `
+      <div class="call-room">
+        <video class="call-remote-video" id="callRemoteVideo" autoplay playsinline></video>
+        <div class="call-placeholder" id="callPlaceholder" ${callState.isConnected ? 'hidden' : ''}>
+          <div class="call-placeholder-pulse">${ICONS.video}</div>
+          <h3>${escapeHtml(callState.peerName || 'Phòng gọi Video P2P')}</h3>
+          <p>${escapeHtml(callState.status)}</p>
+        </div>
+
+        <div class="call-topbar">
+          <div class="call-status-pill">
+            <span class="call-status-dot ${callState.isConnected ? 'is-connected' : ''}" id="callStatusDot"></span>
+            <span id="callStatusText">${escapeHtml(callState.status)}</span>
+          </div>
+          <button type="button" class="call-copy-btn" id="callCopyLinkBtn">
+            ${ICONS.copy}
+            <span>Copy link</span>
+          </button>
+        </div>
+
+        <div class="call-local-pip ${callState.facingMode === 'user' ? 'is-mirrored' : ''}" id="callLocalPip">
+          <video id="callLocalVideo" autoplay playsinline muted></video>
+        </div>
+
+        <div class="call-controls-dock">
+          <button type="button" class="call-ctrl-btn ${callState.micMuted ? 'is-off' : ''}" id="callMicBtn" aria-label="Mute mic" title="Tắt/Bật Mic">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/></svg>
+          </button>
+          <button type="button" class="call-ctrl-btn ${callState.camOff ? 'is-off' : ''}" id="callCamBtn" aria-label="Toggle camera" title="Tắt/Bật Camera">
+            ${ICONS.video}
+          </button>
+          <button type="button" class="call-ctrl-btn" id="callSwitchCamBtn" aria-label="Switch camera" title="Đổi camera">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 19H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h5l2-2h4l2 2h3a2 2 0 0 1 2 2v4"/><path d="m17 17 2 2 2-2"/><path d="M19 19v-6"/><path d="m15 15-2-2-2 2"/><path d="M13 13v6"/></svg>
+          </button>
+          <button type="button" class="call-ctrl-btn is-end" id="callEndBtn" aria-label="End call" title="Kết thúc cuộc gọi">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.68 13.31a16 16 0 0 0 3.41 2.6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7 2 2 0 0 1 1.72 2v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.42 19.42 0 0 1-3.33-2.67m-2.67-3.34a19.79 19.79 0 0 1-3.07-8.63A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91"/><line x1="22" y1="2" x2="2" y2="22"/></svg>
+          </button>
+        </div>
+      </div>
+    `;
+
+    attachCallStreams();
+    updateCallStatusUI();
+
+    document.getElementById('callCopyLinkBtn')?.addEventListener('click', async () => {
+      await copyToClipboard(callUrl);
+      showToast('Đã sao chép link phòng gọi!');
+    });
+    document.getElementById('callMicBtn')?.addEventListener('click', toggleCallMic);
+    document.getElementById('callCamBtn')?.addEventListener('click', toggleCallCamera);
+    document.getElementById('callSwitchCamBtn')?.addEventListener('click', switchCallCamera);
+    document.getElementById('callEndBtn')?.addEventListener('click', () => leaveCallRoom(true));
   }
 
   function renderAll() {
@@ -5065,6 +5576,15 @@
         e.stopPropagation();
         const ch = openChatEl.getAttribute('data-open-chat');
         if (ch) navigate('chat', { chatHandle: ch });
+        return;
+      }
+
+      const joinCallEl = e.target.closest('[data-join-call]');
+      if (joinCallEl) {
+        e.stopPropagation();
+        if (!requireAuth()) return;
+        const rid = joinCallEl.getAttribute('data-join-call');
+        if (rid) navigate('call', { callRoomId: rid });
       }
     });
 
