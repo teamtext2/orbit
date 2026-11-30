@@ -90,10 +90,11 @@
   }
   </script>
 
-  <link rel="stylesheet" href="css/main.css?v=38" />
+  <link rel="stylesheet" href="css/main.css?v=39" />
 </head>
 
 <body>
+  <div id="orbitTopLoader" class="orbit-top-loader" aria-hidden="true"></div>
   <div id="orbit-app" class="orbit-shell">
     <!-- Desktop Left Navigation Rail -->
     <aside class="desktop-sidebar" aria-label="Main navigation">
@@ -335,10 +336,10 @@
   <!-- Toast Notification -->
   <div class="orbit-toast" id="orbitToast" role="status" aria-live="polite" hidden></div>
 
-  <script src="js/main.js?v=38"></script>
+  <script src="js/main.js?v=39"></script>
   <script>
     (function () {
-      const APP_BUILD = '20261130-v38';
+      const APP_BUILD = '20261130-v39';
       const prevBuild = localStorage.getItem('orbit_app_build');
       const isNewBuild = prevBuild !== APP_BUILD;
 
@@ -359,7 +360,7 @@
 
         window.addEventListener('load', () => {
           navigator.serviceWorker
-            .register('/sw.js?v=38', { scope: '/', updateViaCache: 'none' })
+            .register('/sw.js?v=39', { scope: '/', updateViaCache: 'none' })
             .then((reg) => {
               reg.update().catch(() => { });
               if (reg.waiting) {

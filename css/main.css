@@ -52,6 +52,30 @@ body {
   scrollbar-gutter: stable;
 }
 
+.orbit-top-loader {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 0%;
+  height: 3px;
+  z-index: 9999;
+  pointer-events: none;
+  opacity: 0;
+  background: linear-gradient(90deg, #fc8424 0%, #ffa357 60%, #fc8424 100%);
+  box-shadow: 0 0 10px rgba(252, 132, 36, 0.55);
+  transition: width 0.28s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.22s ease;
+}
+
+.orbit-top-loader.is-loading {
+  opacity: 1;
+}
+
+.orbit-top-loader.is-done {
+  width: 100% !important;
+  opacity: 0;
+  transition: width 0.16s ease, opacity 0.25s ease 0.12s;
+}
+
 button,
 input,
 textarea,

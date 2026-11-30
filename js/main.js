@@ -82,6 +82,7 @@
     followLoading: false,
     profileHandle: null,
     activePostId: null,
+    postDetailLoading: false,
     openRepostMenuPostId: null,
     quotingPost: null,
     searchQuery: '',
@@ -196,8 +197,57 @@
     return false;
   }
 
+  // --- Top Progress Loader ---
+  let topLoaderCount = 0;
+  let topLoaderTimer = null;
+  let topLoaderPulseTimer = null;
+
+  function startTopLoader() {
+    topLoaderCount += 1;
+    const bar = document.getElementById('orbitTopLoader');
+    if (!bar) return;
+    clearTimeout(topLoaderTimer);
+    bar.classList.remove('is-done');
+    bar.classList.add('is-loading');
+    if (topLoaderCount === 1) {
+      bar.style.width = '28%';
+      requestAnimationFrame(() => {
+        if (topLoaderCount > 0) bar.style.width = '74%';
+      });
+      topLoaderTimer = setTimeout(() => {
+        if (topLoaderCount > 0) bar.style.width = '88%';
+      }, 450);
+    }
+  }
+
+  function doneTopLoader() {
+    topLoaderCount = Math.max(0, topLoaderCount - 1);
+    if (topLoaderCount > 0) return;
+    const bar = document.getElementById('orbitTopLoader');
+    if (!bar) return;
+    clearTimeout(topLoaderTimer);
+    bar.classList.remove('is-loading');
+    bar.classList.add('is-done');
+    setTimeout(() => {
+      if (topLoaderCount === 0) {
+        bar.classList.remove('is-done');
+        bar.style.width = '0%';
+      }
+    }, 360);
+  }
+
+  function pulseTopLoader(durationMs = 320) {
+    startTopLoader();
+    clearTimeout(topLoaderPulseTimer);
+    topLoaderPulseTimer = setTimeout(() => {
+      doneTopLoader();
+    }, durationMs);
+  }
+
   // --- API Client (Cloudflare Worker) ---
   async function apiFetch(path, options = {}) {
+    const silent = Boolean(options.silent);
+    if (!silent) startTopLoader();
     const headers = new Headers(options.headers || {});
     if (state.token) {
       headers.set('Authorization', `Bearer ${state.token}`);
@@ -229,6 +279,7 @@
       throw err;
     } finally {
       if (timerId) clearTimeout(timerId);
+      if (!silent) doneTopLoader();
     }
   }
 
@@ -440,7 +491,8 @@
         ? `&post_id=${encodeURIComponent(state.activePostId)}`
         : '';
       const data = await apiFetch(
-        `/api/realtime?since=${state.lastRealtimeTs}&tab=${encodeURIComponent(state.feedTab)}${postParam}`
+        `/api/realtime?since=${state.lastRealtimeTs}&tab=${encodeURIComponent(state.feedTab)}${postParam}`,
+        { silent: true }
       );
       if (data.server_ts) {
         state.lastRealtimeTs = data.server_ts;
@@ -866,6 +918,9 @@
     const prevView = state.view;
     const prevKey = getScrollKey(prevView);
     const isSameView = prevView === view;
+    if (!opts.fromHistory || !isSameView) {
+      pulseTopLoader(240);
+    }
 
     // Save scroll position of the view we are leaving
     if (!isSameView || opts.postId !== undefined || opts.profileHandle !== undefined) {
@@ -1188,6 +1243,11 @@
 
   async function loadPostDetail(postId) {
     if (!postId) return;
+    const hasLocal = state.posts.some((p) => p.id === postId);
+    state.postDetailLoading = !hasLocal;
+    if (!hasLocal && state.view === 'post' && state.activePostId === postId) {
+      renderPostDetailView();
+    }
     try {
       const data = await apiFetch(`/api/posts/${encodeURIComponent(postId)}`);
       state.workerOnline = true;
@@ -1198,12 +1258,14 @@
         } else {
           state.posts.unshift(data.post);
         }
-        if (state.view === 'post' && state.activePostId === postId) {
-          renderPostDetailView();
-        }
       }
     } catch {
       // Keep local post data if fetch fails
+    } finally {
+      state.postDetailLoading = false;
+      if (state.view === 'post' && state.activePostId === postId) {
+        renderPostDetailView();
+      }
     }
   }
 
@@ -2753,7 +2815,11 @@
             </div>
           </div>
         </header>
-        <div class="empty-state"><h3>Post not found</h3></div>
+        ${
+          state.postDetailLoading
+            ? renderPostSkeletons(2, true)
+            : `<div class="empty-state"><h3>Post not found</h3></div>`
+        }
       `;
       return;
     }
@@ -3972,6 +4038,14 @@
   // --- Global Event Delegation (Fast, Zero-leak) ---
   function bindEvents() {
     document.addEventListener('click', async (e) => {
+      const linkEl = e.target.closest('a[href]');
+      if (linkEl) {
+        const href = linkEl.getAttribute('href') || '';
+        if (href && !href.startsWith('#') && !href.startsWith('javascript:')) {
+          pulseTopLoader(420);
+        }
+      }
+
       const backBtn = e.target.closest('[data-nav-back]');
       if (backBtn) {
         const fallback = backBtn.getAttribute('data-nav-back') || 'feed';
