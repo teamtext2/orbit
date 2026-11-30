@@ -327,7 +327,7 @@ export default {
       await ensureSchema(env);
 
       // 1-on-1 P2P Call Signaling (D1-backed)
-      if (url.pathname.startsWith('/api/call/room/')) {
+      if (url.pathname === '/api/call/ice' || url.pathname.startsWith('/api/call/room/')) {
         const callRes = await handleCallSignalRoute(request, url, env, corsHeaders);
         if (callRes) return callRes;
       }

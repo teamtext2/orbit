@@ -3876,6 +3876,7 @@
   const callState = {
     roomId: null,
     peerId: null,
+    iceServers: CALL_ICE_SERVERS,
     pollTimer: null,
     pollBusy: false,
     lastSignalTs: 0,
@@ -3948,7 +3949,7 @@
       try { callState.pc.close(); } catch { /* ignore */ }
     }
     const pc = new RTCPeerConnection({
-      iceServers: CALL_ICE_SERVERS,
+      iceServers: callState.iceServers || CALL_ICE_SERVERS,
       iceCandidatePoolSize: 6,
     });
     callState.pc = pc;
@@ -4198,15 +4199,23 @@
     updateCallStatusUI();
 
     try {
-      const joinRes = await apiFetch(`/api/call/room/${encodeURIComponent(roomId)}/join`, {
-        method: 'POST',
-        silent: true,
-        body: JSON.stringify({
-          peer_id: callState.peerId,
-          handle: state.user ? state.user.handle : 'guest',
-          name: state.user ? state.user.name : 'Guest',
+      const [iceRes, joinRes] = await Promise.all([
+        apiFetch('/api/call/ice', { silent: true }).catch(() => null),
+        apiFetch(`/api/call/room/${encodeURIComponent(roomId)}/join`, {
+          method: 'POST',
+          silent: true,
+          body: JSON.stringify({
+            peer_id: callState.peerId,
+            handle: state.user ? state.user.handle : 'guest',
+            name: state.user ? state.user.name : 'Guest',
+          }),
         }),
-      });
+      ]);
+      if (iceRes && Array.isArray(iceRes.iceServers) && iceRes.iceServers.length && iceRes.provider === 'cloudflare-turn') {
+        callState.iceServers = iceRes.iceServers;
+      } else {
+        callState.iceServers = CALL_ICE_SERVERS;
+      }
       if (joinRes.ended) {
         showToast('Cuộc gọi này đã kết thúc.');
         leaveCallRoom(true);

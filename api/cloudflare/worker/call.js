@@ -18,6 +18,37 @@ function callJson(data, status = 200, corsHeaders = {}) {
 }
 
 export async function handleCallSignalRoute(request, url, env, corsHeaders) {
+  if (url.pathname === '/api/call/ice' && request.method === 'GET') {
+    const fallbackServers = [
+      { urls: 'stun:stun.cloudflare.com:3478' },
+      { urls: 'stun:stun.l.google.com:19302' },
+    ];
+    if (env.CF_TURN_KEY_ID && env.CF_TURN_API_TOKEN) {
+      try {
+        const resp = await fetch(
+          `https://rtc.live.cloudflare.com/v1/turn/keys/${encodeURIComponent(env.CF_TURN_KEY_ID)}/credentials/generate-ice-servers`,
+          {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${env.CF_TURN_API_TOKEN}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({ ttl: 86400 }),
+          }
+        );
+        if (resp.ok) {
+          const data = await resp.json();
+          if (data && Array.isArray(data.iceServers) && data.iceServers.length) {
+            return callJson({ iceServers: data.iceServers, provider: 'cloudflare-turn' }, 200, corsHeaders);
+          }
+        }
+      } catch {
+        // Fallback if Cloudflare TURN API is temporarily unreachable
+      }
+    }
+    return callJson({ iceServers: fallbackServers, provider: 'fallback' }, 200, corsHeaders);
+  }
+
   const match = url.pathname.match(/^\/api\/call\/room\/([^/]+)\/(join|signal|poll)$/);
   if (!match) return null;
 
