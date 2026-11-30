@@ -2538,9 +2538,9 @@
         </button>
       </div>
       <div class="share-platforms">
-        <a class="share-platform-btn" href="https://www.facebook.com/sharer/sharer.php?u=${encodedUrl}" target="_blank" rel="noopener noreferrer">Facebook</a>
-        <a class="share-platform-btn" href="https://twitter.com/intent/tweet?url=${encodedUrl}&text=${encodedText}" target="_blank" rel="noopener noreferrer">X / Twitter</a>
-        <a class="share-platform-btn" href="https://t.me/share/url?url=${encodedUrl}&text=${encodedText}" target="_blank" rel="noopener noreferrer">Telegram</a>
+        <a class="share-platform-btn" href="https://www.facebook.com/sharer/sharer.php?u=${encodedUrl}" target="_blank" rel="nofollow noopener noreferrer">Facebook</a>
+        <a class="share-platform-btn" href="https://twitter.com/intent/tweet?url=${encodedUrl}&text=${encodedText}" target="_blank" rel="nofollow noopener noreferrer">X / Twitter</a>
+        <a class="share-platform-btn" href="https://t.me/share/url?url=${encodedUrl}&text=${encodedText}" target="_blank" rel="nofollow noopener noreferrer">Telegram</a>
       </div>
     `;
 
