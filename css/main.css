@@ -3221,9 +3221,26 @@ video {
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 8px;
+  gap: 6px;
   flex-wrap: nowrap;
   min-width: 0;
+}
+
+.profile-actions-row #followNotifyBtn,
+.profile-actions-row #shareProfileBtn,
+.profile-actions-row #messageProfileBtn {
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border-radius: 50%;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.profile-actions-row #followNotifyBtn span,
+.profile-actions-row #shareProfileBtn span,
+.profile-actions-row #messageProfileBtn span {
+  display: none;
 }
 
 .share-modal-header {
@@ -3606,6 +3623,8 @@ video {
 }
 
 .chat-room .view-topbar {
+  position: relative;
+  top: auto;
   flex-shrink: 0;
 }
 
@@ -3832,6 +3851,10 @@ video {
     display: none !important;
   }
 
+  body.is-chat-room {
+    overflow: hidden;
+  }
+
   body.is-chat-room .mobile-bottom-nav,
   body.is-chat-room .floating-compose-fab {
     display: none !important;
@@ -3839,6 +3862,17 @@ video {
 
   body.is-chat-room .orbit-main {
     padding-bottom: 0 !important;
+  }
+
+  body.is-chat-room .chat-room {
+    position: fixed;
+    left: 0;
+    right: 0;
+    top: var(--chat-top, 0px);
+    height: var(--chat-vh, 100dvh);
+    max-width: 600px;
+    margin: 0 auto;
+    z-index: 45;
   }
 
   .chat-composer-bar input,

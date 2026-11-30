@@ -2180,6 +2180,14 @@
   }
 
   // --- Direct Chat (Text + Shared Posts) ---
+  function syncChatViewport() {
+    const vv = window.visualViewport;
+    const h = vv ? vv.height : window.innerHeight;
+    const top = vv ? vv.offsetTop : 0;
+    document.documentElement.style.setProperty('--chat-vh', `${Math.round(h)}px`);
+    document.documentElement.style.setProperty('--chat-top', `${Math.round(top)}px`);
+  }
+
   function scrollChatToBottom() {
     requestAnimationFrame(() => {
       const list = document.getElementById('chatMessagesList');
@@ -2364,6 +2372,7 @@
         </div>
       `;
 
+      syncChatViewport();
       document.getElementById('chatBackToThreadsBtn')?.addEventListener('click', () => {
         navigate('chat', { chatHandle: null });
       });
@@ -5055,6 +5064,24 @@
         state.feedLoading = true;
         renderActiveView();
         syncWithWorker();
+      }
+    });
+    if (window.visualViewport) {
+      window.visualViewport.addEventListener('resize', () => {
+        if (state.view === 'chat' && state.chatActiveHandle) {
+          syncChatViewport();
+          scrollChatToBottom();
+        }
+      });
+      window.visualViewport.addEventListener('scroll', () => {
+        if (state.view === 'chat' && state.chatActiveHandle) {
+          syncChatViewport();
+        }
+      });
+    }
+    window.addEventListener('resize', () => {
+      if (state.view === 'chat' && state.chatActiveHandle) {
+        syncChatViewport();
       }
     });
     if ('serviceWorker' in navigator) {
