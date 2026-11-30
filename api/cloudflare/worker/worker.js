@@ -12,7 +12,7 @@
 import { handleCallSignalRoute } from './call.js';
 
 let schemaReadyPromise = null;
-const SCHEMA_VERSION = '20261201-call-d1-v1';
+const SCHEMA_VERSION = '20261201-chat-v5';
 const DEFAULT_AVATAR_URL = 'https://orbit.spac2.com/media/default-avatar.svg';
 
 async function ensureSchema(env) {
@@ -39,6 +39,7 @@ async function ensureSchema(env) {
           following_count INTEGER NOT NULL DEFAULT 0,
           posts_count INTEGER NOT NULL DEFAULT 0,
           is_verified INTEGER NOT NULL DEFAULT 0,
+          last_active_at INTEGER NOT NULL DEFAULT 0,
           created_at INTEGER NOT NULL,
           updated_at INTEGER NOT NULL
         )`,
@@ -279,6 +280,7 @@ async function ensureSchema(env) {
         `ALTER TABLE posts ADD COLUMN quote_post_id TEXT NOT NULL DEFAULT ''`,
         `ALTER TABLE posts ADD COLUMN highlight_notified INTEGER NOT NULL DEFAULT 0`,
         `ALTER TABLE users ADD COLUMN is_verified INTEGER NOT NULL DEFAULT 0`,
+        `ALTER TABLE users ADD COLUMN last_active_at INTEGER NOT NULL DEFAULT 0`,
         `ALTER TABLE follows ADD COLUMN notify_mode TEXT NOT NULL DEFAULT 'all'`,
         `ALTER TABLE chat_messages ADD COLUMN is_delivered INTEGER NOT NULL DEFAULT 0`,
         `ALTER TABLE chat_messages ADD COLUMN liked_by_ids TEXT NOT NULL DEFAULT ''`,
@@ -491,6 +493,10 @@ export default {
         const limit = Math.min(30, Math.max(1, Number(url.searchParams.get('limit') || 20)));
         const before = Math.max(0, Number(url.searchParams.get('before') || 0));
         return await handleGetChatMessages(env, currentUser, decodeURIComponent(chatUserMatch[1]), limit, before, corsHeaders);
+      }
+      if (chatUserMatch && request.method === 'DELETE') {
+        if (!currentUser) return json({ error: 'Unauthorized' }, 401, corsHeaders);
+        return await handleDeleteChatMessage(env, currentUser, decodeURIComponent(chatUserMatch[1]), corsHeaders);
       }
 
       // User Profile & Social Graph
@@ -1405,9 +1411,12 @@ async function handleRealtimeSync(env, currentUser, since, postId, tab, corsHead
   if (currentUser) {
     try {
       const nowMs = Date.now();
-      await env.DB.prepare(
-        `UPDATE chat_messages SET is_delivered = 1, delivered_at = ? WHERE receiver_id = ? AND is_delivered = 0`
-      ).bind(nowMs, currentUser.id).run();
+      await env.DB.batch([
+        env.DB.prepare(`UPDATE users SET last_active_at = ? WHERE id = ?`).bind(nowMs, currentUser.id),
+        env.DB.prepare(
+          `UPDATE chat_messages SET is_delivered = 1, delivered_at = ? WHERE receiver_id = ? AND is_delivered = 0`
+        ).bind(nowMs, currentUser.id),
+      ]);
 
       const chatQueries = [
         env.DB.prepare(
@@ -2763,9 +2772,15 @@ async function sendPushToUsers(env, userIds, payloadObj) {
   if (!userIds || !userIds.length) return;
   const uniqueIds = Array.from(new Set(userIds)).slice(0, 200);
   const placeholders = uniqueIds.map(() => '?').join(',');
+  const onlineCutoff = Date.now() - 15000;
   const subsRes = await env.DB.prepare(
-    `SELECT id, endpoint, p256dh, auth FROM push_subscriptions WHERE user_id IN (${placeholders}) ORDER BY updated_at DESC`
-  ).bind(...uniqueIds).all();
+    `SELECT ps.id, ps.endpoint, ps.p256dh, ps.auth
+     FROM push_subscriptions ps
+     JOIN users u ON u.id = ps.user_id
+     WHERE ps.user_id IN (${placeholders})
+       AND COALESCE(u.last_active_at, 0) < ?
+     ORDER BY ps.updated_at DESC`
+  ).bind(...uniqueIds, onlineCutoff).all();
 
   const subs = subsRes.results || [];
   if (!subs.length) return;
@@ -3515,4 +3530,15 @@ async function handleToggleChatMessageLike(env, currentUser, messageId, corsHead
   ).bind(ids.length ? JSON.stringify(ids) : '', messageId).run();
 
   return json({ id: messageId, likes_count: ids.length, liked_by_me: liked }, 200, corsHeaders);
+}
+
+async function handleDeleteChatMessage(env, currentUser, messageId, corsHeaders) {
+  const msg = await env.DB.prepare(
+    `SELECT id, sender_id FROM chat_messages WHERE id = ? LIMIT 1`
+  ).bind(messageId).first();
+  if (!msg) return json({ error: 'Message not found' }, 404, corsHeaders);
+  if (msg.sender_id !== currentUser.id) return json({ error: 'Forbidden' }, 403, corsHeaders);
+
+  await env.DB.prepare(`DELETE FROM chat_messages WHERE id = ? AND sender_id = ?`).bind(messageId, currentUser.id).run();
+  return json({ deleted: true, id: messageId }, 200, corsHeaders);
 }

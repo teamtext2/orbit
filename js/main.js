@@ -556,8 +556,17 @@
           state.notifications = [...freshNotifs, ...state.notifications];
           shouldRenderNotifs = true;
           const latest = freshNotifs[0];
-          if (latest && latest.actor_name) {
-            showToast(`${latest.actor_name} ${latest.message}`);
+          if (latest && latest.actor_name && latest.type !== 'message') {
+            showInAppPopup({
+              avatar: latest.actor_avatar || '',
+              name: latest.actor_name,
+              handle: latest.actor_handle,
+              text: latest.message || '',
+              onClick: () => {
+                if (latest.post_id) navigate('post', { postId: latest.post_id });
+                else if (latest.actor_handle) navigate('profile', { profileHandle: latest.actor_handle });
+              },
+            });
           }
         }
       }
@@ -596,24 +605,48 @@
       if (Array.isArray(data.new_chat_messages) && data.new_chat_messages.length) {
         const existingMids = new Set(state.chatMessages.map((m) => m.id));
         let appendedToActive = false;
+        let latestIncomingOther = null;
         for (const m of data.new_chat_messages) {
-          if (
+          const isInThisRoom =
             state.view === 'chat' &&
             state.chatActiveHandle &&
             m.partner_handle &&
-            m.partner_handle.toLowerCase() === state.chatActiveHandle.toLowerCase() &&
-            !existingMids.has(m.id)
-          ) {
-            state.chatMessages.push(m);
-            existingMids.add(m.id);
-            appendedToActive = true;
+            m.partner_handle.toLowerCase() === state.chatActiveHandle.toLowerCase();
+          if (isInThisRoom) {
+            if (!existingMids.has(m.id)) {
+              state.chatMessages.push(m);
+              existingMids.add(m.id);
+              appendedToActive = true;
+            }
+          } else if (!m.is_mine) {
+            latestIncomingOther = m;
           }
+        }
+        if (latestIncomingOther) {
+          const callMatch = latestIncomingOther.content
+            ? String(latestIncomingOther.content).match(/#call\/([a-zA-Z0-9_-]+)/)
+            : null;
+          const previewText = callMatch
+            ? '📹 Đang gọi Video P2P cho bạn — Chạm để tham gia'
+            : latestIncomingOther.shared_post_id && !latestIncomingOther.content
+            ? 'Đã chia sẻ một bài viết với bạn'
+            : latestIncomingOther.content || 'Tin nhắn mới';
+          showInAppPopup({
+            avatar: latestIncomingOther.sender_avatar || '',
+            name: latestIncomingOther.sender_name || latestIncomingOther.sender_handle,
+            handle: latestIncomingOther.sender_handle,
+            text: previewText,
+            onClick: () => {
+              if (callMatch) navigate('call', { callRoomId: callMatch[1] });
+              else navigate('chat', { chatHandle: latestIncomingOther.partner_handle });
+            },
+          });
         }
         if (state.view === 'chat' && !state.chatActiveHandle) {
           loadChatThreads();
         } else if (appendedToActive) {
           renderChatView();
-          scrollChatToBottom();
+          scrollChatToBottom(false);
           if (state.chatActiveHandle && !document.hidden) {
             apiFetch(`/api/chat/messages/${encodeURIComponent(state.chatActiveHandle)}?limit=1`, { silent: true }).catch(() => null);
           }
@@ -975,6 +1008,36 @@
     toastTimer = setTimeout(() => {
       el.hidden = true;
     }, 2600);
+  }
+
+  let inAppPopupTimer = null;
+  function showInAppPopup({ avatar = '', name = '', handle = '', text = '', onClick = null }) {
+    const el = document.getElementById('orbitInAppPopup');
+    if (!el) return;
+    el.innerHTML = `
+      ${renderAvatar({ name, handle, avatar_url: avatar }, 'avatar-sm')}
+      <div class="inapp-notif-meta">
+        <strong>${escapeHtml(name || handle || 'Orbit')}</strong>
+        <span>${escapeHtml(text)}</span>
+      </div>
+      <button type="button" class="inapp-notif-close" aria-label="Close">×</button>
+    `;
+    el.hidden = false;
+    clearTimeout(inAppPopupTimer);
+    inAppPopupTimer = setTimeout(() => {
+      el.hidden = true;
+    }, 4500);
+
+    el.onclick = (e) => {
+      if (e.target.closest('.inapp-notif-close')) {
+        el.hidden = true;
+        clearTimeout(inAppPopupTimer);
+        return;
+      }
+      el.hidden = true;
+      clearTimeout(inAppPopupTimer);
+      if (typeof onClick === 'function') onClick();
+    };
   }
 
   // --- SPA Navigation (Instant Tab Switching + Scroll Restoration) ---
@@ -2427,6 +2490,27 @@
     }
   }
 
+  async function deleteChatMessage(msgId) {
+    if (!msgId || String(msgId).startsWith('tmp-')) return;
+    if (!requireAuth()) return;
+    const idx = state.chatMessages.findIndex((m) => m.id === msgId);
+    if (idx < 0) return;
+    const removed = state.chatMessages[idx];
+    state.chatMessages = state.chatMessages.filter((m) => m.id !== msgId);
+    if (state.view === 'chat') renderChatView();
+    try {
+      await apiFetch(`/api/chat/messages/${encodeURIComponent(msgId)}`, {
+        method: 'DELETE',
+        silent: true,
+      });
+      showToast('Đã xóa tin nhắn.');
+    } catch (err) {
+      state.chatMessages.splice(idx, 0, removed);
+      if (state.view === 'chat') renderChatView();
+      showToast(err.message || 'Không thể xóa tin nhắn.');
+    }
+  }
+
   function buildChatMessagesHtml(p) {
     const loadingOlderHtml = state.chatLoadingMore
       ? `<div class="loading-more-row" style="padding:6px 0;"><span class="mini-spinner" aria-hidden="true"></span><span>Loading older messages...</span></div>`
@@ -2507,6 +2591,13 @@
                       </button>`
                     : ''
                 }
+                ${
+                  !m._sending && m.is_mine
+                    ? `<button type="button" class="chat-delete-btn" data-chat-delete="${escapeHtml(m.id)}" aria-label="Delete message" title="Xóa tin nhắn">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
+                      </button>`
+                    : ''
+                }
               </div>
               <div class="chat-msg-time">${formatRelativeTime(m.created_at)}${statusHtml}</div>
             </div>`;
@@ -2521,6 +2612,12 @@
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
         toggleChatMessageLike(btn.getAttribute('data-chat-like'));
+      });
+    });
+    chatListEl.querySelectorAll('[data-chat-delete]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        deleteChatMessage(btn.getAttribute('data-chat-delete'));
       });
     });
     chatListEl.querySelectorAll('[data-chat-dbl-like]').forEach((wrap) => {
@@ -2615,10 +2712,10 @@
             ${buildChatMessagesHtml(p)}
           </div>
 
-          <form class="chat-composer-bar" id="chatMessageForm">
-            <input type="text" id="chatMessageInput" placeholder="Write a message..." maxlength="2000" autocomplete="off" enterkeyhint="send" />
-            <button type="submit" class="btn-primary btn-sm" id="chatSendBtn" disabled>Send</button>
-          </form>
+          <div class="chat-composer-bar" id="chatMessageForm">
+            <textarea id="chatMessageInput" rows="1" placeholder="Write a message..." maxlength="2000" autocomplete="off" autocorrect="on" autocapitalize="sentences" spellcheck="true" enterkeyhint="send" data-lpignore="true" data-form-type="other" aria-autocomplete="none"></textarea>
+            <button type="button" class="btn-primary btn-sm" id="chatSendBtn" disabled>Send</button>
+          </div>
         </div>
       `;
 
@@ -2644,26 +2741,43 @@
         navigate('call', { callRoomId: roomId });
       });
 
-      const form = document.getElementById('chatMessageForm');
       const input = document.getElementById('chatMessageInput');
       const sendBtn = document.getElementById('chatSendBtn');
-      if (form && input) {
-        const syncSendBtn = () => {
-          if (sendBtn) sendBtn.disabled = !input.value.trim() || state.chatSending;
+      if (input && sendBtn) {
+        const autoResize = () => {
+          input.style.height = 'auto';
+          input.style.height = `${Math.min(110, input.scrollHeight)}px`;
         };
-        input.addEventListener('input', syncSendBtn);
-        input.addEventListener('focus', () => {
-          setTimeout(scrollChatToBottom, 180);
-        });
-        syncSendBtn();
-        form.addEventListener('submit', (e) => {
-          e.preventDefault();
+        const syncSendBtn = () => {
+          sendBtn.disabled = !input.value.trim() || state.chatSending;
+        };
+        const submitCurrentMessage = () => {
           const val = input.value.trim();
           if (!val || state.chatSending) return;
           input.value = '';
+          autoResize();
           syncSendBtn();
+          input.focus({ preventScroll: true });
           sendChatMessage(p.handle, val, '');
+        };
+        input.addEventListener('input', () => {
+          autoResize();
+          syncSendBtn();
         });
+        input.addEventListener('focus', () => {
+          setTimeout(() => scrollChatToBottom(false), 180);
+        });
+        input.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter' && !e.shiftKey) {
+            e.preventDefault();
+            submitCurrentMessage();
+          }
+        });
+        // Prevent Send button from stealing focus so mobile keyboard stays open
+        sendBtn.addEventListener('mousedown', (e) => e.preventDefault());
+        sendBtn.addEventListener('pointerdown', (e) => e.preventDefault());
+        sendBtn.addEventListener('click', () => submitCurrentMessage());
+        syncSendBtn();
       }
       return;
     }
