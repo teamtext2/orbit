@@ -508,8 +508,11 @@
       const postParam = state.view === 'post' && state.activePostId
         ? `&post_id=${encodeURIComponent(state.activePostId)}`
         : '';
+      const chatParam = state.view === 'chat' && state.chatActiveHandle
+        ? `&chat_partner=${encodeURIComponent(state.chatActiveHandle)}`
+        : '';
       const data = await apiFetch(
-        `/api/realtime?since=${state.lastRealtimeTs}&tab=${encodeURIComponent(state.feedTab)}${postParam}`,
+        `/api/realtime?since=${state.lastRealtimeTs}&tab=${encodeURIComponent(state.feedTab)}${postParam}${chatParam}`,
         { silent: true }
       );
       if (data.server_ts) {
@@ -559,6 +562,21 @@
       if (typeof data.unread_chat_count === 'number') {
         state.chatUnreadCount = data.unread_chat_count;
         updateChatBadges();
+      }
+      if (Array.isArray(data.chat_receipts) && data.chat_receipts.length && state.view === 'chat' && state.chatActiveHandle) {
+        const receiptMap = new Map(data.chat_receipts.map((r) => [r.id, r]));
+        let receiptChanged = false;
+        state.chatMessages = state.chatMessages.map((m) => {
+          const r = receiptMap.get(m.id);
+          if (r && (Boolean(m.is_delivered) !== Boolean(r.is_delivered) || Boolean(m.is_read) !== Boolean(r.is_read))) {
+            receiptChanged = true;
+            return { ...m, is_delivered: Boolean(r.is_delivered), is_read: Boolean(r.is_read) };
+          }
+          return m;
+        });
+        if (receiptChanged) {
+          renderChatView();
+        }
       }
       if (Array.isArray(data.new_chat_messages) && data.new_chat_messages.length) {
         const existingMids = new Set(state.chatMessages.map((m) => m.id));
@@ -2269,6 +2287,8 @@
       content: cleanText,
       shared_post_id: sharedPostId,
       shared_post: null,
+      _sending: true,
+      is_delivered: false,
       is_read: false,
       is_mine: true,
       created_at: Date.now(),
@@ -2348,8 +2368,27 @@
                 ? `<div class="empty-state"><p>Loading messages...</p></div>`
                 : state.chatMessages.length
                 ? state.chatMessages
-                    .map(
-                      (m) => `
+                    .map((m, idx) => {
+                      const isLastMine = m.is_mine && idx === state.chatMessages.map((x) => x.is_mine).lastIndexOf(true);
+                      let statusHtml = '';
+                      if (m.is_mine) {
+                        if (m._sending) {
+                          statusHtml = ` · <span class="chat-msg-status">Đang gửi...</span>`;
+                        } else if (m.is_read) {
+                          statusHtml = isLastMine
+                            ? ` · <span class="chat-msg-status is-seen">✓✓ Đã xem</span>`
+                            : ` <span class="chat-msg-status is-seen" title="Đã xem">✓✓</span>`;
+                        } else if (m.is_delivered) {
+                          statusHtml = isLastMine
+                            ? ` · <span class="chat-msg-status is-delivered">✓✓ Đã nhận</span>`
+                            : ` <span class="chat-msg-status is-delivered" title="Đã nhận">✓✓</span>`;
+                        } else {
+                          statusHtml = isLastMine
+                            ? ` · <span class="chat-msg-status">✓ Đã gửi</span>`
+                            : ` <span class="chat-msg-status" title="Đã gửi">✓</span>`;
+                        }
+                      }
+                      return `
                 <div class="chat-msg-row ${m.is_mine ? 'is-mine' : 'is-theirs'}">
                   ${m.content ? `<div class="chat-bubble">${formatPostText(m.content)}</div>` : ''}
                   ${
@@ -2357,9 +2396,9 @@
                       ? `<div class="chat-shared-post-wrap">${renderQuotedPostCard(m.shared_post, m.shared_post_id, false)}</div>`
                       : ''
                   }
-                  <div class="chat-msg-time">${formatRelativeTime(m.created_at)}</div>
-                </div>`
-                    )
+                  <div class="chat-msg-time">${formatRelativeTime(m.created_at)}${statusHtml}</div>
+                </div>`;
+                    })
                     .join('')
                 : `<div class="empty-state"><h3>Say hi to @${escapeHtml(p.handle)}</h3><p>Send a text message or share a post from your feed.</p></div>`
             }

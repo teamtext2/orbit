@@ -137,7 +137,10 @@ CREATE TABLE IF NOT EXISTS chat_messages (
   receiver_id INTEGER NOT NULL,
   content TEXT NOT NULL DEFAULT '',
   shared_post_id TEXT DEFAULT '',
+  is_delivered INTEGER NOT NULL DEFAULT 0,
   is_read INTEGER NOT NULL DEFAULT 0,
+  delivered_at INTEGER DEFAULT 0,
+  read_at INTEGER DEFAULT 0,
   created_at INTEGER NOT NULL,
   FOREIGN KEY (sender_id) REFERENCES users(id) ON DELETE CASCADE,
   FOREIGN KEY (receiver_id) REFERENCES users(id) ON DELETE CASCADE

@@ -9,7 +9,7 @@
  */
 
 let schemaReadyPromise = null;
-const SCHEMA_VERSION = '20261201-chat-v1';
+const SCHEMA_VERSION = '20261201-chat-v2';
 const DEFAULT_AVATAR_URL = 'https://orbit.spac2.com/media/default-avatar.svg';
 
 async function ensureSchema(env) {
@@ -230,7 +230,10 @@ async function ensureSchema(env) {
           receiver_id INTEGER NOT NULL,
           content TEXT NOT NULL DEFAULT '',
           shared_post_id TEXT DEFAULT '',
+          is_delivered INTEGER NOT NULL DEFAULT 0,
           is_read INTEGER NOT NULL DEFAULT 0,
+          delivered_at INTEGER DEFAULT 0,
+          read_at INTEGER DEFAULT 0,
           created_at INTEGER NOT NULL,
           FOREIGN KEY (sender_id) REFERENCES users(id) ON DELETE CASCADE,
           FOREIGN KEY (receiver_id) REFERENCES users(id) ON DELETE CASCADE
@@ -253,6 +256,9 @@ async function ensureSchema(env) {
         `ALTER TABLE posts ADD COLUMN highlight_notified INTEGER NOT NULL DEFAULT 0`,
         `ALTER TABLE users ADD COLUMN is_verified INTEGER NOT NULL DEFAULT 0`,
         `ALTER TABLE follows ADD COLUMN notify_mode TEXT NOT NULL DEFAULT 'all'`,
+        `ALTER TABLE chat_messages ADD COLUMN is_delivered INTEGER NOT NULL DEFAULT 0`,
+        `ALTER TABLE chat_messages ADD COLUMN delivered_at INTEGER DEFAULT 0`,
+        `ALTER TABLE chat_messages ADD COLUMN read_at INTEGER DEFAULT 0`,
       ];
       for (const sql of migrations) {
         await env.DB.prepare(sql).run().catch(() => null);
@@ -361,7 +367,8 @@ export default {
         const since = Math.max(0, Number(url.searchParams.get('since') || 0));
         const postId = (url.searchParams.get('post_id') || '').trim();
         const tab = url.searchParams.get('tab') || 'latest';
-        return await handleRealtimeSync(env, currentUser, since, postId, tab, corsHeaders);
+        const chatPartner = (url.searchParams.get('chat_partner') || '').replace(/^@+/, '').trim();
+        return await handleRealtimeSync(env, currentUser, since, postId, tab, corsHeaders, chatPartner);
       }
 
       // Impression Event Tracking
@@ -1248,7 +1255,7 @@ async function handleTrackImpressions(request, env, currentUser, body, corsHeade
   return json({ recorded: postIds.length }, 200, corsHeaders);
 }
 
-async function handleRealtimeSync(env, currentUser, since, postId, tab, corsHeaders) {
+async function handleRealtimeSync(env, currentUser, since, postId, tab, corsHeaders, chatPartner = '') {
   const viewerId = currentUser ? currentUser.id : -1;
   const serverTs = Date.now();
   const safeSince = since > 0 ? since : serverTs - 10000;
@@ -1353,14 +1360,20 @@ async function handleRealtimeSync(env, currentUser, since, postId, tab, corsHead
 
   let unreadChatCount = 0;
   let newChatMessages = [];
+  let chatReceipts = [];
   if (currentUser) {
     try {
-      const [unreadRow, chatRows] = await Promise.all([
+      const nowMs = Date.now();
+      await env.DB.prepare(
+        `UPDATE chat_messages SET is_delivered = 1, delivered_at = ? WHERE receiver_id = ? AND is_delivered = 0`
+      ).bind(nowMs, currentUser.id).run();
+
+      const chatQueries = [
         env.DB.prepare(
           `SELECT COUNT(*) AS cnt FROM chat_messages WHERE receiver_id = ? AND is_read = 0`
         ).bind(currentUser.id).first(),
         env.DB.prepare(
-          `SELECT m.id, m.sender_id, m.receiver_id, m.content, m.shared_post_id, m.is_read, m.created_at,
+          `SELECT m.id, m.sender_id, m.receiver_id, m.content, m.shared_post_id, m.is_delivered, m.is_read, m.created_at,
                   su.handle AS sender_handle,
                   COALESCE(NULLIF(sop.display_name, ''), su.name) AS sender_name,
                   COALESCE(NULLIF(sop.avatar_url, ''), su.avatar_url) AS sender_avatar,
@@ -1373,8 +1386,29 @@ async function handleRealtimeSync(env, currentUser, since, postId, tab, corsHead
            WHERE (m.receiver_id = ? OR m.sender_id = ?) AND m.created_at > ?
            ORDER BY m.created_at ASC LIMIT 30`
         ).bind(currentUser.id, currentUser.id, safeSince).all(),
-      ]);
+      ];
+
+      if (chatPartner) {
+        chatQueries.push(
+          env.DB.prepare(
+            `SELECT m.id, m.is_delivered, m.is_read
+             FROM chat_messages m
+             JOIN users u ON u.id = m.receiver_id
+             WHERE m.sender_id = ? AND LOWER(u.handle) = LOWER(?)
+             ORDER BY m.created_at DESC LIMIT 60`
+          ).bind(currentUser.id, chatPartner).all()
+        );
+      }
+
+      const [unreadRow, chatRows, receiptRows] = await Promise.all(chatQueries);
       unreadChatCount = Number(unreadRow?.cnt || 0);
+      if (receiptRows && Array.isArray(receiptRows.results)) {
+        chatReceipts = receiptRows.results.map((r) => ({
+          id: r.id,
+          is_delivered: Boolean(r.is_delivered),
+          is_read: Boolean(r.is_read),
+        }));
+      }
       newChatMessages = await attachSharedPostsToMessages(
         env,
         (chatRows.results || []).map((m) => ({
@@ -1382,6 +1416,7 @@ async function handleRealtimeSync(env, currentUser, since, postId, tab, corsHead
           content: m.content,
           shared_post_id: m.shared_post_id || '',
           shared_post: null,
+          is_delivered: Boolean(m.is_delivered),
           is_read: Boolean(m.is_read),
           is_mine: m.sender_id === currentUser.id,
           sender_handle: m.sender_handle,
@@ -1417,6 +1452,7 @@ async function handleRealtimeSync(env, currentUser, since, postId, tab, corsHead
       new_notifications: notifsRes.results || [],
       unread_chat_count: unreadChatCount,
       new_chat_messages: newChatMessages,
+      chat_receipts: chatReceipts,
     },
     200,
     corsHeaders
@@ -3097,8 +3133,12 @@ async function attachSharedPostsToMessages(env, messages, viewerId) {
 }
 
 async function handleGetChatThreads(env, currentUser, corsHeaders) {
+  await env.DB.prepare(
+    `UPDATE chat_messages SET is_delivered = 1, delivered_at = ? WHERE receiver_id = ? AND is_delivered = 0`
+  ).bind(Date.now(), currentUser.id).run();
+
   const rows = await env.DB.prepare(
-    `SELECT m.id, m.sender_id, m.receiver_id, m.content, m.shared_post_id, m.is_read, m.created_at
+    `SELECT m.id, m.sender_id, m.receiver_id, m.content, m.shared_post_id, m.is_delivered, m.is_read, m.created_at
      FROM chat_messages m
      WHERE m.sender_id = ? OR m.receiver_id = ?
      ORDER BY m.created_at DESC
@@ -3120,6 +3160,8 @@ async function handleGetChatThreads(env, currentUser, corsHeaders) {
           id: r.id,
           content: r.content,
           shared_post_id: r.shared_post_id || '',
+          is_delivered: Boolean(r.is_delivered),
+          is_read: Boolean(r.is_read),
           is_mine: isMine,
           created_at: r.created_at,
         },
@@ -3224,10 +3266,16 @@ async function handleGetChatMessages(env, currentUser, targetHandle, corsHeaders
   if (!partner) return json({ error: 'User not found' }, 404, corsHeaders);
   if (partner.id === currentUser.id) return json({ error: 'Cannot chat with yourself' }, 400, corsHeaders);
 
-  // Mark unread messages from this partner as read
+  // Mark unread messages from this partner as delivered & read
+  const nowMs = Date.now();
   await env.DB.prepare(
-    `UPDATE chat_messages SET is_read = 1 WHERE sender_id = ? AND receiver_id = ? AND is_read = 0`
-  ).bind(partner.id, currentUser.id).run();
+    `UPDATE chat_messages
+     SET is_delivered = 1,
+         delivered_at = COALESCE(NULLIF(delivered_at, 0), ?),
+         is_read = 1,
+         read_at = ?
+     WHERE sender_id = ? AND receiver_id = ? AND is_read = 0`
+  ).bind(nowMs, nowMs, partner.id, currentUser.id).run();
 
   // Also mark message notifications from this partner as read
   await env.DB.prepare(
@@ -3235,7 +3283,7 @@ async function handleGetChatMessages(env, currentUser, targetHandle, corsHeaders
   ).bind(currentUser.id, partner.id).run().catch(() => null);
 
   const rows = await env.DB.prepare(
-    `SELECT id, sender_id, receiver_id, content, shared_post_id, is_read, created_at
+    `SELECT id, sender_id, receiver_id, content, shared_post_id, is_delivered, is_read, created_at
      FROM chat_messages
      WHERE (sender_id = ? AND receiver_id = ?) OR (sender_id = ? AND receiver_id = ?)
      ORDER BY created_at DESC
@@ -3250,6 +3298,7 @@ async function handleGetChatMessages(env, currentUser, targetHandle, corsHeaders
       content: m.content,
       shared_post_id: m.shared_post_id || '',
       shared_post: null,
+      is_delivered: Boolean(m.is_delivered),
       is_read: Boolean(m.is_read),
       is_mine: m.sender_id === currentUser.id,
       created_at: m.created_at,
@@ -3335,6 +3384,7 @@ async function handleSendChatMessage(env, currentUser, body, corsHeaders, ctx) {
     content,
     shared_post_id: sharedPostId,
     shared_post: null,
+    is_delivered: false,
     is_read: false,
     is_mine: true,
     created_at: now,

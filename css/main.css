@@ -3736,6 +3736,19 @@ video {
   padding: 0 4px;
 }
 
+.chat-msg-status {
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.chat-msg-status.is-delivered {
+  color: var(--text-muted);
+}
+
+.chat-msg-status.is-seen {
+  color: var(--accent);
+}
+
 .chat-composer-bar {
   flex-shrink: 0;
   display: flex;
