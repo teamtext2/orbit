@@ -2386,6 +2386,135 @@
     }
   }
 
+  async function openChatMiniCamera(toHandle) {
+    if (!toHandle || !requireAuth()) return;
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      const fallbackInput = document.createElement('input');
+      fallbackInput.type = 'file';
+      fallbackInput.accept = 'image/*';
+      fallbackInput.capture = 'environment';
+      fallbackInput.onchange = () => {
+        const f = fallbackInput.files && fallbackInput.files[0];
+        if (f) {
+          sendChatMessage(toHandle, '', '', [{ file: f, previewUrl: URL.createObjectURL(f) }]);
+        }
+      };
+      fallbackInput.click();
+      return;
+    }
+
+    let facingMode = 'environment';
+    let stream = null;
+
+    let backdrop = document.getElementById('chatMiniCamBackdrop');
+    if (!backdrop) {
+      backdrop = document.createElement('div');
+      backdrop.id = 'chatMiniCamBackdrop';
+      backdrop.className = 'chat-mini-cam-backdrop';
+      backdrop.innerHTML = `
+        <div class="chat-mini-cam-card" id="chatMiniCamCard">
+          <video class="chat-mini-cam-video" id="chatMiniCamVideo" autoplay playsinline muted></video>
+          <div class="chat-mini-cam-top">
+            <button type="button" class="chat-mini-cam-icon" id="chatMiniCamClose" aria-label="Close camera">×</button>
+            <button type="button" class="chat-mini-cam-icon" id="chatMiniCamFlip" aria-label="Switch camera" title="Đổi camera">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 19H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h5l2-2h4l2 2h3a2 2 0 0 1 2 2v4"/><path d="m17 17 2 2 2-2"/><path d="M19 19v-6"/><path d="m15 15-2-2-2 2"/><path d="M13 13v6"/></svg>
+            </button>
+          </div>
+          <div class="chat-mini-cam-bottom">
+            <button type="button" class="chat-mini-shutter" id="chatMiniCamShutter" aria-label="Capture and send">
+              <span class="chat-mini-shutter-inner"></span>
+            </button>
+          </div>
+        </div>
+      `;
+      document.body.appendChild(backdrop);
+    }
+
+    const card = document.getElementById('chatMiniCamCard');
+    const video = document.getElementById('chatMiniCamVideo');
+    const closeBtn = document.getElementById('chatMiniCamClose');
+    const flipBtn = document.getElementById('chatMiniCamFlip');
+    const shutterBtn = document.getElementById('chatMiniCamShutter');
+
+    const stopCamStream = () => {
+      if (stream) {
+        stream.getTracks().forEach((t) => {
+          try { t.stop(); } catch { /* ignore */ }
+        });
+        stream = null;
+      }
+      if (video) video.srcObject = null;
+    };
+
+    const closeMiniCam = () => {
+      stopCamStream();
+      backdrop.hidden = true;
+    };
+
+    const startCamStream = async () => {
+      stopCamStream();
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode },
+          audio: false,
+        });
+      } catch {
+        facingMode = 'user';
+        stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+      }
+      if (card) card.classList.toggle('is-mirrored', facingMode === 'user');
+      if (video) {
+        video.srcObject = stream;
+        video.play().catch(() => null);
+      }
+    };
+
+    backdrop.hidden = false;
+    try {
+      await startCamStream();
+    } catch {
+      closeMiniCam();
+      showToast('Không thể mở camera.');
+      return;
+    }
+
+    closeBtn.onclick = closeMiniCam;
+    backdrop.onclick = (e) => {
+      if (e.target === backdrop) closeMiniCam();
+    };
+    flipBtn.onclick = async () => {
+      facingMode = facingMode === 'environment' ? 'user' : 'environment';
+      try {
+        await startCamStream();
+      } catch {
+        showToast('Không thể đổi camera.');
+      }
+    };
+    shutterBtn.onclick = () => {
+      if (!video || !video.videoWidth || !video.videoHeight) return;
+      const canvas = document.createElement('canvas');
+      canvas.width = video.videoWidth;
+      canvas.height = video.videoHeight;
+      const ctx = canvas.getContext('2d');
+      if (facingMode === 'user') {
+        ctx.translate(canvas.width, 0);
+        ctx.scale(-1, 1);
+      }
+      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+      closeMiniCam();
+      canvas.toBlob(
+        (blob) => {
+          if (!blob) return;
+          const file = new File([blob], `orbit-cam-${Date.now()}.jpg`, { type: 'image/jpeg' });
+          const previewUrl = URL.createObjectURL(blob);
+          sendChatMessage(toHandle, '', '', [{ file, previewUrl }]);
+        },
+        'image/jpeg',
+        0.92
+      );
+    };
+  }
+
   function syncChatViewport() {
     const vv = window.visualViewport;
     const h = vv ? vv.height : window.innerHeight;
@@ -2896,6 +3025,9 @@
               <input type="file" id="chatImageInput" accept="image/*" multiple hidden />
               ${ICONS.image}
             </label>
+            <button type="button" class="chat-img-picker-btn" id="chatCameraBtn" title="Chụp ảnh nhanh" aria-label="Chụp ảnh nhanh">
+              ${ICONS.camera}
+            </button>
             <textarea id="chatMessageInput" rows="1" placeholder="Write a message..." maxlength="2000" autocomplete="off" autocorrect="on" autocapitalize="sentences" spellcheck="true" enterkeyhint="send" data-lpignore="true" data-form-type="other" aria-autocomplete="none"></textarea>
             <button type="button" class="btn-primary btn-sm" id="chatSendBtn" disabled>Send</button>
           </div>
@@ -2954,6 +3086,9 @@
           }
         });
       }
+      document.getElementById('chatCameraBtn')?.addEventListener('click', () => {
+        openChatMiniCamera(p.handle);
+      });
 
       const input = document.getElementById('chatMessageInput');
       const sendBtn = document.getElementById('chatSendBtn');
