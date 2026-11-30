@@ -1019,6 +1019,9 @@
     const target = document.getElementById(`view-${view}`);
     if (target) target.classList.add('is-active');
 
+    document.body.classList.toggle('is-chat-view', view === 'chat');
+    document.body.classList.toggle('is-chat-room', view === 'chat' && Boolean(state.chatActiveHandle));
+
     document.querySelectorAll('[data-nav]').forEach((btn) => {
       const isMatch = btn.getAttribute('data-nav') === view;
       btn.classList.toggle('is-active', isMatch);
@@ -2181,7 +2184,6 @@
     requestAnimationFrame(() => {
       const list = document.getElementById('chatMessagesList');
       if (list) list.scrollTop = list.scrollHeight;
-      window.scrollTo({ top: document.body.scrollHeight, behavior: 'instant' });
     });
   }
 
@@ -2356,8 +2358,8 @@
           </div>
 
           <form class="chat-composer-bar" id="chatMessageForm">
-            <input type="text" id="chatMessageInput" placeholder="Write a message..." maxlength="2000" autocomplete="off" />
-            <button type="submit" class="btn-primary btn-sm" id="chatSendBtn">Send</button>
+            <input type="text" id="chatMessageInput" placeholder="Write a message..." maxlength="2000" autocomplete="off" enterkeyhint="send" />
+            <button type="submit" class="btn-primary btn-sm" id="chatSendBtn" disabled>Send</button>
           </form>
         </div>
       `;
@@ -2368,12 +2370,22 @@
 
       const form = document.getElementById('chatMessageForm');
       const input = document.getElementById('chatMessageInput');
+      const sendBtn = document.getElementById('chatSendBtn');
       if (form && input) {
+        const syncSendBtn = () => {
+          if (sendBtn) sendBtn.disabled = !input.value.trim() || state.chatSending;
+        };
+        input.addEventListener('input', syncSendBtn);
+        input.addEventListener('focus', () => {
+          setTimeout(scrollChatToBottom, 180);
+        });
+        syncSendBtn();
         form.addEventListener('submit', (e) => {
           e.preventDefault();
           const val = input.value.trim();
-          if (!val) return;
+          if (!val || state.chatSending) return;
           input.value = '';
+          syncSendBtn();
           sendChatMessage(p.handle, val, '');
         });
       }
