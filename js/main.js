@@ -80,6 +80,15 @@
     followersList: [],
     followingList: [],
     followLoading: false,
+    chatThreads: [],
+    chatActiveHandle: null,
+    chatActivePartner: null,
+    chatMessages: [],
+    chatUnreadCount: 0,
+    chatLoading: false,
+    chatSending: false,
+    chatUserSearchQuery: '',
+    chatPickerUsers: [],
     profileHandle: null,
     activePostId: null,
     postDetailLoading: false,
@@ -433,6 +442,15 @@
                 }
               }
             })
+            .catch(() => null),
+          apiFetch('/api/chat/threads', { silent: true })
+            .then((chatData) => {
+              if (chatData && Array.isArray(chatData.threads)) {
+                state.chatThreads = chatData.threads;
+                state.chatUnreadCount = Number(chatData.total_unread || 0);
+                updateChatBadges();
+              }
+            })
             .catch(() => null)
         );
       }
@@ -534,6 +552,37 @@
           const latest = freshNotifs[0];
           if (latest && latest.actor_name) {
             showToast(`${latest.actor_name} ${latest.message}`);
+          }
+        }
+      }
+
+      if (typeof data.unread_chat_count === 'number') {
+        state.chatUnreadCount = data.unread_chat_count;
+        updateChatBadges();
+      }
+      if (Array.isArray(data.new_chat_messages) && data.new_chat_messages.length) {
+        const existingMids = new Set(state.chatMessages.map((m) => m.id));
+        let appendedToActive = false;
+        for (const m of data.new_chat_messages) {
+          if (
+            state.view === 'chat' &&
+            state.chatActiveHandle &&
+            m.partner_handle &&
+            m.partner_handle.toLowerCase() === state.chatActiveHandle.toLowerCase() &&
+            !existingMids.has(m.id)
+          ) {
+            state.chatMessages.push(m);
+            existingMids.add(m.id);
+            appendedToActive = true;
+          }
+        }
+        if (state.view === 'chat' && !state.chatActiveHandle) {
+          loadChatThreads();
+        } else if (appendedToActive) {
+          renderChatView();
+          scrollChatToBottom();
+          if (state.chatActiveHandle) {
+            apiFetch(`/api/chat/messages/${encodeURIComponent(state.chatActiveHandle)}`, { silent: true }).catch(() => null);
           }
         }
       }
@@ -726,6 +775,19 @@
     }
     if (mobileBadge) {
       mobileBadge.hidden = unreadCount === 0;
+    }
+  }
+
+  function updateChatBadges() {
+    const count = Number(state.chatUnreadCount || 0);
+    const sideBadge = document.getElementById('sideChatBadge');
+    const mobileBadge = document.getElementById('mobileChatBadge');
+    if (sideBadge) {
+      sideBadge.hidden = count === 0;
+      sideBadge.textContent = count > 99 ? '99+' : String(count);
+    }
+    if (mobileBadge) {
+      mobileBadge.hidden = count === 0;
     }
   }
 
@@ -932,11 +994,14 @@
     if (opts.postId !== undefined) state.activePostId = opts.postId;
     if (opts.followTab !== undefined) state.followTab = opts.followTab;
     if (opts.followTargetHandle !== undefined) state.followTargetHandle = opts.followTargetHandle;
+    if (opts.chatHandle !== undefined) state.chatActiveHandle = opts.chatHandle;
+    else if (view === 'chat' && !opts.keepChatHandle) state.chatActiveHandle = null;
 
     // Update URL hash without reload (skip pushState when triggered by popstate/hashchange)
     let hash = `#${view}`;
     if (view === 'profile' && state.profileHandle) hash = `#profile/${state.profileHandle}`;
     if (view === 'post' && state.activePostId) hash = `#post/${state.activePostId}`;
+    if (view === 'chat' && state.chatActiveHandle) hash = `#chat/${state.chatActiveHandle}`;
     if (view === 'notifications') {
       markNotificationsReadAndUpdateBadges();
     }
@@ -978,6 +1043,13 @@
     }
     if (view === 'follow') {
       loadFollowLists(state.followTargetHandle || (state.user ? state.user.handle : null));
+    }
+    if (view === 'chat') {
+      if (state.chatActiveHandle) {
+        loadChatMessages(state.chatActiveHandle);
+      } else {
+        loadChatThreads();
+      }
     }
     if (view === 'profile') {
       const targetHandle = state.profileHandle || (state.user ? state.user.handle : null);
@@ -1300,6 +1372,10 @@
       }
     }
     if (hash === 'account') return navigate('account', { fromHistory });
+    if (hash === 'chat') return navigate('chat', { chatHandle: null, fromHistory });
+    if (hash.startsWith('chat/')) {
+      return navigate('chat', { chatHandle: hash.slice('chat/'.length).replace(/^@+/, ''), fromHistory });
+    }
     if (hash.startsWith('profile/')) {
       return navigate('profile', { profileHandle: hash.slice('profile/'.length), fromHistory });
     }
@@ -1942,7 +2018,9 @@
                 .map(
                   (n) => `
           <div class="notif-item ${n.is_read ? '' : 'is-unread'}" ${
-                    n.post_id
+                    n.type === 'message'
+                      ? `data-open-chat="${escapeHtml(n.actor_handle)}"`
+                      : n.post_id
                       ? `data-open-post="${escapeHtml(n.post_id)}"`
                       : `data-open-profile="${escapeHtml(n.actor_handle)}"`
                   }>
@@ -2098,6 +2176,312 @@
     `;
   }
 
+  // --- Direct Chat (Text + Shared Posts) ---
+  function scrollChatToBottom() {
+    requestAnimationFrame(() => {
+      const list = document.getElementById('chatMessagesList');
+      if (list) list.scrollTop = list.scrollHeight;
+      window.scrollTo({ top: document.body.scrollHeight, behavior: 'instant' });
+    });
+  }
+
+  async function loadChatThreads() {
+    if (!state.token) {
+      state.chatThreads = [];
+      state.chatUnreadCount = 0;
+      state.chatLoading = false;
+      updateChatBadges();
+      if (state.view === 'chat') renderChatView();
+      return;
+    }
+    state.chatLoading = true;
+    if (state.view === 'chat' && !state.chatActiveHandle) renderChatView();
+    try {
+      const [threadsRes, usersRes] = await Promise.all([
+        apiFetch('/api/chat/threads'),
+        apiFetch(`/api/chat/users?q=${encodeURIComponent(state.chatUserSearchQuery || '')}`, { silent: true }),
+      ]);
+      state.workerOnline = true;
+      state.chatThreads = Array.isArray(threadsRes.threads) ? threadsRes.threads : [];
+      state.chatUnreadCount = Number(threadsRes.total_unread || 0);
+      state.chatPickerUsers = Array.isArray(usersRes.users) ? usersRes.users : [];
+      updateChatBadges();
+    } catch {
+      // Keep existing threads
+    } finally {
+      state.chatLoading = false;
+      if (state.view === 'chat' && !state.chatActiveHandle) renderChatView();
+    }
+  }
+
+  async function loadChatMessages(handle) {
+    if (!state.token || !handle) {
+      state.chatMessages = [];
+      state.chatActivePartner = null;
+      state.chatLoading = false;
+      if (state.view === 'chat') renderChatView();
+      return;
+    }
+    state.chatLoading = true;
+    state.chatMessages = [];
+    state.chatActivePartner = { handle, name: handle, avatar_url: '' };
+    if (state.view === 'chat') renderChatView();
+    try {
+      const data = await apiFetch(`/api/chat/messages/${encodeURIComponent(handle)}`);
+      state.workerOnline = true;
+      if (data.partner) state.chatActivePartner = data.partner;
+      state.chatMessages = Array.isArray(data.messages) ? data.messages : [];
+      // Recalculate unread count after marking this thread read
+      state.chatThreads = state.chatThreads.map((t) =>
+        t.user.handle.toLowerCase() === handle.toLowerCase() ? { ...t, unread_count: 0 } : t
+      );
+      state.chatUnreadCount = state.chatThreads.reduce((sum, t) => sum + (t.unread_count || 0), 0);
+      updateChatBadges();
+    } catch (err) {
+      showToast(err.message || 'Could not load chat.');
+    } finally {
+      state.chatLoading = false;
+      if (state.view === 'chat') {
+        renderChatView();
+        scrollChatToBottom();
+      }
+    }
+  }
+
+  async function sendChatMessage(toHandle, content, sharedPostId = '') {
+    const cleanText = String(content || '').trim();
+    if ((!cleanText && !sharedPostId) || !toHandle || state.chatSending) return;
+    if (!requireAuth()) return;
+
+    state.chatSending = true;
+    const optimisticMsg = {
+      id: `tmp-${Date.now()}`,
+      content: cleanText,
+      shared_post_id: sharedPostId,
+      shared_post: null,
+      is_read: false,
+      is_mine: true,
+      created_at: Date.now(),
+    };
+    state.chatMessages = [...state.chatMessages, optimisticMsg];
+    renderChatView();
+    scrollChatToBottom();
+
+    try {
+      const res = await apiFetch('/api/chat/messages', {
+        method: 'POST',
+        body: JSON.stringify({
+          to_handle: toHandle,
+          content: cleanText,
+          shared_post_id: sharedPostId,
+        }),
+      });
+      if (res && res.message) {
+        state.chatMessages = state.chatMessages.map((m) => (m.id === optimisticMsg.id ? res.message : m));
+      }
+    } catch (err) {
+      state.chatMessages = state.chatMessages.filter((m) => m.id !== optimisticMsg.id);
+      showToast(err.message || 'Failed to send message');
+    } finally {
+      state.chatSending = false;
+      if (state.view === 'chat') {
+        renderChatView();
+        scrollChatToBottom();
+        document.getElementById('chatMessageInput')?.focus();
+      }
+    }
+  }
+
+  function renderChatView() {
+    const el = document.getElementById('view-chat');
+    if (!el) return;
+
+    if (!state.token || !state.user) {
+      el.innerHTML = `
+        <header class="view-topbar">
+          <div class="topbar-row">
+            <h1 class="topbar-title">Chat</h1>
+          </div>
+        </header>
+        <div class="empty-state">
+          <h3>Sign in to chat</h3>
+          <p>Sign in with your Spac2 account to message friends and share posts directly.</p>
+          <button type="button" class="btn-primary btn-sm" id="chatLoginBtn" style="margin-top:12px;">Sign in with Spac2</button>
+        </div>
+      `;
+      document.getElementById('chatLoginBtn')?.addEventListener('click', redirectToSpac2Login);
+      return;
+    }
+
+    if (state.chatActiveHandle) {
+      const p = state.chatActivePartner || { handle: state.chatActiveHandle, name: state.chatActiveHandle, avatar_url: '' };
+      el.innerHTML = `
+        <div class="chat-room">
+          <header class="view-topbar">
+            <div class="topbar-row">
+              <div class="topbar-title-group">
+                <button type="button" class="icon-btn" id="chatBackToThreadsBtn" aria-label="Back to messages">${ICONS.back}</button>
+                <div class="chat-room-header-user" data-open-profile="${escapeHtml(p.handle)}">
+                  ${renderAvatar(p, 'avatar-sm')}
+                  <div class="chat-room-header-meta">
+                    <strong>${escapeHtml(p.name || p.handle)}${renderVerifiedBadge(p)}</strong>
+                    <span>@${escapeHtml(p.handle)}</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </header>
+
+          <div class="chat-messages-list" id="chatMessagesList">
+            ${
+              state.chatLoading
+                ? `<div class="empty-state"><p>Loading messages...</p></div>`
+                : state.chatMessages.length
+                ? state.chatMessages
+                    .map(
+                      (m) => `
+                <div class="chat-msg-row ${m.is_mine ? 'is-mine' : 'is-theirs'}">
+                  ${m.content ? `<div class="chat-bubble">${formatPostText(m.content)}</div>` : ''}
+                  ${
+                    m.shared_post || m.shared_post_id
+                      ? `<div class="chat-shared-post-wrap">${renderQuotedPostCard(m.shared_post, m.shared_post_id, false)}</div>`
+                      : ''
+                  }
+                  <div class="chat-msg-time">${formatRelativeTime(m.created_at)}</div>
+                </div>`
+                    )
+                    .join('')
+                : `<div class="empty-state"><h3>Say hi to @${escapeHtml(p.handle)}</h3><p>Send a text message or share a post from your feed.</p></div>`
+            }
+          </div>
+
+          <form class="chat-composer-bar" id="chatMessageForm">
+            <input type="text" id="chatMessageInput" placeholder="Write a message..." maxlength="2000" autocomplete="off" />
+            <button type="submit" class="btn-primary btn-sm" id="chatSendBtn">Send</button>
+          </form>
+        </div>
+      `;
+
+      document.getElementById('chatBackToThreadsBtn')?.addEventListener('click', () => {
+        navigate('chat', { chatHandle: null });
+      });
+
+      const form = document.getElementById('chatMessageForm');
+      const input = document.getElementById('chatMessageInput');
+      if (form && input) {
+        form.addEventListener('submit', (e) => {
+          e.preventDefault();
+          const val = input.value.trim();
+          if (!val) return;
+          input.value = '';
+          sendChatMessage(p.handle, val, '');
+        });
+      }
+      return;
+    }
+
+    // Inbox / Thread List + Search people
+    const q = (state.chatUserSearchQuery || '').trim();
+    const threads = state.chatThreads || [];
+    const threadHandles = new Set(threads.map((t) => t.user.handle.toLowerCase()));
+    const suggestions = (state.chatPickerUsers || []).filter((u) =>
+      q ? true : !threadHandles.has(u.handle.toLowerCase())
+    );
+
+    el.innerHTML = `
+      <header class="view-topbar">
+        <div class="topbar-row">
+          <h1 class="topbar-title">Chat</h1>
+        </div>
+      </header>
+      <div class="chat-search-bar">
+        <input type="search" id="chatUserSearchInput" value="${escapeHtml(q)}" placeholder="Search people to message..." autocomplete="off" />
+      </div>
+      <div class="chat-thread-list">
+        ${
+          !q && state.chatLoading && !threads.length
+            ? `<div class="empty-state"><p>Loading conversations...</p></div>`
+            : !q && threads.length
+            ? threads
+                .map((t) => {
+                  const lm = t.last_message || {};
+                  const preview = lm.shared_post_id && !lm.content
+                    ? (lm.is_mine ? 'You shared a post' : 'Sent a post')
+                    : (lm.is_mine ? `You: ${lm.content}` : lm.content || '');
+                  return `
+                  <button type="button" class="chat-thread-item ${t.unread_count > 0 ? 'is-unread' : ''}" data-open-chat="${escapeHtml(t.user.handle)}">
+                    ${renderAvatar(t.user, 'avatar-md')}
+                    <div class="chat-thread-meta">
+                      <div class="chat-thread-top">
+                        <span class="chat-thread-name">${escapeHtml(t.user.name || t.user.handle)}${renderVerifiedBadge(t.user)}</span>
+                        <span class="chat-thread-time">${lm.created_at ? formatRelativeTime(lm.created_at) : ''}</span>
+                      </div>
+                      <div class="chat-thread-bottom">
+                        <span class="chat-thread-preview">${escapeHtml(preview)}</span>
+                        ${t.unread_count > 0 ? `<span class="chat-unread-pill">${t.unread_count}</span>` : ''}
+                      </div>
+                    </div>
+                  </button>`;
+                })
+                .join('')
+            : !q
+            ? `<div class="empty-state"><h3>No messages yet</h3><p>Pick someone below or tap Share → Send in Chat on any post.</p></div>`
+            : ''
+        }
+        ${
+          suggestions.length
+            ? `<div style="padding:10px 16px 6px; font-size:12.5px; font-weight:700; color:var(--text-muted); text-transform:uppercase; letter-spacing:0.04em;">${
+                q ? 'Search results' : 'People on Orbit'
+              }</div>
+              ${suggestions
+                .map(
+                  (u) => `
+                <button type="button" class="chat-thread-item" data-open-chat="${escapeHtml(u.handle)}">
+                  ${renderAvatar(u, 'avatar-md')}
+                  <div class="chat-thread-meta">
+                    <div class="chat-thread-top">
+                      <span class="chat-thread-name">${escapeHtml(u.name || u.handle)}${renderVerifiedBadge(u)}</span>
+                    </div>
+                    <div class="chat-thread-bottom">
+                      <span class="chat-thread-preview">@${escapeHtml(u.handle)}</span>
+                    </div>
+                  </div>
+                </button>`
+                )
+                .join('')}`
+            : q
+            ? `<div class="empty-state"><p>No users matching "${escapeHtml(q)}".</p></div>`
+            : ''
+        }
+      </div>
+    `;
+
+    const searchInput = document.getElementById('chatUserSearchInput');
+    if (searchInput) {
+      let chatSearchTimer = null;
+      searchInput.oninput = () => {
+        state.chatUserSearchQuery = searchInput.value;
+        clearTimeout(chatSearchTimer);
+        chatSearchTimer = setTimeout(async () => {
+          try {
+            const res = await apiFetch(`/api/chat/users?q=${encodeURIComponent(state.chatUserSearchQuery.trim())}`, { silent: true });
+            state.chatPickerUsers = Array.isArray(res.users) ? res.users : [];
+            if (state.view === 'chat' && !state.chatActiveHandle) {
+              renderChatView();
+              const inp = document.getElementById('chatUserSearchInput');
+              if (inp) {
+                inp.focus();
+                inp.setSelectionRange(inp.value.length, inp.value.length);
+              }
+            }
+          } catch {
+            // Ignore search error
+          }
+        }, 240);
+      };
+    }
+  }
+
   function renderProfileView() {
     const el = document.getElementById('view-profile');
     const targetHandle = state.profileHandle || (state.user ? state.user.handle : null);
@@ -2232,6 +2616,14 @@
               ${ICONS.share}
               <span>Share</span>
             </button>
+            ${
+              !isMe
+                ? `<button type="button" class="btn-secondary btn-sm" id="messageProfileBtn" aria-label="Message user" title="Send message">
+                    ${ICONS.comment}
+                    <span>Message</span>
+                  </button>`
+                : ''
+            }
           </div>
         </div>
         <h2 class="profile-name">${escapeHtml(profile.name)}${renderVerifiedBadge(profile)}</h2>
@@ -2336,6 +2728,13 @@
           user: profile,
           url: getProfileShareUrl(profile.handle),
         });
+      });
+    }
+    const messageProfileBtn = document.getElementById('messageProfileBtn');
+    if (messageProfileBtn) {
+      messageProfileBtn.addEventListener('click', () => {
+        if (!requireAuth()) return;
+        navigate('chat', { chatHandle: targetHandle });
       });
     }
 
@@ -2773,9 +3172,93 @@
         <a class="share-platform-btn" href="https://twitter.com/intent/tweet?url=${encodedUrl}&text=${encodedText}" target="_blank" rel="nofollow noopener noreferrer">X / Twitter</a>
         <a class="share-platform-btn" href="https://t.me/share/url?url=${encodedUrl}&text=${encodedText}" target="_blank" rel="nofollow noopener noreferrer">Telegram</a>
       </div>
+      ${
+        type === 'post' && post
+          ? `<div class="share-chat-section" id="shareChatSection">
+              <div class="share-chat-header">
+                <span>Send in Chat</span>
+              </div>
+              <input type="search" class="share-chat-search" id="shareChatSearchInput" placeholder="Search person to send..." autocomplete="off" />
+              <div class="share-chat-users" id="shareChatUsersList">
+                <div style="font-size:13px; color:var(--text-muted); padding:6px 2px;">Loading people...</div>
+              </div>
+            </div>`
+          : ''
+      }
     `;
 
     modal.hidden = false;
+
+    if (type === 'post' && post) {
+      const listEl = document.getElementById('shareChatUsersList');
+      const searchEl = document.getElementById('shareChatSearchInput');
+      const loadShareUsers = async (q = '') => {
+        if (!state.token) {
+          if (listEl) {
+            listEl.innerHTML = `<div style="font-size:13px; color:var(--text-muted); padding:4px 0;">Sign in to send posts in chat.</div>`;
+          }
+          return;
+        }
+        try {
+          const data = await apiFetch(`/api/chat/users?q=${encodeURIComponent(q)}`, { silent: true });
+          const users = Array.isArray(data.users) ? data.users : [];
+          if (!listEl) return;
+          if (!users.length) {
+            listEl.innerHTML = `<div style="font-size:13px; color:var(--text-muted); padding:4px 0;">No users found.</div>`;
+            return;
+          }
+          listEl.innerHTML = users
+            .map(
+              (u) => `
+            <div class="share-chat-user-row">
+              <div class="share-chat-user-info">
+                ${renderAvatar(u, 'avatar-sm')}
+                <div class="share-chat-user-text">
+                  <strong>${escapeHtml(u.name || u.handle)}</strong>
+                  <span>@${escapeHtml(u.handle)}</span>
+                </div>
+              </div>
+              <button type="button" class="btn-primary btn-sm" data-share-send-handle="${escapeHtml(u.handle)}">Send</button>
+            </div>`
+            )
+            .join('');
+          listEl.querySelectorAll('[data-share-send-handle]').forEach((btn) => {
+            btn.onclick = async () => {
+              const handle = btn.getAttribute('data-share-send-handle');
+              btn.disabled = true;
+              btn.textContent = 'Sending...';
+              try {
+                await apiFetch('/api/chat/messages', {
+                  method: 'POST',
+                  body: JSON.stringify({ to_handle: handle, content: '', shared_post_id: post.id }),
+                });
+                btn.textContent = 'Sent!';
+                showToast(`Sent post to @${handle}`);
+                setTimeout(() => {
+                  modal.hidden = true;
+                }, 450);
+              } catch (err) {
+                btn.disabled = false;
+                btn.textContent = 'Send';
+                showToast(err.message || 'Failed to send');
+              }
+            };
+          });
+        } catch {
+          if (listEl) {
+            listEl.innerHTML = `<div style="font-size:13px; color:var(--text-muted);">Could not load users.</div>`;
+          }
+        }
+      };
+      loadShareUsers('');
+      let searchTimer = null;
+      if (searchEl) {
+        searchEl.oninput = () => {
+          clearTimeout(searchTimer);
+          searchTimer = setTimeout(() => loadShareUsers(searchEl.value.trim()), 250);
+        };
+      }
+    }
 
     document.getElementById('closeShareModalBtn').onclick = () => {
       modal.hidden = true;
@@ -3060,6 +3543,9 @@
         break;
       case 'follow':
         renderFollowView();
+        break;
+      case 'chat':
+        renderChatView();
         break;
       case 'profile':
         renderProfileView();
@@ -4368,6 +4854,14 @@
       const openPostEl = e.target.closest('[data-open-post]');
       if (openPostEl) {
         navigate('post', { postId: openPostEl.getAttribute('data-open-post') });
+        return;
+      }
+
+      const openChatEl = e.target.closest('[data-open-chat]');
+      if (openChatEl) {
+        e.stopPropagation();
+        const ch = openChatEl.getAttribute('data-open-chat');
+        if (ch) navigate('chat', { chatHandle: ch });
       }
     });
 
