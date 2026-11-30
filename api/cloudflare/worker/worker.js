@@ -12,7 +12,7 @@
 import { handleCallSignalRoute } from './call.js';
 
 let schemaReadyPromise = null;
-const SCHEMA_VERSION = '20261201-chat-v5';
+const SCHEMA_VERSION = '20261201-chat-v6';
 const DEFAULT_AVATAR_URL = 'https://orbit.spac2.com/media/default-avatar.svg';
 
 async function ensureSchema(env) {
@@ -234,6 +234,7 @@ async function ensureSchema(env) {
           receiver_id INTEGER NOT NULL,
           content TEXT NOT NULL DEFAULT '',
           shared_post_id TEXT DEFAULT '',
+          media_urls TEXT NOT NULL DEFAULT '',
           is_delivered INTEGER NOT NULL DEFAULT 0,
           is_read INTEGER NOT NULL DEFAULT 0,
           liked_by_ids TEXT NOT NULL DEFAULT '',
@@ -286,6 +287,7 @@ async function ensureSchema(env) {
         `ALTER TABLE chat_messages ADD COLUMN liked_by_ids TEXT NOT NULL DEFAULT ''`,
         `ALTER TABLE chat_messages ADD COLUMN delivered_at INTEGER DEFAULT 0`,
         `ALTER TABLE chat_messages ADD COLUMN read_at INTEGER DEFAULT 0`,
+        `ALTER TABLE chat_messages ADD COLUMN media_urls TEXT NOT NULL DEFAULT ''`,
       ];
       for (const sql of migrations) {
         await env.DB.prepare(sql).run().catch(() => null);
@@ -467,7 +469,16 @@ export default {
         return await handleToggleCommentLike(env, currentUser, decodeURIComponent(commentLikeMatch[1]), corsHeaders, ctx);
       }
 
-      // Direct Chat (Text + Shared Posts, stored in D1)
+      // Direct Chat (Text + Shared Posts + Encrypted R2 Images, stored in D1)
+      if (url.pathname === '/api/chat/media/upload' && request.method === 'POST') {
+        if (!currentUser) return json({ error: 'Unauthorized' }, 401, corsHeaders);
+        return await handleChatMediaUpload(request, env, currentUser, corsHeaders);
+      }
+      if (url.pathname.startsWith('/api/chat/media/') && request.method === 'GET') {
+        if (!currentUser) return json({ error: 'Unauthorized' }, 401, corsHeaders);
+        const key = decodeURIComponent(url.pathname.slice('/api/chat/media/'.length));
+        return await handleServeEncryptedChatMedia(env, currentUser, key, corsHeaders);
+      }
       if (url.pathname === '/api/chat/threads' && request.method === 'GET') {
         if (!currentUser) return json({ error: 'Unauthorized' }, 401, corsHeaders);
         return await handleGetChatThreads(env, currentUser, corsHeaders);
@@ -1423,7 +1434,7 @@ async function handleRealtimeSync(env, currentUser, since, postId, tab, corsHead
           `SELECT COUNT(*) AS cnt FROM chat_messages WHERE receiver_id = ? AND is_read = 0`
         ).bind(currentUser.id).first(),
         env.DB.prepare(
-          `SELECT m.id, m.sender_id, m.receiver_id, m.content, m.shared_post_id, m.is_delivered, m.is_read, m.created_at,
+          `SELECT m.id, m.sender_id, m.receiver_id, m.content, m.shared_post_id, m.media_urls, m.is_delivered, m.is_read, m.created_at,
                   su.handle AS sender_handle,
                   COALESCE(NULLIF(sop.display_name, ''), su.name) AS sender_name,
                   COALESCE(NULLIF(sop.avatar_url, ''), su.avatar_url) AS sender_avatar,
@@ -1477,6 +1488,7 @@ async function handleRealtimeSync(env, currentUser, since, postId, tab, corsHead
             content: m.content,
             shared_post_id: m.shared_post_id || '',
             shared_post: null,
+            media_urls: parseMediaUrls(m.media_urls),
             is_delivered: Boolean(m.is_delivered),
             is_read: Boolean(m.is_read),
             likes_count: likeIds.length,
@@ -3208,7 +3220,7 @@ async function handleGetChatThreads(env, currentUser, corsHeaders) {
   ).bind(Date.now(), currentUser.id).run();
 
   const rows = await env.DB.prepare(
-    `SELECT m.id, m.sender_id, m.receiver_id, m.content, m.shared_post_id, m.is_delivered, m.is_read, m.created_at
+    `SELECT m.id, m.sender_id, m.receiver_id, m.content, m.shared_post_id, m.media_urls, m.is_delivered, m.is_read, m.created_at
      FROM chat_messages m
      WHERE m.sender_id = ? OR m.receiver_id = ?
      ORDER BY m.created_at DESC
@@ -3224,12 +3236,14 @@ async function handleGetChatThreads(env, currentUser, corsHeaders) {
     if (isUnread) totalUnread += 1;
 
     if (!partnerMap.has(partnerId)) {
+      const mUrls = parseMediaUrls(r.media_urls);
       partnerMap.set(partnerId, {
         partner_id: partnerId,
         last_message: {
           id: r.id,
           content: r.content,
           shared_post_id: r.shared_post_id || '',
+          media_count: mUrls.length,
           is_delivered: Boolean(r.is_delivered),
           is_read: Boolean(r.is_read),
           is_mine: isMine,
@@ -3357,7 +3371,7 @@ async function handleGetChatMessages(env, currentUser, targetHandle, limit = 20,
   const fetchLimit = limit + 1;
   const rows = before > 0
     ? await env.DB.prepare(
-        `SELECT id, sender_id, receiver_id, content, shared_post_id, is_delivered, is_read, liked_by_ids, created_at
+        `SELECT id, sender_id, receiver_id, content, shared_post_id, media_urls, is_delivered, is_read, liked_by_ids, created_at
          FROM chat_messages
          WHERE ((sender_id = ? AND receiver_id = ?) OR (sender_id = ? AND receiver_id = ?))
            AND created_at < ?
@@ -3365,7 +3379,7 @@ async function handleGetChatMessages(env, currentUser, targetHandle, limit = 20,
          LIMIT ?`
       ).bind(currentUser.id, partner.id, partner.id, currentUser.id, before, fetchLimit).all()
     : await env.DB.prepare(
-        `SELECT id, sender_id, receiver_id, content, shared_post_id, is_delivered, is_read, liked_by_ids, created_at
+        `SELECT id, sender_id, receiver_id, content, shared_post_id, media_urls, is_delivered, is_read, liked_by_ids, created_at
          FROM chat_messages
          WHERE (sender_id = ? AND receiver_id = ?) OR (sender_id = ? AND receiver_id = ?)
          ORDER BY created_at DESC
@@ -3384,6 +3398,7 @@ async function handleGetChatMessages(env, currentUser, targetHandle, limit = 20,
         content: m.content,
         shared_post_id: m.shared_post_id || '',
         shared_post: null,
+        media_urls: parseMediaUrls(m.media_urls),
         is_delivered: Boolean(m.is_delivered),
         is_read: Boolean(m.is_read),
         likes_count: likeIds.length,
@@ -3415,9 +3430,14 @@ async function handleSendChatMessage(env, currentUser, body, corsHeaders, ctx) {
   const toHandle = String(body.to_handle || '').replace(/^@+/, '').trim();
   const content = String(body.content || '').trim().slice(0, 2000);
   const sharedPostId = String(body.shared_post_id || '').trim();
+  const mediaUrls = Array.isArray(body.media_urls)
+    ? body.media_urls.map((u) => String(u || '').trim()).filter((u) => u.startsWith('/api/chat/media/chat-encrypted/')).slice(0, 12)
+    : [];
 
   if (!toHandle) return json({ error: 'Missing recipient' }, 400, corsHeaders);
-  if (!content && !sharedPostId) return json({ error: 'Message cannot be empty' }, 400, corsHeaders);
+  if (!content && !sharedPostId && mediaUrls.length === 0) {
+    return json({ error: 'Message cannot be empty' }, 400, corsHeaders);
+  }
 
   const partner = await env.DB.prepare(
     `SELECT u.id, u.handle, u.is_verified,
@@ -3443,15 +3463,18 @@ async function handleSendChatMessage(env, currentUser, body, corsHeaders, ctx) {
 
   const id = crypto.randomUUID();
   const now = Date.now();
+  const storedMediaUrls = mediaUrls.length ? JSON.stringify(mediaUrls) : '';
   const notifPreview = sharedPostId
     ? (content ? `sent you a post: "${content.slice(0, 80)}"` : 'sent you a post in chat.')
+    : mediaUrls.length && !content
+    ? `sent you ${mediaUrls.length > 1 ? `${mediaUrls.length} photos` : 'a photo'} in chat.`
     : `sent you a message: "${content.slice(0, 80)}"`;
 
   await env.DB.batch([
     env.DB.prepare(
-      `INSERT INTO chat_messages (id, sender_id, receiver_id, content, shared_post_id, is_read, created_at)
-       VALUES (?, ?, ?, ?, ?, 0, ?)`
-    ).bind(id, currentUser.id, partner.id, content, sharedPostId, now),
+      `INSERT INTO chat_messages (id, sender_id, receiver_id, content, shared_post_id, media_urls, is_read, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, 0, ?)`
+    ).bind(id, currentUser.id, partner.id, content, sharedPostId, storedMediaUrls, now),
     env.DB.prepare(
       `INSERT INTO notifications (id, user_id, actor_id, type, post_id, message, created_at)
        VALUES (?, ?, ?, 'message', ?, ?, ?)`
@@ -3465,6 +3488,8 @@ async function handleSendChatMessage(env, currentUser, body, corsHeaders, ctx) {
       ? 'Tap to join the 1-on-1 P2P video call on Orbit.'
       : sharedPostId && !content
       ? 'Shared a post with you on Orbit.'
+      : mediaUrls.length && !content
+      ? `Sent ${mediaUrls.length > 1 ? `${mediaUrls.length} photos` : 'a photo'} on Orbit.`
       : content.slice(0, 120);
     const pushUrl = callMatch ? `/#call/${callMatch[1]}` : `/#chat/${currentUser.handle}`;
     ctx.waitUntil(
@@ -3482,6 +3507,7 @@ async function handleSendChatMessage(env, currentUser, body, corsHeaders, ctx) {
     content,
     shared_post_id: sharedPostId,
     shared_post: null,
+    media_urls: mediaUrls,
     is_delivered: false,
     is_read: false,
     likes_count: 0,
@@ -3534,11 +3560,128 @@ async function handleToggleChatMessageLike(env, currentUser, messageId, corsHead
 
 async function handleDeleteChatMessage(env, currentUser, messageId, corsHeaders) {
   const msg = await env.DB.prepare(
-    `SELECT id, sender_id FROM chat_messages WHERE id = ? LIMIT 1`
+    `SELECT id, sender_id, media_urls FROM chat_messages WHERE id = ? LIMIT 1`
   ).bind(messageId).first();
   if (!msg) return json({ error: 'Message not found' }, 404, corsHeaders);
   if (msg.sender_id !== currentUser.id) return json({ error: 'Forbidden' }, 403, corsHeaders);
 
+  const mediaUrls = parseMediaUrls(msg.media_urls);
   await env.DB.prepare(`DELETE FROM chat_messages WHERE id = ? AND sender_id = ?`).bind(messageId, currentUser.id).run();
+  if (env.MEDIA_BUCKET && mediaUrls.length) {
+    const keys = mediaUrls
+      .map((u) => (u.startsWith('/api/chat/media/') ? u.slice('/api/chat/media/'.length) : ''))
+      .filter((k) => k.startsWith('chat-encrypted/'));
+    if (keys.length) {
+      await Promise.allSettled(keys.map((k) => env.MEDIA_BUCKET.delete(k)));
+    }
+  }
   return json({ deleted: true, id: messageId }, 200, corsHeaders);
+}
+
+// ============================================================================
+// Encrypted Chat Media in R2 (AES-256-GCM, 2-party access only)
+// ============================================================================
+async function deriveChatMediaKey(env, minId, maxId) {
+  const secret = env.CHAT_MEDIA_SECRET || env.SPAC2_JWT_SECRET || 'spac2_ecosystem_super_secret_jwt_key_2026_x89a!';
+  const raw = new TextEncoder().encode(`${secret}:orbit-chat:${minId}:${maxId}`);
+  const digest = await crypto.subtle.digest('SHA-256', raw);
+  return await crypto.subtle.importKey('raw', digest, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
+}
+
+async function handleChatMediaUpload(request, env, currentUser, corsHeaders) {
+  if (!env.MEDIA_BUCKET) {
+    return json({ error: 'R2 MEDIA_BUCKET is not bound' }, 500, corsHeaders);
+  }
+  const formData = await request.formData();
+  const file = formData.get('file');
+  const toHandle = String(formData.get('to_handle') || '').replace(/^@+/, '').trim();
+  if (!file || typeof file === 'string') {
+    return json({ error: 'Missing image file' }, 400, corsHeaders);
+  }
+  if (!toHandle) {
+    return json({ error: 'Missing recipient handle' }, 400, corsHeaders);
+  }
+  if (file.size > 10 * 1024 * 1024) {
+    return json({ error: 'Image too large (max 10MB)' }, 413, corsHeaders);
+  }
+  const mime = String(file.type || 'image/jpeg').toLowerCase();
+  if (!mime.startsWith('image/')) {
+    return json({ error: 'Only image files are allowed in chat' }, 400, corsHeaders);
+  }
+
+  const partner = await env.DB.prepare(
+    `SELECT id FROM users WHERE LOWER(handle) = LOWER(?) LIMIT 1`
+  ).bind(toHandle).first();
+  if (!partner) return json({ error: 'Recipient not found' }, 404, corsHeaders);
+  if (partner.id === currentUser.id) return json({ error: 'Invalid recipient' }, 400, corsHeaders);
+
+  const blocked = await env.DB.prepare(
+    `SELECT 1 FROM blocks WHERE (blocker_id = ? AND blocked_id = ?) OR (blocker_id = ? AND blocked_id = ?) LIMIT 1`
+  ).bind(currentUser.id, partner.id, partner.id, currentUser.id).first();
+  if (blocked) return json({ error: 'Unable to send media to this user' }, 403, corsHeaders);
+
+  const minId = Math.min(currentUser.id, partner.id);
+  const maxId = Math.max(currentUser.id, partner.id);
+  const folder = `chat-encrypted/${minId}_${maxId}`;
+  const key = `${folder}/${Date.now()}-${crypto.randomUUID()}.enc`;
+
+  const plainBytes = new Uint8Array(await file.arrayBuffer());
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const aesKey = await deriveChatMediaKey(env, minId, maxId);
+  const cipherBuf = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, aesKey, plainBytes);
+  const cipherBytes = new Uint8Array(cipherBuf);
+
+  const combined = new Uint8Array(12 + cipherBytes.length);
+  combined.set(iv, 0);
+  combined.set(cipherBytes, 12);
+
+  await env.MEDIA_BUCKET.put(key, combined, {
+    httpMetadata: { contentType: 'application/octet-stream' },
+    customMetadata: { origType: mime, senderId: String(currentUser.id), pair: `${minId}_${maxId}` },
+  });
+
+  return json({ url: `/api/chat/media/${key}` }, 201, corsHeaders);
+}
+
+async function handleServeEncryptedChatMedia(env, currentUser, key, corsHeaders) {
+  if (!env.MEDIA_BUCKET) {
+    return json({ error: 'R2 MEDIA_BUCKET is not bound' }, 500, corsHeaders);
+  }
+  const match = String(key || '').match(/^chat-encrypted\/(\d+)_(\d+)\/[a-zA-Z0-9_.-]+\.enc$/);
+  if (!match) {
+    return json({ error: 'Invalid media key' }, 400, corsHeaders);
+  }
+  const minId = Number(match[1]);
+  const maxId = Number(match[2]);
+  if (currentUser.id !== minId && currentUser.id !== maxId) {
+    return json({ error: 'Forbidden' }, 403, corsHeaders);
+  }
+
+  const obj = await env.MEDIA_BUCKET.get(key);
+  if (!obj) {
+    return json({ error: 'Media not found' }, 404, corsHeaders);
+  }
+
+  const combined = new Uint8Array(await obj.arrayBuffer());
+  if (combined.length <= 12) {
+    return json({ error: 'Corrupted media' }, 500, corsHeaders);
+  }
+  const iv = combined.slice(0, 12);
+  const cipherBytes = combined.slice(12);
+  const aesKey = await deriveChatMediaKey(env, minId, maxId);
+
+  try {
+    const plainBuf = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, aesKey, cipherBytes);
+    const origType = (obj.customMetadata && obj.customMetadata.origType) || 'image/jpeg';
+    return new Response(plainBuf, {
+      status: 200,
+      headers: {
+        'Content-Type': origType,
+        'Cache-Control': 'private, max-age=86400',
+        ...corsHeaders,
+      },
+    });
+  } catch {
+    return json({ error: 'Unable to decrypt media' }, 500, corsHeaders);
+  }
 }

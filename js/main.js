@@ -84,6 +84,7 @@
     chatActiveHandle: null,
     chatActivePartner: null,
     chatMessages: [],
+    chatPendingImages: [],
     chatHasMore: false,
     chatLoadingMore: false,
     chatUnreadCount: 0,
@@ -2289,7 +2290,102 @@
     `;
   }
 
-  // --- Direct Chat (Text + Shared Posts) ---
+  // --- Direct Chat (Text + Shared Posts + Encrypted Images) ---
+  const chatMediaBlobCache = new Map();
+  const chatMediaInflight = new Map();
+
+  async function resolveEncryptedChatMediaUrl(rawUrl) {
+    if (!rawUrl || !String(rawUrl).startsWith('/api/chat/media/')) return rawUrl;
+    if (chatMediaBlobCache.has(rawUrl)) return chatMediaBlobCache.get(rawUrl);
+    if (chatMediaInflight.has(rawUrl)) return chatMediaInflight.get(rawUrl);
+
+    const p = (async () => {
+      try {
+        const res = await fetch(`${CONFIG.WORKER_URL}${rawUrl}`, {
+          headers: state.token ? { Authorization: `Bearer ${state.token}` } : {},
+        });
+        if (!res.ok) return '';
+        const blob = await res.blob();
+        const blobUrl = URL.createObjectURL(blob);
+        chatMediaBlobCache.set(rawUrl, blobUrl);
+        return blobUrl;
+      } catch {
+        return '';
+      } finally {
+        chatMediaInflight.delete(rawUrl);
+      }
+    })();
+    chatMediaInflight.set(rawUrl, p);
+    return p;
+  }
+
+  function hydrateChatEncryptedImages(container) {
+    if (!container) return;
+    container.querySelectorAll('img[data-chat-enc-src]').forEach(async (img) => {
+      const rawUrl = img.getAttribute('data-chat-enc-src');
+      if (!rawUrl) return;
+      const resolved = await resolveEncryptedChatMediaUrl(rawUrl);
+      if (resolved && document.body.contains(img)) {
+        img.src = resolved;
+        img.removeAttribute('data-chat-enc-src');
+      }
+    });
+  }
+
+  function addChatPendingImages(fileList) {
+    const files = Array.from(fileList || []).filter((f) => f && f.type && f.type.startsWith('image/'));
+    if (!files.length) return;
+    const room = Math.max(0, 12 - state.chatPendingImages.length);
+    const chosen = files.slice(0, room);
+    for (const file of chosen) {
+      state.chatPendingImages.push({
+        file,
+        previewUrl: URL.createObjectURL(file),
+      });
+    }
+    if (files.length > room) {
+      showToast('Tối đa 12 ảnh mỗi tin nhắn.');
+    }
+    updateChatMediaPreviewBar();
+  }
+
+  function updateChatMediaPreviewBar() {
+    const bar = document.getElementById('chatMediaPreviewBar');
+    const sendBtn = document.getElementById('chatSendBtn');
+    const input = document.getElementById('chatMessageInput');
+    if (bar) {
+      if (!state.chatPendingImages.length) {
+        bar.hidden = true;
+        bar.innerHTML = '';
+      } else {
+        bar.hidden = false;
+        bar.innerHTML = state.chatPendingImages
+          .map(
+            (item, idx) => `
+          <div class="chat-preview-thumb">
+            <img src="${escapeHtml(item.previewUrl)}" alt="Preview" />
+            <button type="button" class="chat-preview-remove" data-chat-remove-img="${idx}" aria-label="Remove image">×</button>
+          </div>`
+          )
+          .join('');
+        bar.querySelectorAll('[data-chat-remove-img]').forEach((btn) => {
+          btn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const idx = Number(btn.getAttribute('data-chat-remove-img'));
+            const removed = state.chatPendingImages.splice(idx, 1)[0];
+            if (removed && removed.previewUrl) {
+              try { URL.revokeObjectURL(removed.previewUrl); } catch { /* ignore */ }
+            }
+            updateChatMediaPreviewBar();
+          });
+        });
+      }
+    }
+    if (sendBtn && input) {
+      sendBtn.disabled = (!input.value.trim() && state.chatPendingImages.length === 0) || state.chatSending;
+    }
+  }
+
   function syncChatViewport() {
     const vv = window.visualViewport;
     const h = vv ? vv.height : window.innerHeight;
@@ -2414,9 +2510,10 @@
     }
   }
 
-  async function sendChatMessage(toHandle, content, sharedPostId = '') {
+  async function sendChatMessage(toHandle, content, sharedPostId = '', mediaItems = []) {
     const cleanText = String(content || '').trim();
-    if ((!cleanText && !sharedPostId) || !toHandle || state.chatSending) return;
+    const images = Array.isArray(mediaItems) ? mediaItems : [];
+    if ((!cleanText && !sharedPostId && !images.length) || !toHandle || state.chatSending) return;
     if (!requireAuth()) return;
 
     state.chatSending = true;
@@ -2425,6 +2522,7 @@
       content: cleanText,
       shared_post_id: sharedPostId,
       shared_post: null,
+      media_urls: images.map((i) => i.previewUrl),
       _sending: true,
       is_delivered: false,
       is_read: false,
@@ -2435,15 +2533,37 @@
     };
     state.chatMessages = [...state.chatMessages, optimisticMsg];
     renderChatView();
-    scrollChatToBottom();
+    scrollChatToBottom(true);
 
     try {
+      let uploadedUrls = [];
+      if (images.length) {
+        uploadedUrls = await Promise.all(
+          images.map(async (item) => {
+            const compressed = await compressImageUnder200KB(item.file);
+            const fd = new FormData();
+            fd.append('file', compressed);
+            fd.append('to_handle', toHandle);
+            const upRes = await apiFetch('/api/chat/media/upload', {
+              method: 'POST',
+              body: fd,
+            });
+            if (!upRes || !upRes.url) throw new Error('Image upload failed');
+            if (item.previewUrl) {
+              chatMediaBlobCache.set(upRes.url, item.previewUrl);
+            }
+            return upRes.url;
+          })
+        );
+      }
+
       const res = await apiFetch('/api/chat/messages', {
         method: 'POST',
         body: JSON.stringify({
           to_handle: toHandle,
           content: cleanText,
           shared_post_id: sharedPostId,
+          media_urls: uploadedUrls,
         }),
       });
       if (res && res.message) {
@@ -2457,6 +2577,7 @@
       if (state.view === 'chat') {
         renderChatView();
         scrollChatToBottom(false);
+        updateChatMediaPreviewBar();
       }
     }
   }
@@ -2566,11 +2687,51 @@
             : m.content
             ? `<div class="chat-bubble">${formatPostText(m.content)}</div>`
             : '';
+          const mUrls = Array.isArray(m.media_urls) ? m.media_urls : [];
+          let chatMediaHtml = '';
+          if (mUrls.length === 1) {
+            const raw = mUrls[0];
+            const cached = chatMediaBlobCache.get(raw);
+            const srcAttr = cached
+              ? `src="${escapeHtml(cached)}"`
+              : raw.startsWith('/api/chat/media/')
+              ? `data-chat-enc-src="${escapeHtml(raw)}" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"`
+              : `src="${escapeHtml(raw)}"`;
+            chatMediaHtml = `
+              <div class="chat-media-box is-single" data-chat-gallery="${escapeHtml(m.id)}" data-chat-gallery-idx="0">
+                <img ${srcAttr} alt="Chat photo" loading="lazy" />
+              </div>`;
+          } else if (mUrls.length > 1) {
+            const visible = mUrls.slice(0, 4);
+            const extra = mUrls.length - 4;
+            const gridCls = mUrls.length === 3 ? 'is-three' : '';
+            chatMediaHtml = `
+              <div class="chat-media-box">
+                <div class="chat-media-grid ${gridCls}">
+                  ${visible
+                    .map((raw, i) => {
+                      const cached = chatMediaBlobCache.get(raw);
+                      const srcAttr = cached
+                        ? `src="${escapeHtml(cached)}"`
+                        : raw.startsWith('/api/chat/media/')
+                        ? `data-chat-enc-src="${escapeHtml(raw)}" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"`
+                        : `src="${escapeHtml(raw)}"`;
+                      return `
+                        <div class="chat-media-cell" data-chat-gallery="${escapeHtml(m.id)}" data-chat-gallery-idx="${i}">
+                          <img ${srcAttr} alt="Chat photo ${i + 1}" loading="lazy" />
+                          ${i === 3 && extra > 0 ? `<div class="chat-media-more">+${extra}</div>` : ''}
+                        </div>`;
+                    })
+                    .join('')}
+                </div>
+              </div>`;
+          }
           return `
             <div class="chat-msg-row ${m.is_mine ? 'is-mine' : 'is-theirs'}">
               <div class="chat-bubble-row">
                 <div class="chat-bubble-wrap" data-chat-dbl-like="${escapeHtml(m.id)}">
                   ${bubbleHtml}
+                  ${chatMediaHtml}
                   ${
                     m.shared_post || m.shared_post_id
                       ? `<div class="chat-shared-post-wrap">${renderQuotedPostCard(m.shared_post, m.shared_post_id, false)}</div>`
@@ -2608,6 +2769,22 @@
 
   function bindChatMessagesEvents(chatListEl) {
     if (!chatListEl) return;
+    hydrateChatEncryptedImages(chatListEl);
+    chatListEl.querySelectorAll('[data-chat-gallery]').forEach((cell) => {
+      cell.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        const mid = cell.getAttribute('data-chat-gallery');
+        const idx = Number(cell.getAttribute('data-chat-gallery-idx') || 0);
+        const msg = state.chatMessages.find((x) => x.id === mid);
+        if (!msg || !Array.isArray(msg.media_urls) || !msg.media_urls.length) return;
+        const resolvedUrls = (
+          await Promise.all(msg.media_urls.map((u) => resolveEncryptedChatMediaUrl(u)))
+        ).filter(Boolean);
+        if (resolvedUrls.length) {
+          openGalleryLightbox(resolvedUrls, Math.min(idx, resolvedUrls.length - 1));
+        }
+      });
+    });
     chatListEl.querySelectorAll('[data-chat-like]').forEach((btn) => {
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
@@ -2712,7 +2889,13 @@
             ${buildChatMessagesHtml(p)}
           </div>
 
+          <div class="chat-media-preview-bar" id="chatMediaPreviewBar" hidden></div>
+
           <div class="chat-composer-bar" id="chatMessageForm">
+            <label class="chat-img-picker-btn" title="Chọn ảnh từ thư viện" aria-label="Chọn ảnh từ thư viện">
+              <input type="file" id="chatImageInput" accept="image/*" multiple hidden />
+              ${ICONS.image}
+            </label>
             <textarea id="chatMessageInput" rows="1" placeholder="Write a message..." maxlength="2000" autocomplete="off" autocorrect="on" autocapitalize="sentences" spellcheck="true" enterkeyhint="send" data-lpignore="true" data-form-type="other" aria-autocomplete="none"></textarea>
             <button type="button" class="btn-primary btn-sm" id="chatSendBtn" disabled>Send</button>
           </div>
@@ -2720,6 +2903,7 @@
       `;
 
       syncChatViewport();
+      updateChatMediaPreviewBar();
       const chatListEl = document.getElementById('chatMessagesList');
       if (chatListEl) {
         chatListEl.addEventListener('scroll', () => {
@@ -2741,6 +2925,36 @@
         navigate('call', { callRoomId: roomId });
       });
 
+      const chatRoomEl = el.querySelector('.chat-room');
+      if (chatRoomEl) {
+        chatRoomEl.addEventListener('dragover', (e) => {
+          e.preventDefault();
+          chatRoomEl.classList.add('is-drag-over');
+        });
+        chatRoomEl.addEventListener('dragleave', (e) => {
+          if (!chatRoomEl.contains(e.relatedTarget)) {
+            chatRoomEl.classList.remove('is-drag-over');
+          }
+        });
+        chatRoomEl.addEventListener('drop', (e) => {
+          e.preventDefault();
+          chatRoomEl.classList.remove('is-drag-over');
+          if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) {
+            addChatPendingImages(e.dataTransfer.files);
+          }
+        });
+      }
+
+      const chatImgInput = document.getElementById('chatImageInput');
+      if (chatImgInput) {
+        chatImgInput.addEventListener('change', (e) => {
+          if (e.target.files && e.target.files.length) {
+            addChatPendingImages(e.target.files);
+            e.target.value = '';
+          }
+        });
+      }
+
       const input = document.getElementById('chatMessageInput');
       const sendBtn = document.getElementById('chatSendBtn');
       if (input && sendBtn) {
@@ -2749,20 +2963,32 @@
           input.style.height = `${Math.min(110, input.scrollHeight)}px`;
         };
         const syncSendBtn = () => {
-          sendBtn.disabled = !input.value.trim() || state.chatSending;
+          sendBtn.disabled = (!input.value.trim() && state.chatPendingImages.length === 0) || state.chatSending;
         };
         const submitCurrentMessage = () => {
           const val = input.value.trim();
-          if (!val || state.chatSending) return;
+          const mediaToSend = [...state.chatPendingImages];
+          if ((!val && !mediaToSend.length) || state.chatSending) return;
           input.value = '';
+          state.chatPendingImages = [];
           autoResize();
+          updateChatMediaPreviewBar();
           syncSendBtn();
           input.focus({ preventScroll: true });
-          sendChatMessage(p.handle, val, '');
+          sendChatMessage(p.handle, val, '', mediaToSend);
         };
         input.addEventListener('input', () => {
           autoResize();
           syncSendBtn();
+        });
+        input.addEventListener('paste', (e) => {
+          if (e.clipboardData && e.clipboardData.files && e.clipboardData.files.length) {
+            const imgs = Array.from(e.clipboardData.files).filter((f) => f.type && f.type.startsWith('image/'));
+            if (imgs.length) {
+              e.preventDefault();
+              addChatPendingImages(imgs);
+            }
+          }
         });
         input.addEventListener('focus', () => {
           setTimeout(() => scrollChatToBottom(false), 180);
@@ -2809,6 +3035,8 @@
                   const lm = t.last_message || {};
                   const preview = lm.shared_post_id && !lm.content
                     ? (lm.is_mine ? 'You shared a post' : 'Sent a post')
+                    : lm.media_count && !lm.content
+                    ? (lm.is_mine ? `You sent ${lm.media_count} photo(s)` : `Sent ${lm.media_count} photo(s)`)
                     : (lm.is_mine ? `You: ${lm.content}` : lm.content || '');
                   return `
                   <button type="button" class="chat-thread-item ${t.unread_count > 0 ? 'is-unread' : ''}" data-open-chat="${escapeHtml(t.user.handle)}">
@@ -5304,6 +5532,52 @@
     };
   }
 
+  async function fetchImageAsFile(url, filenameBase = 'orbit-photo') {
+    const res = await fetch(url);
+    const blob = await res.blob();
+    const ext = blob.type.includes('png') ? 'png' : blob.type.includes('webp') ? 'webp' : 'jpg';
+    const fileName = `${filenameBase}.${ext}`;
+    return { blob, fileName, file: new File([blob], fileName, { type: blob.type || 'image/jpeg' }) };
+  }
+
+  function triggerBlobDownload(blob, fileName) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = fileName;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+  }
+
+  async function saveOrbitImagesToDevice(urlList, baseName = 'orbit-photo') {
+    const list = (Array.isArray(urlList) ? urlList : [urlList]).filter(Boolean);
+    if (!list.length) return;
+    showToast(list.length > 1 ? `Đang chuẩn bị ${list.length} ảnh...` : 'Đang lưu ảnh...');
+    try {
+      const items = await Promise.all(
+        list.map((u, idx) => fetchImageAsFile(u, list.length > 1 ? `${baseName}-${idx + 1}` : baseName))
+      );
+      const files = items.map((i) => i.file);
+      // On iOS Safari / PWA, navigator.share({ files }) opens the native Share Sheet with "Save Image / Save X Images" to Photos
+      if (typeof navigator !== 'undefined' && navigator.share && navigator.canShare && navigator.canShare({ files })) {
+        await navigator.share({ files });
+        return;
+      }
+      for (let i = 0; i < items.length; i += 1) {
+        triggerBlobDownload(items[i].blob, items[i].fileName);
+        if (i < items.length - 1) {
+          await new Promise((r) => setTimeout(r, 260));
+        }
+      }
+      showToast(list.length > 1 ? `Đã tải ${list.length} ảnh!` : 'Đã lưu ảnh!');
+    } catch (err) {
+      if (err && err.name === 'AbortError') return;
+      showToast('Không thể lưu ảnh.');
+    }
+  }
+
   function openGalleryLightbox(urls, startIndex = 0) {
     if (!urls.length) return;
     let currentIndex = Math.max(0, Math.min(startIndex, urls.length - 1));
@@ -5320,12 +5594,13 @@
         <div class="lightbox-topbar">
           <div class="lightbox-counter-pill" id="lbCounter"></div>
           <div class="lightbox-top-actions">
+            <button type="button" class="lightbox-save-all-btn" id="lbDownloadAllBtn" hidden>Lưu tất cả</button>
             <button type="button" class="lightbox-icon-btn" id="lbZoomBtn" title="Zoom" aria-label="Toggle zoom">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.35-4.35"/><path d="M11 8v6M8 11h6"/></svg>
             </button>
-            <a class="lightbox-icon-btn" id="lbDownloadBtn" download="orbit-image.webp" target="_blank" rel="noopener" title="Download" aria-label="Download image">
+            <button type="button" class="lightbox-icon-btn" id="lbDownloadBtn" title="Save image" aria-label="Save image">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-            </a>
+            </button>
             <button type="button" class="lightbox-icon-btn" id="lbCloseBtn" title="Close" aria-label="Close">×</button>
           </div>
         </div>
@@ -5345,6 +5620,7 @@
     const thumbsEl = document.getElementById('lbThumbs');
     const zoomBtn = document.getElementById('lbZoomBtn');
     const downloadBtn = document.getElementById('lbDownloadBtn');
+    const downloadAllBtn = document.getElementById('lbDownloadAllBtn');
     const closeBtn = document.getElementById('lbCloseBtn');
 
     const applyImgTransform = () => {
@@ -5378,7 +5654,18 @@
       imgEl.onload = () => {
         imgEl.style.opacity = '1';
       };
-      downloadBtn.href = urls[currentIndex];
+      downloadBtn.onclick = (e) => {
+        e.stopPropagation();
+        saveOrbitImagesToDevice([urls[currentIndex]], `orbit-photo-${currentIndex + 1}`);
+      };
+      if (downloadAllBtn) {
+        downloadAllBtn.hidden = urls.length <= 1;
+        downloadAllBtn.textContent = `Lưu tất cả (${urls.length})`;
+        downloadAllBtn.onclick = (e) => {
+          e.stopPropagation();
+          saveOrbitImagesToDevice(urls, 'orbit-photo');
+        };
+      }
 
       const showNav = urls.length > 1;
       prevBtn.hidden = !showNav;

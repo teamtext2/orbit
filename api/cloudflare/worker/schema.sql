@@ -138,6 +138,7 @@ CREATE TABLE IF NOT EXISTS chat_messages (
   receiver_id INTEGER NOT NULL,
   content TEXT NOT NULL DEFAULT '',
   shared_post_id TEXT DEFAULT '',
+  media_urls TEXT NOT NULL DEFAULT '',
   is_delivered INTEGER NOT NULL DEFAULT 0,
   is_read INTEGER NOT NULL DEFAULT 0,
   liked_by_ids TEXT NOT NULL DEFAULT '',
