@@ -9,6 +9,7 @@
  */
 
 let schemaReadyPromise = null;
+const DEFAULT_AVATAR_URL = 'https://orbit.spac2.com/media/default-avatar.svg';
 
 async function ensureSchema(env) {
   if (!env.DB) return;
@@ -708,6 +709,7 @@ async function mergeOrbitProfile(env, user) {
   if (!user) return null;
   const baseUser = {
     ...user,
+    avatar_url: user.avatar_url || DEFAULT_AVATAR_URL,
     is_verified: Boolean(user.is_verified),
   };
   const custom = await env.DB.prepare(
@@ -717,7 +719,7 @@ async function mergeOrbitProfile(env, user) {
   return {
     ...baseUser,
     name: custom.display_name || user.name,
-    avatar_url: custom.avatar_url || user.avatar_url,
+    avatar_url: custom.avatar_url || user.avatar_url || DEFAULT_AVATAR_URL,
     banner_url: custom.banner_url || user.banner_url,
     bio: custom.bio !== '' ? custom.bio : user.bio,
   };
@@ -744,20 +746,27 @@ async function ensureOrbitUser(jwtPayload, env, profileHint = null) {
   if (existing) {
     if (profileHint) {
       const nextName = displayName || existing.name;
-      const nextAvatar = avatarUrl || existing.avatar_url;
+      const nextAvatar = avatarUrl || existing.avatar_url || DEFAULT_AVATAR_URL;
       const nextBio = bio !== '' ? bio : existing.bio;
       await env.DB.prepare(
         `UPDATE users SET handle = ?, name = ?, avatar_url = ?, bio = ?, updated_at = ? WHERE id = ?`
       ).bind(exactUsername, nextName, nextAvatar, nextBio, now, existing.id).run();
       return await mergeOrbitProfile(env, { ...existing, handle: exactUsername, name: nextName, avatar_url: nextAvatar, bio: nextBio });
     }
+    if (!existing.avatar_url) {
+      await env.DB.prepare(
+        `UPDATE users SET avatar_url = ?, updated_at = ? WHERE id = ?`
+      ).bind(DEFAULT_AVATAR_URL, now, existing.id).run();
+      return await mergeOrbitProfile(env, { ...existing, avatar_url: DEFAULT_AVATAR_URL });
+    }
     return await mergeOrbitProfile(env, existing);
   }
 
+  const initialAvatarUrl = avatarUrl || DEFAULT_AVATAR_URL;
   await env.DB.prepare(
     `INSERT INTO users (spac2_user_id, handle, email, name, avatar_url, bio, created_at, updated_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-  ).bind(spac2UserId || null, exactUsername, email || null, displayName, avatarUrl, bio, now, now).run();
+  ).bind(spac2UserId || null, exactUsername, email || null, displayName, initialAvatarUrl, bio, now, now).run();
 
   const created = await env.DB.prepare(`SELECT * FROM users WHERE handle = ? LIMIT 1`).bind(exactUsername).first();
   return await mergeOrbitProfile(env, created);
@@ -1619,7 +1628,7 @@ async function handleServeUserOpenGraph(env, handle) {
         ogDesc = `Add friend & follow ${displayName} (@${row.handle}) on Spac2 Orbit · ${statsText}`;
       }
 
-      if (row.avatar_url) {
+      if (row.avatar_url && row.avatar_url !== DEFAULT_AVATAR_URL) {
         ogImage = row.avatar_url;
         twitterCard = 'summary';
       } else if (row.banner_url) {
@@ -2185,7 +2194,7 @@ async function handleUpdateMe(env, currentUser, body, corsHeaders) {
       user: {
         ...currentUser,
         name: displayName || currentUser.name,
-        avatar_url: avatarUrl || currentUser.avatar_url,
+        avatar_url: avatarUrl || currentUser.avatar_url || DEFAULT_AVATAR_URL,
         banner_url: bannerUrl || currentUser.banner_url,
         bio,
       },

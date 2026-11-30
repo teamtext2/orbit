@@ -20,6 +20,8 @@
     ACCOUNT_PROFILE_URL: `${SPAC2_ORIGIN}/account/profile.html`,
   };
 
+  const DEFAULT_AVATAR_URL = 'media/default-avatar.svg';
+
   // --- SVG Icons ---
   const ICONS = {
     comment: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5Z"/></svg>',
@@ -143,7 +145,7 @@
         handle: exactUsername,
         name: user.name || exactUsername,
         email: user.email || '',
-        avatar_url: user.avatar_url || user.avatar || '',
+        avatar_url: user.avatar_url || user.avatar || DEFAULT_AVATAR_URL,
         banner_url: user.banner_url || '',
         bio: user.bio || '',
         status: user.status || 'online',
@@ -249,8 +251,8 @@
         handle: p.username,
         name: state.user?.name || p.name || p.username,
         email: p.email || state.user?.email || '',
-        avatar: state.user?.avatar_url || p.avatar || p.avatar_url || '',
-        avatar_url: state.user?.avatar_url || p.avatar_url || p.avatar || '',
+        avatar: state.user?.avatar_url || p.avatar || p.avatar_url || DEFAULT_AVATAR_URL,
+        avatar_url: state.user?.avatar_url || p.avatar_url || p.avatar || DEFAULT_AVATAR_URL,
         banner_url: state.user?.banner_url || '',
         bio: state.user?.bio !== undefined && state.user?.bio !== '' ? state.user.bio : (p.bio || ''),
         status: p.status || 'online',
@@ -376,6 +378,22 @@
     await Promise.all(auxTasks);
     syncPushStatus();
     renderAll();
+    if (state.workerOnline) {
+      if (state.view === 'profile') {
+        const targetHandle = state.profileHandle || (state.user ? state.user.handle : null);
+        if (targetHandle && (!state.profileUser || state.profileUser.handle !== targetHandle) && !state.profileLoading) {
+          loadProfilePage(targetHandle, 0);
+        }
+      } else if (state.view === 'post' && state.activePostId) {
+        if (!state.posts.some((p) => p.id === state.activePostId)) {
+          loadPostDetail(state.activePostId);
+        }
+      } else if (state.view === 'follow') {
+        if (!state.followLoading && !state.followersList.length && !state.followingList.length) {
+          loadFollowLists(state.followTargetHandle || (state.user ? state.user.handle : null));
+        }
+      }
+    }
     startRealtimeSync();
   }
 
@@ -704,11 +722,8 @@
 
   function renderAvatar(user, sizeClass = 'avatar-md') {
     const name = (user && (user.name || user.handle)) || 'S';
-    const initial = escapeHtml(name.trim().charAt(0).toUpperCase());
-    if (user && user.avatar_url) {
-      return `<div class="avatar ${sizeClass}"><img src="${escapeHtml(user.avatar_url)}" alt="${escapeHtml(name)}" loading="lazy" /></div>`;
-    }
-    return `<div class="avatar ${sizeClass}">${initial}</div>`;
+    const avatarSrc = (user && user.avatar_url) ? user.avatar_url : DEFAULT_AVATAR_URL;
+    return `<div class="avatar ${sizeClass}"><img src="${escapeHtml(avatarSrc)}" alt="${escapeHtml(name)}" loading="lazy" /></div>`;
   }
 
   let toastTimer = null;
@@ -958,8 +973,8 @@
   }
 
   async function loadProfilePage(handle, offset = 0) {
-    if (!state.workerOnline || !handle) return;
-    if (offset > 0 && (state.profileLoadingMore || !state.profileHasMore)) return;
+    if (!handle) return;
+    if (offset > 0 && (!state.workerOnline || state.profileLoadingMore || !state.profileHasMore)) return;
     const isSameProfileWithData =
       offset === 0 &&
       state.profileUser &&
@@ -980,6 +995,7 @@
       const data = await apiFetch(
         `/api/users/${encodeURIComponent(handle)}?limit=20&offset=${offset}`
       );
+      state.workerOnline = true;
       if (data.user) {
         state.profileUser = data.user;
         if (data.is_following) {
@@ -1079,9 +1095,10 @@
   }
 
   async function loadPostDetail(postId) {
-    if (!state.workerOnline || !postId) return;
+    if (!postId) return;
     try {
       const data = await apiFetch(`/api/posts/${encodeURIComponent(postId)}`);
+      state.workerOnline = true;
       if (data && data.post) {
         const idx = state.posts.findIndex((p) => p.id === postId);
         if (idx >= 0) {
@@ -1749,7 +1766,7 @@
 
   async function loadFollowLists(targetHandle) {
     const handle = targetHandle || (state.user ? state.user.handle : null);
-    if (!state.workerOnline || !handle) {
+    if (!handle) {
       state.followersList = [];
       state.followingList = [];
       state.followLoading = false;
@@ -1765,6 +1782,7 @@
         apiFetch(`/api/users/${encodeURIComponent(handle)}/followers`),
         apiFetch(`/api/users/${encodeURIComponent(handle)}/following`),
       ]);
+      state.workerOnline = true;
       state.followersList = Array.isArray(followersRes.users) ? followersRes.users : [];
       state.followingList = Array.isArray(followingRes.users) ? followingRes.users : [];
       state.followingList.forEach((u) => {
