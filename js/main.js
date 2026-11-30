@@ -3867,11 +3867,17 @@
   function attachCallStreams() {
     const localVideo = document.getElementById('callLocalVideo');
     const remoteVideo = document.getElementById('callRemoteVideo');
-    if (localVideo && callState.localStream && localVideo.srcObject !== callState.localStream) {
-      localVideo.srcObject = callState.localStream;
+    if (localVideo && callState.localStream) {
+      if (localVideo.srcObject !== callState.localStream) {
+        localVideo.srcObject = callState.localStream;
+      }
+      localVideo.play().catch(() => null);
     }
-    if (remoteVideo && callState.remoteStream && remoteVideo.srcObject !== callState.remoteStream) {
-      remoteVideo.srcObject = callState.remoteStream;
+    if (remoteVideo && callState.remoteStream) {
+      if (remoteVideo.srcObject !== callState.remoteStream) {
+        remoteVideo.srcObject = callState.remoteStream;
+      }
+      remoteVideo.play().catch(() => null);
     }
   }
 
@@ -3887,13 +3893,20 @@
       callState.localStream.getTracks().forEach((track) => {
         pc.addTrack(track, callState.localStream);
       });
+      if (!callState.localStream.getVideoTracks().length && typeof pc.addTransceiver === 'function') {
+        try {
+          pc.addTransceiver('video', { direction: 'recvonly' });
+        } catch { /* ignore */ }
+      }
     }
 
     pc.ontrack = (event) => {
-      if (event.streams && event.streams[0]) {
+      if (event.track) {
+        if (!callState.remoteStream.getTracks().some((t) => t.id === event.track.id)) {
+          callState.remoteStream.addTrack(event.track);
+        }
+      } else if (event.streams && event.streams[0]) {
         callState.remoteStream = event.streams[0];
-      } else if (event.track) {
-        callState.remoteStream.addTrack(event.track);
       }
       callState.isConnected = true;
       if (!callState.connectedAt) {

@@ -3898,6 +3898,10 @@ video {
   z-index: 1;
 }
 
+.call-placeholder[hidden] {
+  display: none !important;
+}
+
 .call-placeholder-pulse {
   width: 74px;
   height: 74px;
