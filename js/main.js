@@ -34,6 +34,12 @@
     image: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="m21 16-5-5-6 6-3-3-4 4"/></svg>',
     camera: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>',
     video: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="2.5" y="6" width="14" height="12" rx="2.5"/><path d="m16.5 10 5-3v10l-5-3Z"/></svg>',
+    verified: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="#1D9BF0"/><path d="M9.5 12.6 11.2 14.3 15.2 10.1" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+    copy: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>',
+    check: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>',
+    bell: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>',
+    bellActive: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9ZM13.73 21a2 2 0 0 1-3.46 0"/></svg>',
+    bellOff: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13.73 21a2 2 0 0 1-3.46 0"/><path d="M18.63 13A17.89 17.89 0 0 1 18 8"/><path d="M6.26 6.26A5.86 5.86 0 0 0 6 8c0 7-3 9-3 9h14"/><path d="M18 8a6 6 0 0 0-9.33-5"/><line x1="1" y1="1" x2="23" y2="23"/></svg>',
   };
 
   // --- Application State ---
@@ -89,6 +95,8 @@
     pushSubscribed: false,
     lastRealtimeTs: Date.now(),
     followingHandles: new Set(),
+    followNotifyModes: {},
+    openFollowNotifyMenu: false,
     inlineMediaItems: [],
     profileMediaItems: [],
     modalMediaItems: [],
@@ -615,6 +623,11 @@
       .replace(/'/g, '&#39;');
   }
 
+  function renderVerifiedBadge(user) {
+    if (!user || !user.is_verified) return '';
+    return `<span class="verified-badge" title="Verified account" aria-label="Verified">${ICONS.verified}</span>`;
+  }
+
   function formatPostText(text) {
     const safe = escapeHtml(text);
     const linkTokens = [];
@@ -959,7 +972,15 @@
       const data = await apiFetch(
         `/api/users/${encodeURIComponent(handle)}?limit=20&offset=${offset}`
       );
-      if (data.user) state.profileUser = data.user;
+      if (data.user) {
+        state.profileUser = data.user;
+        if (data.is_following) {
+          state.followingHandles.add(data.user.handle);
+          state.followNotifyModes[data.user.handle] = data.follow_notify_mode || 'all';
+        } else if (state.user && data.user.handle !== state.user.handle) {
+          state.followingHandles.delete(data.user.handle);
+        }
+      }
       if (Array.isArray(data.posts)) {
         if (offset === 0) {
           state.profilePosts = data.posts;
@@ -1068,6 +1089,17 @@
 
   function parseHashRoute(fromHistory = false) {
     const hash = window.location.hash.replace(/^#/, '');
+    if (!hash) {
+      const params = new URLSearchParams(window.location.search);
+      const queryUser = (params.get('u') || params.get('profile') || '').replace(/^@+/, '').trim();
+      if (queryUser) {
+        return navigate('profile', { profileHandle: queryUser, fromHistory });
+      }
+      const queryPost = (params.get('p') || params.get('post') || '').trim();
+      if (queryPost) {
+        return navigate('post', { postId: queryPost, fromHistory });
+      }
+    }
     if (!hash || hash === 'feed') return navigate('feed', { fromHistory });
     if (hash === 'explore') return navigate('explore', { fromHistory });
     if (hash === 'notifications') return navigate('notifications', { fromHistory });
@@ -1327,7 +1359,7 @@
           }
           <div class="post-header">
             <div class="post-author-line">
-              <span class="post-name" data-open-profile="${escapeHtml(u.handle)}">${escapeHtml(u.name)}</span>
+              <span class="post-name" data-open-profile="${escapeHtml(u.handle)}">${escapeHtml(u.name)}${renderVerifiedBadge(u)}</span>
               <span class="post-handle">@${escapeHtml(u.handle)}</span>
               <span class="post-time">· ${formatRelativeTime(post.created_at)}</span>
               ${renderVisibilityBadge(post.visibility)}
@@ -1797,7 +1829,7 @@
                         <span class="post-avatar-link" data-open-profile="${escapeHtml(u.handle)}">${renderAvatar(u, 'avatar-md')}</span>
                         <div class="follow-user-meta">
                           <div class="follow-user-name-row">
-                            <span class="follow-user-name" data-open-profile="${escapeHtml(u.handle)}">${escapeHtml(u.name || u.handle)}</span>
+                            <span class="follow-user-name" data-open-profile="${escapeHtml(u.handle)}">${escapeHtml(u.name || u.handle)}${renderVerifiedBadge(u)}</span>
                             <span class="follow-user-handle">@${escapeHtml(u.handle)}</span>
                             ${u.follows_me ? '<span class="follow-badge">Follows you</span>' : ''}
                           </div>
@@ -1875,6 +1907,13 @@
 
     const mediaPosts = userPosts.filter((p) => p.media_url);
     const isFollowing = state.followingHandles.has(targetHandle);
+    const notifyMode = state.followNotifyModes[targetHandle] || 'all';
+    const notifyBtnMeta =
+      notifyMode === 'none'
+        ? { icon: ICONS.bellOff, label: 'Muted', cls: 'is-none' }
+        : notifyMode === 'highlights'
+        ? { icon: ICONS.bell, label: 'Highlights', cls: 'is-highlights' }
+        : { icon: ICONS.bellActive, label: 'All posts', cls: 'is-all' };
 
     el.innerHTML = `
       <header class="view-topbar">
@@ -1896,15 +1935,59 @@
       <div class="profile-info">
         <div class="profile-avatar-row">
           ${renderAvatar(profile, 'avatar-xl')}
-          ${
-            isMe
-              ? `<button type="button" class="btn-secondary btn-sm" id="editProfileBtn">Edit profile</button>`
-              : `<button type="button" class="${isFollowing ? 'btn-secondary' : 'btn-primary'} btn-sm" id="followToggleBtn">${
-                  isFollowing ? 'Following' : 'Follow'
-                }</button>`
-          }
+          <div class="profile-actions-row">
+            ${
+              isMe
+                ? `<button type="button" class="btn-secondary btn-sm" id="editProfileBtn">Edit profile</button>`
+                : `<button type="button" class="${isFollowing ? 'btn-secondary' : 'btn-primary'} btn-sm" id="followToggleBtn">${
+                    isFollowing ? 'Following' : 'Follow'
+                  }</button>
+                  ${
+                    isFollowing
+                      ? `<div class="follow-notify-wrap">
+                          <button type="button" class="follow-notify-btn ${notifyBtnMeta.cls}" id="followNotifyBtn" aria-label="Post notification settings" title="Post notification settings">
+                            ${notifyBtnMeta.icon}
+                            <span>${notifyBtnMeta.label}</span>
+                          </button>
+                          ${
+                            state.openFollowNotifyMenu
+                              ? `<div class="follow-notify-menu" role="menu">
+                                  <div class="follow-notify-menu-title">Thông báo bài viết</div>
+                                  <button type="button" class="follow-notify-option ${notifyMode === 'all' ? 'is-selected' : ''}" data-follow-notify-mode="all" role="menuitem">
+                                    <div class="follow-notify-option-text">
+                                      <strong>Tất cả bài viết</strong>
+                                      <span>Nhận thông báo mỗi khi đăng bài mới</span>
+                                    </div>
+                                    ${notifyMode === 'all' ? `<span class="follow-notify-check">${ICONS.check}</span>` : ''}
+                                  </button>
+                                  <button type="button" class="follow-notify-option ${notifyMode === 'highlights' ? 'is-selected' : ''}" data-follow-notify-mode="highlights" role="menuitem">
+                                    <div class="follow-notify-option-text">
+                                      <strong>Bài viết nổi bật</strong>
+                                      <span>Chỉ thông báo những bài viết nổi bật</span>
+                                    </div>
+                                    ${notifyMode === 'highlights' ? `<span class="follow-notify-check">${ICONS.check}</span>` : ''}
+                                  </button>
+                                  <button type="button" class="follow-notify-option ${notifyMode === 'none' ? 'is-selected' : ''}" data-follow-notify-mode="none" role="menuitem">
+                                    <div class="follow-notify-option-text">
+                                      <strong>Chỉ follow, không thông báo</strong>
+                                      <span>Tắt thông báo bài viết từ người này</span>
+                                    </div>
+                                    ${notifyMode === 'none' ? `<span class="follow-notify-check">${ICONS.check}</span>` : ''}
+                                  </button>
+                                </div>`
+                              : ''
+                          }
+                        </div>`
+                      : ''
+                  }`
+            }
+            <button type="button" class="btn-secondary btn-sm" id="shareProfileBtn" aria-label="Share profile" title="Share friend link">
+              ${ICONS.share}
+              <span>Share</span>
+            </button>
+          </div>
         </div>
-        <h2 class="profile-name">${escapeHtml(profile.name)}</h2>
+        <h2 class="profile-name">${escapeHtml(profile.name)}${renderVerifiedBadge(profile)}</h2>
         <div class="profile-handle">@${escapeHtml(profile.handle)}</div>
         <p class="profile-bio">${escapeHtml(profile.bio || 'No bio yet.')}</p>
         <div class="profile-stats">
@@ -1991,6 +2074,17 @@
     const editBtn = document.getElementById('editProfileBtn');
     if (editBtn) editBtn.addEventListener('click', () => navigate('account'));
 
+    const shareProfileBtn = document.getElementById('shareProfileBtn');
+    if (shareProfileBtn) {
+      shareProfileBtn.addEventListener('click', () => {
+        openShareModal({
+          type: 'profile',
+          user: profile,
+          url: getProfileShareUrl(profile.handle),
+        });
+      });
+    }
+
     if (isMe) {
       el.querySelectorAll('[data-open-compose]').forEach((node) => {
         node.addEventListener('click', (e) => {
@@ -2011,10 +2105,14 @@
     if (followBtn) {
       followBtn.addEventListener('click', async () => {
         if (!requireAuth()) return;
+        state.openFollowNotifyMenu = false;
         if (state.followingHandles.has(targetHandle)) {
           state.followingHandles.delete(targetHandle);
         } else {
           state.followingHandles.add(targetHandle);
+          if (!state.followNotifyModes[targetHandle]) {
+            state.followNotifyModes[targetHandle] = 'all';
+          }
         }
         if (state.workerOnline) {
           await apiFetch(`/api/users/${encodeURIComponent(targetHandle)}/follow`, { method: 'POST' }).catch(() => null);
@@ -2022,6 +2120,37 @@
         renderProfileView();
       });
     }
+
+    const followNotifyBtn = document.getElementById('followNotifyBtn');
+    if (followNotifyBtn) {
+      followNotifyBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        state.openFollowNotifyMenu = !state.openFollowNotifyMenu;
+        renderProfileView();
+      });
+    }
+
+    el.querySelectorAll('[data-follow-notify-mode]').forEach((optBtn) => {
+      optBtn.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        const mode = optBtn.getAttribute('data-follow-notify-mode');
+        state.followNotifyModes[targetHandle] = mode;
+        state.openFollowNotifyMenu = false;
+        renderProfileView();
+        const msgMap = {
+          all: 'Đã bật thông báo tất cả bài viết.',
+          highlights: 'Chỉ thông báo bài viết nổi bật.',
+          none: 'Đã tắt thông báo bài viết (chỉ follow).',
+        };
+        showToast(msgMap[mode] || 'Updated.');
+        if (state.workerOnline) {
+          await apiFetch(`/api/users/${encodeURIComponent(targetHandle)}/follow-notify`, {
+            method: 'POST',
+            body: JSON.stringify({ notify_mode: mode }),
+          }).catch(() => null);
+        }
+      });
+    });
   }
 
   function renderAccountView() {
@@ -2060,7 +2189,7 @@
                   </div>
                 </div>
                 <div class="account-identity">
-                  <h2 class="account-hero-name">${escapeHtml(u.name)}</h2>
+                  <h2 class="account-hero-name">${escapeHtml(u.name)}${renderVerifiedBadge(u)}</h2>
                   <div class="account-hero-handle">@${escapeHtml(u.handle)}</div>
                 </div>
                 <div class="account-form-divider"></div>
@@ -2091,7 +2220,7 @@
                 </span>
               </div>
               ${renderAvatar(u, 'avatar-lg')}
-              <h2 class="account-hero-name">${escapeHtml(u.name)}</h2>
+              <h2 class="account-hero-name">${escapeHtml(u.name)}${renderVerifiedBadge(u)}</h2>
               <div class="account-hero-handle">@${escapeHtml(u.handle)}</div>
             </div>`
       }
@@ -2307,6 +2436,118 @@
     return `${base}/p/${encodeURIComponent(postId)}`;
   }
 
+  function getProfileShareUrl(handle) {
+    const base = CONFIG.WORKER_URL.replace(/\/+$/, '');
+    const clean = String(handle || '').replace(/^@+/, '').trim();
+    return `${base}/u/${encodeURIComponent(clean)}`;
+  }
+
+  async function copyToClipboard(text) {
+    try {
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(text);
+        return true;
+      }
+    } catch {
+      // Fallback below
+    }
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand('copy');
+      ta.remove();
+      return ok;
+    } catch {
+      return false;
+    }
+  }
+
+  function openShareModal({ type = 'post', post = null, user = null, url = '' }) {
+    const modal = document.getElementById('genericModal');
+    const content = document.getElementById('genericModalContent');
+    if (!modal || !content) return;
+
+    const targetUser = user || (post && post.user) || { handle: 'spac2', name: 'Spac2 Orbit', avatar_url: '' };
+    const title = type === 'profile' ? 'Share Profile' : 'Share Post';
+    const previewTitle = `${escapeHtml(targetUser.name || targetUser.handle)}${renderVerifiedBadge(targetUser)}`;
+    let previewSub = `@${escapeHtml(targetUser.handle)}`;
+    if (type === 'post' && post) {
+      const rawText = String(post.content || '').replace(/\s+/g, ' ').trim();
+      previewSub = rawText
+        ? escapeHtml(rawText)
+        : post.media_url
+        ? `Shared media by @${escapeHtml(targetUser.handle)}`
+        : `@${escapeHtml(targetUser.handle)}`;
+    } else if (type === 'profile') {
+      previewSub = targetUser.bio
+        ? escapeHtml(String(targetUser.bio).replace(/\s+/g, ' ').trim())
+        : `Add friend & follow @${escapeHtml(targetUser.handle)} on Spac2 Orbit`;
+    }
+
+    const encodedUrl = encodeURIComponent(url);
+    const shareText = type === 'profile'
+      ? `Connect with ${targetUser.name || targetUser.handle} (@${targetUser.handle}) on Spac2 Orbit`
+      : `${targetUser.name || targetUser.handle} on Spac2 Orbit`;
+    const encodedText = encodeURIComponent(shareText);
+
+    content.innerHTML = `
+      <div class="share-modal-header">
+        <h3>${title}</h3>
+        <button type="button" class="share-modal-close" id="closeShareModalBtn" aria-label="Close">×</button>
+      </div>
+      <div class="share-preview-card">
+        ${renderAvatar(targetUser, 'avatar-md')}
+        <div class="share-preview-meta">
+          <div class="share-preview-title">${previewTitle}</div>
+          <div class="share-preview-sub">${previewSub}</div>
+        </div>
+      </div>
+      <div class="share-link-box">
+        <input type="text" class="share-link-input" id="shareLinkInput" value="${escapeHtml(url)}" readonly aria-label="Share link" />
+        <button type="button" class="btn-primary btn-sm share-copy-btn" id="shareCopyBtn">
+          ${ICONS.copy}
+          <span>Copy link</span>
+        </button>
+      </div>
+      <div class="share-platforms">
+        <a class="share-platform-btn" href="https://www.facebook.com/sharer/sharer.php?u=${encodedUrl}" target="_blank" rel="noopener noreferrer">Facebook</a>
+        <a class="share-platform-btn" href="https://twitter.com/intent/tweet?url=${encodedUrl}&text=${encodedText}" target="_blank" rel="noopener noreferrer">X / Twitter</a>
+        <a class="share-platform-btn" href="https://t.me/share/url?url=${encodedUrl}&text=${encodedText}" target="_blank" rel="noopener noreferrer">Telegram</a>
+      </div>
+    `;
+
+    modal.hidden = false;
+
+    document.getElementById('closeShareModalBtn').onclick = () => {
+      modal.hidden = true;
+    };
+
+    const linkInput = document.getElementById('shareLinkInput');
+    linkInput.onclick = () => linkInput.select();
+
+    const copyBtn = document.getElementById('shareCopyBtn');
+    copyBtn.onclick = async () => {
+      const ok = await copyToClipboard(url);
+      if (ok) {
+        copyBtn.innerHTML = `${ICONS.check}<span>Copied!</span>`;
+        showToast(type === 'profile' ? 'Profile link copied!' : 'Post link copied!');
+        setTimeout(() => {
+          if (document.body.contains(copyBtn)) {
+            copyBtn.innerHTML = `${ICONS.copy}<span>Copy link</span>`;
+          }
+        }, 2000);
+      } else {
+        linkInput.select();
+        showToast('Press Ctrl+C to copy the link.');
+      }
+    };
+  }
+
   function renderPostDetailView() {
     const el = document.getElementById('view-post');
     const post = state.posts.find((p) => p.id === state.activePostId);
@@ -2340,7 +2581,7 @@
         ${renderAvatar(c.user, 'avatar-sm')}
         <div class="post-body">
           <div class="post-author-line">
-            <span class="post-name">${escapeHtml(c.user.name)}</span>
+            <span class="post-name">${escapeHtml(c.user.name)}${renderVerifiedBadge(c.user)}</span>
             <span class="post-handle">@${escapeHtml(c.user.handle)}</span>
             <span class="post-time">· ${formatRelativeTime(c.created_at)}</span>
           </div>
@@ -2499,7 +2740,7 @@
       sideCard.innerHTML = `
         ${renderAvatar(u, 'avatar-md')}
         <div style="min-width:0; flex:1;">
-          <div style="font-weight:700; font-size:14px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(u.name)}</div>
+          <div style="font-weight:700; font-size:14px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(u.name)}${renderVerifiedBadge(u)}</div>
           <div style="color:var(--text-muted); font-size:13px;">@${escapeHtml(u.handle)}</div>
         </div>
       `;
@@ -3682,6 +3923,10 @@
         state.openMenuPostId = null;
         renderActiveView();
       }
+      if (state.openFollowNotifyMenu && !e.target.closest('.follow-notify-wrap')) {
+        state.openFollowNotifyMenu = false;
+        renderProfileView();
+      }
 
       const openProfile = e.target.closest('[data-open-profile]');
       if (openProfile) {
@@ -3720,14 +3965,7 @@
           }
         } else if (action === 'share') {
           const url = getPostShareUrl(pid);
-          const shareTitle = post.user ? `${post.user.name || post.user.handle} on Spac2 Orbit` : 'Spac2 Orbit';
-          const shareText = post.content ? String(post.content).slice(0, 140) : '';
-          if (navigator.share) {
-            navigator.share({ title: shareTitle, text: shareText, url }).catch(() => {});
-          } else {
-            navigator.clipboard?.writeText(url);
-            showToast('Post link copied.');
-          }
+          openShareModal({ type: 'post', post, url });
         }
         return;
       }
@@ -4123,7 +4361,7 @@
           <button type="button" class="mention-suggest-item ${idx === selectedIndex ? 'is-active' : ''}" data-mention-idx="${idx}">
             ${renderAvatar(u, 'avatar-sm')}
             <span class="mention-suggest-meta">
-              <span class="mention-suggest-name">${escapeHtml(u.name || u.handle)}</span>
+              <span class="mention-suggest-name">${escapeHtml(u.name || u.handle)}${renderVerifiedBadge(u)}</span>
               <span class="mention-suggest-handle">@${escapeHtml(u.handle)}</span>
             </span>
           </button>`

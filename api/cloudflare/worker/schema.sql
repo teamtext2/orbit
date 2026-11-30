@@ -16,6 +16,7 @@ CREATE TABLE IF NOT EXISTS users (
   followers_count INTEGER NOT NULL DEFAULT 0,
   following_count INTEGER NOT NULL DEFAULT 0,
   posts_count INTEGER NOT NULL DEFAULT 0,
+  is_verified INTEGER NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
 );
@@ -36,6 +37,7 @@ CREATE TABLE IF NOT EXISTS posts (
   likes_count INTEGER NOT NULL DEFAULT 0,
   comments_count INTEGER NOT NULL DEFAULT 0,
   reposts_count INTEGER NOT NULL DEFAULT 0,
+  highlight_notified INTEGER NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL,
   FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 );
@@ -88,6 +90,7 @@ CREATE INDEX IF NOT EXISTS idx_reposts_user ON reposts(user_id, created_at DESC)
 CREATE TABLE IF NOT EXISTS follows (
   follower_id INTEGER NOT NULL,
   following_id INTEGER NOT NULL,
+  notify_mode TEXT NOT NULL DEFAULT 'all', -- 'all' | 'highlights' | 'none'
   created_at INTEGER NOT NULL,
   PRIMARY KEY (follower_id, following_id),
   FOREIGN KEY (follower_id) REFERENCES users(id) ON DELETE CASCADE,

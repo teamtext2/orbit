@@ -274,6 +274,7 @@
     <div class="tabs">
       <button type="button" class="tab-btn is-active" data-tab="reports">Reported Posts</button>
       <button type="button" class="tab-btn" data-tab="posts">All Posts</button>
+      <button type="button" class="tab-btn" data-tab="users">Users &amp; Verified</button>
     </div>
 
     <section id="reportsPanel" class="card">
@@ -297,6 +298,17 @@
         </div>
       </div>
       <div id="postsList"><p class="muted">Connect to load posts.</p></div>
+    </section>
+
+    <section id="usersPanel" class="card" hidden>
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; margin-bottom:14px; flex-wrap:wrap;">
+        <h2 style="margin:0; font-size:17px;">Users &amp; Verified Badge (Tích xanh)</h2>
+        <div style="display:flex; gap:8px; flex:1; max-width:360px;">
+          <input type="search" id="userSearchInput" placeholder="Search name or @handle..." />
+          <button type="button" class="btn btn-secondary" id="userSearchBtn">Search</button>
+        </div>
+      </div>
+      <div id="usersList"><p class="muted">Connect to load users.</p></div>
     </section>
   </main>
 
@@ -443,12 +455,67 @@
         });
       }
 
+      async function loadUsers() {
+        const q = document.getElementById('userSearchInput').value.trim();
+        const container = document.getElementById('usersList');
+        container.innerHTML = '<p class="muted">Loading users...</p>';
+        const data = await adminFetch(`/api/admin/users?q=${encodeURIComponent(q)}&limit=40&offset=0`);
+        const users = data.users || [];
+        if (!users.length) {
+          container.innerHTML = '<p class="muted">No users found.</p>';
+          return;
+        }
+        const verifiedSvg = '<svg viewBox="0 0 24 24" width="16" height="16" style="vertical-align:-3px;margin-left:4px;" aria-label="Verified"><circle cx="12" cy="12" r="10" fill="#1D9BF0"/><path d="M9.5 12.6 11.2 14.3 15.2 10.1" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+        container.innerHTML = users.map((u) => `
+          <div class="item-card" style="display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap;">
+            <div style="display:flex; align-items:center; gap:12px; min-width:0;">
+              ${
+                u.avatar_url
+                  ? `<img src="${esc(u.avatar_url)}" alt="${esc(u.name)}" style="width:42px; height:42px; border-radius:50%; object-fit:cover; border:1px solid var(--border);" />`
+                  : `<div style="width:42px; height:42px; border-radius:50%; background:#fff2e6; color:var(--accent); display:flex; align-items:center; justify-content:center; font-weight:800;">${esc((u.name || u.handle || '?').slice(0, 1).toUpperCase())}</div>`
+              }
+              <div style="min-width:0;">
+                <div style="font-weight:700;">
+                  ${esc(u.name)}${u.is_verified ? verifiedSvg : ''}
+                  ${u.is_verified ? '<span class="pill pill-ok" style="margin-left:6px;">Verified</span>' : ''}
+                </div>
+                <div class="muted">@${esc(u.handle)} · ${u.followers_count} followers · ${u.posts_count} posts</div>
+              </div>
+            </div>
+            <div>
+              <button type="button" class="btn ${u.is_verified ? 'btn-secondary' : 'btn-primary'}" data-verify-handle="${esc(u.handle)}" data-next-verified="${u.is_verified ? '0' : '1'}">
+                ${u.is_verified ? 'Revoke Verified' : 'Grant Verified (Tích xanh)'}
+              </button>
+            </div>
+          </div>
+        `).join('');
+
+        container.querySelectorAll('[data-verify-handle]').forEach((btn) => {
+          btn.onclick = async () => {
+            const handle = btn.getAttribute('data-verify-handle');
+            const nextVal = btn.getAttribute('data-next-verified') === '1';
+            btn.disabled = true;
+            try {
+              await adminFetch(`/api/admin/users/${encodeURIComponent(handle)}/verify`, {
+                method: 'POST',
+                body: JSON.stringify({ is_verified: nextVal }),
+              });
+              await loadUsers();
+            } catch (err) {
+              showError(err.message);
+              btn.disabled = false;
+            }
+          };
+        });
+      }
+
       async function loadAll() {
         showError('');
         try {
           await loadStats();
           if (activeTab === 'reports') await loadReports();
-          else await loadPosts();
+          else if (activeTab === 'posts') await loadPosts();
+          else await loadUsers();
         } catch (err) {
           showError(err.message);
         }
@@ -463,6 +530,8 @@
       document.getElementById('reportStatusFilter').onchange = loadReports;
       document.getElementById('postSearchBtn').onclick = loadPosts;
       document.getElementById('postSearchInput').onkeydown = (e) => { if (e.key === 'Enter') loadPosts(); };
+      document.getElementById('userSearchBtn').onclick = loadUsers;
+      document.getElementById('userSearchInput').onkeydown = (e) => { if (e.key === 'Enter') loadUsers(); };
 
       document.querySelectorAll('[data-tab]').forEach((btn) => {
         btn.onclick = () => {
@@ -470,6 +539,7 @@
           document.querySelectorAll('[data-tab]').forEach((b) => b.classList.toggle('is-active', b === btn));
           document.getElementById('reportsPanel').hidden = activeTab !== 'reports';
           document.getElementById('postsPanel').hidden = activeTab !== 'posts';
+          document.getElementById('usersPanel').hidden = activeTab !== 'users';
           loadAll();
         };
       });

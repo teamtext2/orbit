@@ -28,6 +28,7 @@ async function ensureSchema(env) {
           followers_count INTEGER NOT NULL DEFAULT 0,
           following_count INTEGER NOT NULL DEFAULT 0,
           posts_count INTEGER NOT NULL DEFAULT 0,
+          is_verified INTEGER NOT NULL DEFAULT 0,
           created_at INTEGER NOT NULL,
           updated_at INTEGER NOT NULL
         )`,
@@ -48,6 +49,7 @@ async function ensureSchema(env) {
           likes_count INTEGER NOT NULL DEFAULT 0,
           comments_count INTEGER NOT NULL DEFAULT 0,
           reposts_count INTEGER NOT NULL DEFAULT 0,
+          highlight_notified INTEGER NOT NULL DEFAULT 0,
           created_at INTEGER NOT NULL,
           FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
         )`,
@@ -99,6 +101,7 @@ async function ensureSchema(env) {
         `CREATE TABLE IF NOT EXISTS follows (
           follower_id INTEGER NOT NULL,
           following_id INTEGER NOT NULL,
+          notify_mode TEXT NOT NULL DEFAULT 'all',
           created_at INTEGER NOT NULL,
           PRIMARY KEY (follower_id, following_id),
           FOREIGN KEY (follower_id) REFERENCES users(id) ON DELETE CASCADE,
@@ -222,6 +225,9 @@ async function ensureSchema(env) {
         `ALTER TABLE comments ADD COLUMN reply_to_name TEXT NOT NULL DEFAULT ''`,
         `ALTER TABLE comments ADD COLUMN likes_count INTEGER NOT NULL DEFAULT 0`,
         `ALTER TABLE posts ADD COLUMN is_nsfw INTEGER NOT NULL DEFAULT 0`,
+        `ALTER TABLE posts ADD COLUMN highlight_notified INTEGER NOT NULL DEFAULT 0`,
+        `ALTER TABLE users ADD COLUMN is_verified INTEGER NOT NULL DEFAULT 0`,
+        `ALTER TABLE follows ADD COLUMN notify_mode TEXT NOT NULL DEFAULT 'all'`,
       ];
       for (const sql of migrations) {
         await env.DB.prepare(sql).run().catch(() => null);
@@ -261,6 +267,17 @@ export default {
         const sharePostId = decodeURIComponent(url.pathname.slice('/p/'.length)).replace(/\/+$/, '');
         if (sharePostId) {
           return await handleServePostOpenGraph(env, sharePostId);
+        }
+      }
+
+      // Per-User / Friend Invite Open Graph Share Card: GET /u/<handle> or GET /@<handle>
+      if (request.method === 'GET' && (url.pathname.startsWith('/u/') || url.pathname.startsWith('/@'))) {
+        const rawHandle = url.pathname.startsWith('/u/')
+          ? url.pathname.slice('/u/'.length)
+          : url.pathname.slice('/@'.length);
+        const shareHandle = decodeURIComponent(rawHandle).replace(/^@+/, '').replace(/\/+$/, '');
+        if (shareHandle) {
+          return await handleServeUserOpenGraph(env, shareHandle);
         }
       }
 
@@ -400,25 +417,28 @@ export default {
         const rows = q
           ? await env.DB.prepare(
               `SELECT u.handle,
+                      u.is_verified,
                       COALESCE(NULLIF(op.display_name, ''), u.name) AS name,
                       COALESCE(NULLIF(op.avatar_url, ''), u.avatar_url) AS avatar_url
                FROM users u
                LEFT JOIN orbit_user_profiles op ON op.user_id = u.id
                WHERE u.handle LIKE ? OR u.name LIKE ? OR op.display_name LIKE ?
-               ORDER BY u.followers_count DESC, u.created_at DESC LIMIT 8`
+               ORDER BY u.is_verified DESC, u.followers_count DESC, u.created_at DESC LIMIT 8`
             ).bind(likeQ, likeQ, likeQ).all()
           : await env.DB.prepare(
               `SELECT u.handle,
+                      u.is_verified,
                       COALESCE(NULLIF(op.display_name, ''), u.name) AS name,
                       COALESCE(NULLIF(op.avatar_url, ''), u.avatar_url) AS avatar_url
                FROM users u
                LEFT JOIN orbit_user_profiles op ON op.user_id = u.id
-               ORDER BY u.followers_count DESC, u.created_at DESC LIMIT 8`
+               ORDER BY u.is_verified DESC, u.followers_count DESC, u.created_at DESC LIMIT 8`
             ).all();
-        return json({ users: rows.results || [] }, 200, corsHeaders);
+        const users = (rows.results || []).map((u) => ({ ...u, is_verified: Boolean(u.is_verified) }));
+        return json({ users }, 200, corsHeaders);
       }
 
-      const userMatch = url.pathname.match(/^\/api\/users\/([^/]+)(?:\/(follow|block|followers|following))?$/);
+      const userMatch = url.pathname.match(/^\/api\/users\/([^/]+)(?:\/(follow|follow-notify|block|followers|following))?$/);
       if (userMatch) {
         const handle = decodeURIComponent(userMatch[1]).toLowerCase();
         const action = userMatch[2];
@@ -432,7 +452,13 @@ export default {
         }
         if (action === 'follow' && request.method === 'POST') {
           if (!currentUser) return json({ error: 'Unauthorized' }, 401, corsHeaders);
-          return await handleToggleFollow(env, currentUser, handle, corsHeaders, ctx);
+          const body = await request.json().catch(() => ({}));
+          return await handleToggleFollow(env, currentUser, handle, body, corsHeaders, ctx);
+        }
+        if (action === 'follow-notify' && (request.method === 'POST' || request.method === 'PATCH')) {
+          if (!currentUser) return json({ error: 'Unauthorized' }, 401, corsHeaders);
+          const body = await request.json().catch(() => ({}));
+          return await handleSetFollowNotify(env, currentUser, handle, body, corsHeaders);
         }
         if (action === 'block' && request.method === 'POST') {
           if (!currentUser) return json({ error: 'Unauthorized' }, 401, corsHeaders);
@@ -534,7 +560,7 @@ export default {
         const viewerId = currentUser ? currentUser.id : -1;
         const likeQ = `%${q}%`;
         const rows = await env.DB.prepare(
-          `SELECT p.*, u.handle,
+          `SELECT p.*, u.handle, u.is_verified, u.is_verified,
                   COALESCE(NULLIF(op.display_name, ''), u.name) AS name,
                   COALESCE(NULLIF(op.avatar_url, ''), u.avatar_url) AS avatar_url,
                   COALESCE(NULLIF(op.bio, ''), u.bio) AS bio,
@@ -576,6 +602,17 @@ export default {
         if (adminReportMatch && request.method === 'POST') {
           const body = await request.json().catch(() => ({}));
           return await handleAdminResolveReport(env, currentUser, decodeURIComponent(adminReportMatch[1]), body, corsHeaders);
+        }
+        if (url.pathname === '/api/admin/users' && request.method === 'GET') {
+          const q = (url.searchParams.get('q') || '').trim();
+          const limit = Math.min(100, Math.max(1, Number(url.searchParams.get('limit') || 30)));
+          const offset = Math.max(0, Number(url.searchParams.get('offset') || 0));
+          return await handleAdminListUsers(env, q, limit, offset, corsHeaders);
+        }
+        const adminVerifyMatch = url.pathname.match(/^\/api\/admin\/users\/([^/]+)\/verify$/);
+        if (adminVerifyMatch && request.method === 'POST') {
+          const body = await request.json().catch(() => ({}));
+          return await handleAdminVerifyUser(env, decodeURIComponent(adminVerifyMatch[1]), body, corsHeaders);
         }
       }
 
@@ -669,12 +706,16 @@ function b64UrlDecodeStr(str) {
 // ============================================================================
 async function mergeOrbitProfile(env, user) {
   if (!user) return null;
+  const baseUser = {
+    ...user,
+    is_verified: Boolean(user.is_verified),
+  };
   const custom = await env.DB.prepare(
     `SELECT display_name, avatar_url, banner_url, bio FROM orbit_user_profiles WHERE user_id = ? LIMIT 1`
   ).bind(user.id).first();
-  if (!custom) return user;
+  if (!custom) return baseUser;
   return {
-    ...user,
+    ...baseUser,
     name: custom.display_name || user.name,
     avatar_url: custom.avatar_url || user.avatar_url,
     banner_url: custom.banner_url || user.banner_url,
@@ -806,6 +847,7 @@ function mapPostRows(rows) {
         name: r.name,
         avatar_url: r.avatar_url,
         bio: r.bio,
+        is_verified: Boolean(r.is_verified),
       },
     };
   });
@@ -824,7 +866,7 @@ async function handleGetFeed(request, env, currentUser, tab, limit, offset, seed
 
   if (tab === 'following' && currentUser) {
     sql = `
-      SELECT p.*, u.handle,
+      SELECT p.*, u.handle, u.is_verified,
              COALESCE(NULLIF(op.display_name, ''), u.name) AS name,
              COALESCE(NULLIF(op.avatar_url, ''), u.avatar_url) AS avatar_url,
              COALESCE(NULLIF(op.bio, ''), u.bio) AS bio,
@@ -856,7 +898,7 @@ async function handleGetFeed(request, env, currentUser, tab, limit, offset, seed
     params = [viewerId, viewerId, viewerId, viewerId, viewerId, viewerId, viewerId, viewerId, viewerId, viewerId, fetchLimit, offset];
   } else {
     sql = `
-      SELECT p.*, u.handle,
+      SELECT p.*, u.handle, u.is_verified,
              COALESCE(NULLIF(op.display_name, ''), u.name) AS name,
              COALESCE(NULLIF(op.avatar_url, ''), u.avatar_url) AS avatar_url,
              COALESCE(NULLIF(op.bio, ''), u.bio) AS bio,
@@ -900,7 +942,7 @@ async function handleGetForYouFeed(request, env, currentUser, limit, offset, see
 
   // 1. Fetch candidate pool excluding blocked users & hidden posts
   const candidatesRes = await env.DB.prepare(
-    `SELECT p.*, u.handle,
+    `SELECT p.*, u.handle, u.is_verified,
             COALESCE(NULLIF(op.display_name, ''), u.name) AS name,
             COALESCE(NULLIF(op.avatar_url, ''), u.avatar_url) AS avatar_url,
             COALESCE(NULLIF(op.bio, ''), u.bio) AS bio,
@@ -1108,7 +1150,7 @@ async function handleRealtimeSync(env, currentUser, since, postId, tab, corsHead
   let newPostsParams;
   if (tab === 'following' && currentUser) {
     newPostsSql = `
-      SELECT p.*, u.handle,
+      SELECT p.*, u.handle, u.is_verified,
              COALESCE(NULLIF(op.display_name, ''), u.name) AS name,
              COALESCE(NULLIF(op.avatar_url, ''), u.avatar_url) AS avatar_url,
              COALESCE(NULLIF(op.bio, ''), u.bio) AS bio,
@@ -1140,7 +1182,7 @@ async function handleRealtimeSync(env, currentUser, since, postId, tab, corsHead
     newPostsParams = [viewerId, viewerId, safeSince, viewerId, viewerId, viewerId, viewerId, viewerId, viewerId, viewerId, viewerId];
   } else {
     newPostsSql = `
-      SELECT p.*, u.handle,
+      SELECT p.*, u.handle, u.is_verified,
              COALESCE(NULLIF(op.display_name, ''), u.name) AS name,
              COALESCE(NULLIF(op.avatar_url, ''), u.avatar_url) AS avatar_url,
              COALESCE(NULLIF(op.bio, ''), u.bio) AS bio,
@@ -1166,7 +1208,7 @@ async function handleRealtimeSync(env, currentUser, since, postId, tab, corsHead
     promises.push(
       env.DB.prepare(
         `SELECT c.id, c.post_id, c.parent_id, c.reply_to_handle, c.reply_to_name, c.content, c.likes_count, c.created_at,
-                u.handle,
+                u.handle, u.is_verified,
                 COALESCE(NULLIF(op.display_name, ''), u.name) AS name,
                 COALESCE(NULLIF(op.avatar_url, ''), u.avatar_url) AS avatar_url,
                 EXISTS(SELECT 1 FROM comment_likes cl WHERE cl.comment_id = c.id AND cl.user_id = ?) AS liked_by_me
@@ -1213,7 +1255,7 @@ async function handleRealtimeSync(env, currentUser, since, postId, tab, corsHead
         likes_count: c.likes_count || 0,
         liked_by_me: Boolean(c.liked_by_me),
         created_at: c.created_at,
-        user: { handle: c.handle, name: c.name, avatar_url: c.avatar_url },
+        user: { handle: c.handle, name: c.name, avatar_url: c.avatar_url, is_verified: Boolean(c.is_verified) },
       })),
       new_notifications: notifsRes.results || [],
     },
@@ -1383,11 +1425,11 @@ async function handleCreatePost(env, currentUser, body, corsHeaders, ctx) {
     env.DB.prepare(`UPDATE users SET posts_count = posts_count + 1 WHERE id = ?`).bind(currentUser.id),
   ];
 
-  // Notify followers when posting public/followers post
+  // Notify followers who opted into 'all' posts when posting public/followers post
   let followerIds = [];
   if (visibility !== 'private') {
     const followersRes = await env.DB.prepare(
-      `SELECT follower_id FROM follows WHERE following_id = ? AND follower_id != ? LIMIT 500`
+      `SELECT follower_id FROM follows WHERE following_id = ? AND follower_id != ? AND COALESCE(notify_mode, 'all') = 'all' LIMIT 500`
     ).bind(currentUser.id, currentUser.id).all();
     followerIds = (followersRes.results || []).map((r) => r.follower_id);
 
@@ -1397,7 +1439,7 @@ async function handleCreatePost(env, currentUser, body, corsHeaders, ctx) {
           `INSERT INTO notifications (id, user_id, actor_id, type, post_id, message, created_at)
            SELECT lower(hex(randomblob(16))), follower_id, ?, 'post', ?, 'published a new post.', ?
            FROM follows
-           WHERE following_id = ? AND follower_id != ?
+           WHERE following_id = ? AND follower_id != ? AND COALESCE(notify_mode, 'all') = 'all'
            LIMIT 500`
         ).bind(currentUser.id, id, now, currentUser.id, currentUser.id)
       );
@@ -1539,10 +1581,101 @@ async function handleServePostOpenGraph(env, postId) {
   });
 }
 
+async function handleServeUserOpenGraph(env, handle) {
+  const cleanHandle = String(handle || '').replace(/^@+/, '').trim();
+  let resolvedHandle = cleanHandle;
+  const defaultImage = 'https://orbit.spac2.com/media/thum.png?v=7';
+
+  let ogTitle = cleanHandle ? `@${cleanHandle} on Spac2 Orbit` : 'Spac2 Orbit — Connect & share';
+  let ogDesc = 'Connect fast, add friends, and share every moment on Spac2 Orbit.';
+  let ogImage = defaultImage;
+  let twitterCard = 'summary_large_image';
+
+  try {
+    const row = await env.DB.prepare(
+      `SELECT u.handle, u.is_verified, u.followers_count, u.posts_count,
+              COALESCE(NULLIF(op.display_name, ''), u.name) AS name,
+              COALESCE(NULLIF(op.avatar_url, ''), u.avatar_url) AS avatar_url,
+              COALESCE(NULLIF(op.banner_url, ''), u.banner_url) AS banner_url,
+              COALESCE(NULLIF(op.bio, ''), u.bio) AS bio
+       FROM users u
+       LEFT JOIN orbit_user_profiles op ON op.user_id = u.id
+       WHERE LOWER(u.handle) = LOWER(?)
+       LIMIT 1`
+    ).bind(cleanHandle).first();
+
+    if (row) {
+      resolvedHandle = row.handle;
+      const displayName = row.name || row.handle || 'Spac2 User';
+      const verifiedMark = row.is_verified ? ' ✓' : '';
+      ogTitle = `${displayName} (@${row.handle})${verifiedMark} — Spac2 Orbit`;
+
+      const bioText = String(row.bio || '').replace(/\s+/g, ' ').trim();
+      const statsText = `${row.followers_count || 0} followers · ${row.posts_count || 0} posts`;
+      if (bioText) {
+        const clipped = bioText.length > 140 ? `${bioText.slice(0, 137)}...` : bioText;
+        ogDesc = `${clipped} (${statsText})`;
+      } else {
+        ogDesc = `Add friend & follow ${displayName} (@${row.handle}) on Spac2 Orbit · ${statsText}`;
+      }
+
+      if (row.avatar_url) {
+        ogImage = row.avatar_url;
+        twitterCard = 'summary';
+      } else if (row.banner_url) {
+        ogImage = row.banner_url;
+        twitterCard = 'summary_large_image';
+      }
+    }
+  } catch {
+    // Fallback to default OG tags on error
+  }
+
+  const targetAppUrl = `https://orbit.spac2.com/#profile/${encodeURIComponent(resolvedHandle)}`;
+  const shareUrl = `https://api.orbit.spac2.com/u/${encodeURIComponent(resolvedHandle)}`;
+
+  const html = `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>${escapeOgHtml(ogTitle)}</title>
+  <meta name="description" content="${escapeOgHtml(ogDesc)}" />
+  <meta property="og:type" content="profile" />
+  <meta property="og:site_name" content="Spac2 Orbit" />
+  <meta property="profile:username" content="${escapeOgHtml(resolvedHandle)}" />
+  <meta property="og:title" content="${escapeOgHtml(ogTitle)}" />
+  <meta property="og:description" content="${escapeOgHtml(ogDesc)}" />
+  <meta property="og:url" content="${escapeOgHtml(shareUrl)}" />
+  <meta property="og:image" content="${escapeOgHtml(ogImage)}" />
+  <meta property="og:image:alt" content="${escapeOgHtml(ogTitle)}" />
+  <meta name="twitter:card" content="${twitterCard}" />
+  <meta name="twitter:site" content="@spac2com" />
+  <meta name="twitter:title" content="${escapeOgHtml(ogTitle)}" />
+  <meta name="twitter:description" content="${escapeOgHtml(ogDesc)}" />
+  <meta name="twitter:image" content="${escapeOgHtml(ogImage)}" />
+  <link rel="canonical" href="${escapeOgHtml(targetAppUrl)}" />
+  <meta http-equiv="refresh" content="0;url=${escapeOgHtml(targetAppUrl)}" />
+  <script>window.location.replace(${JSON.stringify(targetAppUrl)});</script>
+</head>
+<body style="font-family:sans-serif;padding:24px;color:#0f1419;">
+  <p>Opening @${escapeOgHtml(resolvedHandle)}'s profile on <a href="${escapeOgHtml(targetAppUrl)}">Spac2 Orbit</a>...</p>
+</body>
+</html>`;
+
+  return new Response(html, {
+    status: 200,
+    headers: {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Cache-Control': 'public, max-age=120',
+    },
+  });
+}
+
 async function handleGetPostDetail(env, currentUser, postId, corsHeaders) {
   const viewerId = currentUser ? currentUser.id : -1;
   const row = await env.DB.prepare(
-    `SELECT p.*, u.handle,
+    `SELECT p.*, u.handle, u.is_verified,
             COALESCE(NULLIF(op.display_name, ''), u.name) AS name,
             COALESCE(NULLIF(op.avatar_url, ''), u.avatar_url) AS avatar_url,
             COALESCE(NULLIF(op.bio, ''), u.bio) AS bio,
@@ -1571,7 +1704,7 @@ async function handleGetPostDetail(env, currentUser, postId, corsHeaders) {
 
   const commentsRes = await env.DB.prepare(
     `SELECT c.id, c.post_id, c.parent_id, c.reply_to_handle, c.reply_to_name, c.content, c.likes_count, c.created_at,
-            u.handle,
+            u.handle, u.is_verified,
             COALESCE(NULLIF(op.display_name, ''), u.name) AS name,
             COALESCE(NULLIF(op.avatar_url, ''), u.avatar_url) AS avatar_url,
             EXISTS(SELECT 1 FROM comment_likes cl WHERE cl.comment_id = c.id AND cl.user_id = ?) AS liked_by_me
@@ -1591,7 +1724,7 @@ async function handleGetPostDetail(env, currentUser, postId, corsHeaders) {
     likes_count: c.likes_count || 0,
     liked_by_me: Boolean(c.liked_by_me),
     created_at: c.created_at,
-    user: { handle: c.handle, name: c.name, avatar_url: c.avatar_url },
+    user: { handle: c.handle, name: c.name, avatar_url: c.avatar_url, is_verified: Boolean(c.is_verified) },
   }));
 
   return json({ post }, 200, corsHeaders);
@@ -1653,7 +1786,14 @@ async function handleDeletePost(env, currentUser, postId, corsHeaders) {
 }
 
 async function handleToggleLike(env, currentUser, postId, corsHeaders, ctx) {
-  const post = await env.DB.prepare(`SELECT user_id FROM posts WHERE id = ?`).bind(postId).first();
+  const post = await env.DB.prepare(
+    `SELECT p.user_id, p.content, p.visibility, p.likes_count, p.highlight_notified,
+            COALESCE(NULLIF(op.display_name, ''), u.name) AS author_name
+     FROM posts p
+     JOIN users u ON u.id = p.user_id
+     LEFT JOIN orbit_user_profiles op ON op.user_id = u.id
+     WHERE p.id = ?`
+  ).bind(postId).first();
   if (!post) return json({ error: 'Post not found' }, 404, corsHeaders);
 
   const existing = await env.DB.prepare(`SELECT 1 FROM likes WHERE user_id = ? AND post_id = ?`)
@@ -1667,15 +1807,16 @@ async function handleToggleLike(env, currentUser, postId, corsHeaders, ctx) {
     return json({ liked: false }, 200, corsHeaders);
   }
 
+  const now = Date.now();
   const batch = [
-    env.DB.prepare(`INSERT INTO likes (user_id, post_id, created_at) VALUES (?, ?, ?)`).bind(currentUser.id, postId, Date.now()),
+    env.DB.prepare(`INSERT INTO likes (user_id, post_id, created_at) VALUES (?, ?, ?)`).bind(currentUser.id, postId, now),
     env.DB.prepare(`UPDATE posts SET likes_count = likes_count + 1 WHERE id = ?`).bind(postId),
   ];
   if (post.user_id !== currentUser.id) {
     batch.push(
       env.DB.prepare(
         `INSERT INTO notifications (id, user_id, actor_id, type, post_id, message, created_at) VALUES (?, ?, ?, 'like', ?, ?, ?)`
-      ).bind(crypto.randomUUID(), post.user_id, currentUser.id, postId, 'liked your post.', Date.now())
+      ).bind(crypto.randomUUID(), post.user_id, currentUser.id, postId, 'liked your post.', now)
     );
   }
   await env.DB.batch(batch);
@@ -1689,6 +1830,41 @@ async function handleToggleLike(env, currentUser, postId, corsHeaders, ctx) {
       })
     );
   }
+
+  // Highlighted post notification for followers with notify_mode = 'highlights' (threshold: 5 likes)
+  const newLikesCount = Number(post.likes_count || 0) + 1;
+  if (post.visibility !== 'private' && !post.highlight_notified && newLikesCount >= 5) {
+    const claimed = await env.DB.prepare(
+      `UPDATE posts SET highlight_notified = 1 WHERE id = ? AND COALESCE(highlight_notified, 0) = 0`
+    ).bind(postId).run();
+    if (claimed.meta && claimed.meta.changes > 0) {
+      const hlRes = await env.DB.prepare(
+        `SELECT follower_id FROM follows WHERE following_id = ? AND follower_id != ? AND notify_mode = 'highlights' LIMIT 500`
+      ).bind(post.user_id, post.user_id).all();
+      const hlFollowerIds = (hlRes.results || []).map((r) => r.follower_id);
+      if (hlFollowerIds.length) {
+        await env.DB.prepare(
+          `INSERT INTO notifications (id, user_id, actor_id, type, post_id, message, created_at)
+           SELECT lower(hex(randomblob(16))), follower_id, ?, 'post', ?, 'shared a highlighted post.', ?
+           FROM follows
+           WHERE following_id = ? AND follower_id != ? AND notify_mode = 'highlights'
+           LIMIT 500`
+        ).bind(post.user_id, postId, now, post.user_id, post.user_id).run();
+        if (ctx && typeof ctx.waitUntil === 'function') {
+          const preview = post.content ? String(post.content).slice(0, 120) : 'Popular post on Orbit.';
+          ctx.waitUntil(
+            sendPushToUsers(env, hlFollowerIds, {
+              title: `Highlighted post from ${post.author_name || 'Orbit'}`,
+              body: preview,
+              url: `/#post/${postId}`,
+              tag: `highlight-${postId}`,
+            })
+          );
+        }
+      }
+    }
+  }
+
   return json({ liked: true }, 200, corsHeaders);
 }
 
@@ -1863,6 +2039,7 @@ async function handleAddComment(env, currentUser, postId, body, corsHeaders, ctx
           handle: currentUser.handle,
           name: currentUser.name,
           avatar_url: currentUser.avatar_url,
+          is_verified: Boolean(currentUser.is_verified),
         },
       },
     },
@@ -1875,14 +2052,14 @@ async function handleAddComment(env, currentUser, postId, body, corsHeaders, ctx
 // User Profile, Follow & Block
 // ============================================================================
 async function handleGetUserProfile(env, currentUser, handle, limit, offset, corsHeaders) {
-  const rawUser = await env.DB.prepare(`SELECT * FROM users WHERE handle = ? LIMIT 1`).bind(handle).first();
+  const rawUser = await env.DB.prepare(`SELECT * FROM users WHERE LOWER(handle) = LOWER(?) LIMIT 1`).bind(handle).first();
   if (!rawUser) return json({ error: 'User not found' }, 404, corsHeaders);
   const user = await mergeOrbitProfile(env, rawUser);
 
   const viewerId = currentUser ? currentUser.id : -1;
   const fetchLimit = limit + 1;
   const postsRes = await env.DB.prepare(
-    `SELECT p.*, u.handle,
+    `SELECT p.*, u.handle, u.is_verified,
             COALESCE(NULLIF(op.display_name, ''), u.name) AS name,
             COALESCE(NULLIF(op.avatar_url, ''), u.avatar_url) AS avatar_url,
             COALESCE(NULLIF(op.bio, ''), u.bio) AS bio,
@@ -1909,14 +2086,24 @@ async function handleGetUserProfile(env, currentUser, handle, limit, offset, cor
   const hasMore = results.length > limit;
 
   let isFollowing = false;
+  let followNotifyMode = 'all';
   if (currentUser) {
-    const f = await env.DB.prepare(`SELECT 1 FROM follows WHERE follower_id = ? AND following_id = ?`)
+    const f = await env.DB.prepare(`SELECT notify_mode FROM follows WHERE follower_id = ? AND following_id = ?`)
       .bind(currentUser.id, user.id).first();
     isFollowing = Boolean(f);
+    if (f && ['all', 'highlights', 'none'].includes(f.notify_mode)) {
+      followNotifyMode = f.notify_mode;
+    }
   }
 
   return json(
-    { user, is_following: isFollowing, posts: mapPostRows(results.slice(0, limit)), has_more: hasMore },
+    {
+      user,
+      is_following: isFollowing,
+      follow_notify_mode: followNotifyMode,
+      posts: mapPostRows(results.slice(0, limit)),
+      has_more: hasMore,
+    },
     200,
     corsHeaders
   );
@@ -1978,12 +2165,12 @@ async function handleUpdateMe(env, currentUser, body, corsHeaders) {
   );
 }
 
-async function handleToggleFollow(env, currentUser, handle, corsHeaders, ctx) {
-  const target = await env.DB.prepare(`SELECT id FROM users WHERE handle = ?`).bind(handle).first();
+async function handleToggleFollow(env, currentUser, handle, body, corsHeaders, ctx) {
+  const target = await env.DB.prepare(`SELECT id FROM users WHERE LOWER(handle) = LOWER(?) LIMIT 1`).bind(handle).first();
   if (!target) return json({ error: 'User not found' }, 404, corsHeaders);
   if (target.id === currentUser.id) return json({ error: 'Cannot follow yourself' }, 400, corsHeaders);
 
-  const existing = await env.DB.prepare(`SELECT 1 FROM follows WHERE follower_id = ? AND following_id = ?`)
+  const existing = await env.DB.prepare(`SELECT notify_mode FROM follows WHERE follower_id = ? AND following_id = ?`)
     .bind(currentUser.id, target.id).first();
 
   if (existing) {
@@ -1995,8 +2182,11 @@ async function handleToggleFollow(env, currentUser, handle, corsHeaders, ctx) {
     return json({ following: false }, 200, corsHeaders);
   }
 
+  const notifyMode = body && ['all', 'highlights', 'none'].includes(body.notify_mode) ? body.notify_mode : 'all';
+
   await env.DB.batch([
-    env.DB.prepare(`INSERT INTO follows (follower_id, following_id, created_at) VALUES (?, ?, ?)`).bind(currentUser.id, target.id, Date.now()),
+    env.DB.prepare(`INSERT INTO follows (follower_id, following_id, notify_mode, created_at) VALUES (?, ?, ?, ?)`)
+      .bind(currentUser.id, target.id, notifyMode, Date.now()),
     env.DB.prepare(`UPDATE users SET following_count = following_count + 1 WHERE id = ?`).bind(currentUser.id),
     env.DB.prepare(`UPDATE users SET followers_count = followers_count + 1 WHERE id = ?`).bind(target.id),
     env.DB.prepare(
@@ -2015,7 +2205,28 @@ async function handleToggleFollow(env, currentUser, handle, corsHeaders, ctx) {
     );
   }
 
-  return json({ following: true }, 200, corsHeaders);
+  return json({ following: true, notify_mode: notifyMode }, 200, corsHeaders);
+}
+
+async function handleSetFollowNotify(env, currentUser, handle, body, corsHeaders) {
+  const notifyMode = body && ['all', 'highlights', 'none'].includes(body.notify_mode) ? body.notify_mode : null;
+  if (!notifyMode) {
+    return json({ error: 'Invalid notify_mode. Must be all, highlights, or none.' }, 400, corsHeaders);
+  }
+
+  const target = await env.DB.prepare(`SELECT id, handle FROM users WHERE LOWER(handle) = LOWER(?) LIMIT 1`)
+    .bind(handle).first();
+  if (!target) return json({ error: 'User not found' }, 404, corsHeaders);
+
+  const res = await env.DB.prepare(
+    `UPDATE follows SET notify_mode = ? WHERE follower_id = ? AND following_id = ?`
+  ).bind(notifyMode, currentUser.id, target.id).run();
+
+  if (!res.meta || res.meta.changes === 0) {
+    return json({ error: 'Not following this user' }, 400, corsHeaders);
+  }
+
+  return json({ status: 'ok', handle: target.handle, notify_mode: notifyMode }, 200, corsHeaders);
 }
 
 async function handleGetUserFollows(env, currentUser, handle, mode, corsHeaders) {
@@ -2024,7 +2235,7 @@ async function handleGetUserFollows(env, currentUser, handle, mode, corsHeaders)
   if (!target) return json({ error: 'User not found' }, 404, corsHeaders);
 
   const query = mode === 'followers'
-    ? `SELECT u.id, u.handle,
+    ? `SELECT u.id, u.handle, u.is_verified,
               COALESCE(NULLIF(op.display_name, ''), u.name) AS name,
               COALESCE(NULLIF(op.avatar_url, ''), u.avatar_url) AS avatar_url,
               COALESCE(NULLIF(op.bio, ''), u.bio) AS bio
@@ -2034,7 +2245,7 @@ async function handleGetUserFollows(env, currentUser, handle, mode, corsHeaders)
        WHERE f.following_id = ?
        ORDER BY f.created_at DESC
        LIMIT 100`
-    : `SELECT u.id, u.handle,
+    : `SELECT u.id, u.handle, u.is_verified,
               COALESCE(NULLIF(op.display_name, ''), u.name) AS name,
               COALESCE(NULLIF(op.avatar_url, ''), u.avatar_url) AS avatar_url,
               COALESCE(NULLIF(op.bio, ''), u.bio) AS bio
@@ -2064,6 +2275,7 @@ async function handleGetUserFollows(env, currentUser, handle, mode, corsHeaders)
     name: u.name,
     avatar_url: u.avatar_url || '',
     bio: u.bio || '',
+    is_verified: Boolean(u.is_verified),
     is_following: myFollowingIds.has(u.id),
     follows_me: myFollowerIds.has(u.id),
   }));
@@ -2350,7 +2562,7 @@ async function handleAdminStats(env, corsHeaders) {
 async function handleAdminListPosts(env, q, limit, offset, corsHeaders) {
   const likeQ = `%${q}%`;
   const sql = q
-    ? `SELECT p.*, u.handle,
+    ? `SELECT p.*, u.handle, u.is_verified,
               COALESCE(NULLIF(op.display_name, ''), u.name) AS name,
               COALESCE(NULLIF(op.avatar_url, ''), u.avatar_url) AS avatar_url,
               (SELECT COUNT(*) FROM post_reports pr WHERE pr.post_id = p.id AND pr.status = 'pending') AS pending_reports_count
@@ -2359,7 +2571,7 @@ async function handleAdminListPosts(env, q, limit, offset, corsHeaders) {
        LEFT JOIN orbit_user_profiles op ON op.user_id = u.id
        WHERE p.content LIKE ? OR u.handle LIKE ? OR u.name LIKE ?
        ORDER BY p.created_at DESC LIMIT ? OFFSET ?`
-    : `SELECT p.*, u.handle,
+    : `SELECT p.*, u.handle, u.is_verified,
               COALESCE(NULLIF(op.display_name, ''), u.name) AS name,
               COALESCE(NULLIF(op.avatar_url, ''), u.avatar_url) AS avatar_url,
               (SELECT COUNT(*) FROM post_reports pr WHERE pr.post_id = p.id AND pr.status = 'pending') AS pending_reports_count
@@ -2482,6 +2694,59 @@ async function handleAdminResolveReport(env, currentUser, reportId, body, corsHe
   ).bind(currentUser ? currentUser.id : null, Date.now(), reportId).run();
 
   return json({ status: 'dismissed', id: reportId }, 200, corsHeaders);
+}
+
+async function handleAdminListUsers(env, q, limit, offset, corsHeaders) {
+  const likeQ = `%${q}%`;
+  const sql = q
+    ? `SELECT u.id, u.handle, u.is_verified, u.followers_count, u.following_count, u.posts_count, u.created_at,
+              COALESCE(NULLIF(op.display_name, ''), u.name) AS name,
+              COALESCE(NULLIF(op.avatar_url, ''), u.avatar_url) AS avatar_url
+       FROM users u
+       LEFT JOIN orbit_user_profiles op ON op.user_id = u.id
+       WHERE u.handle LIKE ? OR u.name LIKE ? OR op.display_name LIKE ?
+       ORDER BY u.is_verified DESC, u.followers_count DESC, u.created_at DESC
+       LIMIT ? OFFSET ?`
+    : `SELECT u.id, u.handle, u.is_verified, u.followers_count, u.following_count, u.posts_count, u.created_at,
+              COALESCE(NULLIF(op.display_name, ''), u.name) AS name,
+              COALESCE(NULLIF(op.avatar_url, ''), u.avatar_url) AS avatar_url
+       FROM users u
+       LEFT JOIN orbit_user_profiles op ON op.user_id = u.id
+       ORDER BY u.is_verified DESC, u.followers_count DESC, u.created_at DESC
+       LIMIT ? OFFSET ?`;
+
+  const rows = q
+    ? await env.DB.prepare(sql).bind(likeQ, likeQ, likeQ, limit, offset).all()
+    : await env.DB.prepare(sql).bind(limit, offset).all();
+
+  const users = (rows.results || []).map((u) => ({
+    id: u.id,
+    handle: u.handle,
+    name: u.name,
+    avatar_url: u.avatar_url || '',
+    followers_count: u.followers_count || 0,
+    following_count: u.following_count || 0,
+    posts_count: u.posts_count || 0,
+    is_verified: Boolean(u.is_verified),
+    created_at: u.created_at,
+  }));
+
+  return json({ users }, 200, corsHeaders);
+}
+
+async function handleAdminVerifyUser(env, handle, body, corsHeaders) {
+  const cleanHandle = String(handle || '').replace(/^@+/, '').trim();
+  if (!cleanHandle) return json({ error: 'Missing handle' }, 400, corsHeaders);
+
+  const user = await env.DB.prepare(`SELECT id, handle, is_verified FROM users WHERE LOWER(handle) = LOWER(?) LIMIT 1`)
+    .bind(cleanHandle).first();
+  if (!user) return json({ error: 'User not found' }, 404, corsHeaders);
+
+  const nextVerified = body && body.is_verified !== undefined ? (body.is_verified ? 1 : 0) : (user.is_verified ? 0 : 1);
+  await env.DB.prepare(`UPDATE users SET is_verified = ?, updated_at = ? WHERE id = ?`)
+    .bind(nextVerified, Date.now(), user.id).run();
+
+  return json({ status: 'ok', handle: user.handle, is_verified: Boolean(nextVerified) }, 200, corsHeaders);
 }
 
 // ============================================================================

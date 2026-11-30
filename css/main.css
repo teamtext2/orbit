@@ -2790,3 +2790,277 @@ video {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* ============================================================================
+   Verified Blue Checkmark Badge & Custom Share Popup
+   ============================================================================ */
+.verified-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  vertical-align: -2px;
+  margin-left: 4px;
+  flex-shrink: 0;
+  line-height: 1;
+}
+
+.verified-badge svg {
+  width: 15px;
+  height: 15px;
+  display: block;
+}
+
+.profile-name .verified-badge svg,
+.account-hero-name .verified-badge svg {
+  width: 18px;
+  height: 18px;
+}
+
+.profile-actions-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.share-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.share-modal-header h3 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 800;
+}
+
+.share-modal-close {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  border: none;
+  background: var(--bg-soft, #f3f5f7);
+  color: var(--text);
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.share-modal-close:hover {
+  background: var(--border);
+}
+
+.share-preview-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: var(--bg-soft, #f7f9fa);
+  margin-bottom: 14px;
+}
+
+.share-preview-meta {
+  min-width: 0;
+  flex: 1;
+}
+
+.share-preview-title {
+  font-weight: 700;
+  font-size: 14.5px;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.share-preview-sub {
+  font-size: 13px;
+  color: var(--text-muted);
+  margin-top: 2px;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.share-link-box {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 6px 6px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg);
+  margin-bottom: 14px;
+}
+
+.share-link-input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font-size: 13.5px;
+  font-family: inherit;
+  outline: none;
+}
+
+.share-copy-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.share-platforms {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.share-platform-btn {
+  flex: 1;
+  min-width: 90px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 9px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: none;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.share-platform-btn:hover {
+  background: var(--bg-soft, #f3f5f7);
+  border-color: var(--border-strong);
+}
+
+/* ============================================================================
+   Follow Notification Bell & Preference Dropdown
+   ============================================================================ */
+.follow-notify-wrap {
+  position: relative;
+  display: inline-flex;
+}
+
+.follow-notify-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 11px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.follow-notify-btn:hover {
+  background: var(--bg-soft, #f3f5f7);
+}
+
+.follow-notify-btn.is-all {
+  border-color: var(--accent, #fc8424);
+  color: var(--accent, #fc8424);
+  background: #fff7f0;
+}
+
+.follow-notify-btn.is-highlights {
+  border-color: #1d9bf0;
+  color: #1d9bf0;
+  background: #f0f8ff;
+}
+
+.follow-notify-btn.is-none {
+  color: var(--text-muted);
+}
+
+.follow-notify-btn svg {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+}
+
+.follow-notify-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 60;
+  width: 268px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  box-shadow: var(--shadow-lg);
+  padding: 6px;
+}
+
+.follow-notify-menu-title {
+  font-size: 11.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+  padding: 6px 10px 4px;
+}
+
+.follow-notify-option {
+  width: 100%;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 10px;
+  border: none;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.14s ease;
+}
+
+.follow-notify-option:hover {
+  background: var(--bg-soft, #f3f5f7);
+}
+
+.follow-notify-option.is-selected {
+  background: #fff7f0;
+}
+
+.follow-notify-option-text strong {
+  display: block;
+  font-size: 13.5px;
+  font-weight: 700;
+}
+
+.follow-notify-option-text span {
+  display: block;
+  font-size: 12px;
+  color: var(--text-muted);
+  margin-top: 1px;
+}
+
+.follow-notify-check {
+  color: var(--accent, #fc8424);
+  flex-shrink: 0;
+  margin-top: 2px;
+}
