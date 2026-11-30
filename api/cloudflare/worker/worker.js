@@ -9,7 +9,7 @@
  */
 
 let schemaReadyPromise = null;
-const SCHEMA_VERSION = '20261201-chat-v2';
+const SCHEMA_VERSION = '20261201-chat-v4';
 const DEFAULT_AVATAR_URL = 'https://orbit.spac2.com/media/default-avatar.svg';
 
 async function ensureSchema(env) {
@@ -232,6 +232,7 @@ async function ensureSchema(env) {
           shared_post_id TEXT DEFAULT '',
           is_delivered INTEGER NOT NULL DEFAULT 0,
           is_read INTEGER NOT NULL DEFAULT 0,
+          liked_by_ids TEXT NOT NULL DEFAULT '',
           delivered_at INTEGER DEFAULT 0,
           read_at INTEGER DEFAULT 0,
           created_at INTEGER NOT NULL,
@@ -257,6 +258,7 @@ async function ensureSchema(env) {
         `ALTER TABLE users ADD COLUMN is_verified INTEGER NOT NULL DEFAULT 0`,
         `ALTER TABLE follows ADD COLUMN notify_mode TEXT NOT NULL DEFAULT 'all'`,
         `ALTER TABLE chat_messages ADD COLUMN is_delivered INTEGER NOT NULL DEFAULT 0`,
+        `ALTER TABLE chat_messages ADD COLUMN liked_by_ids TEXT NOT NULL DEFAULT ''`,
         `ALTER TABLE chat_messages ADD COLUMN delivered_at INTEGER DEFAULT 0`,
         `ALTER TABLE chat_messages ADD COLUMN read_at INTEGER DEFAULT 0`,
       ];
@@ -266,6 +268,9 @@ async function ensureSchema(env) {
 
       await env.DB.prepare(
         `CREATE INDEX IF NOT EXISTS idx_comments_parent ON comments(parent_id, created_at ASC)`
+      ).run();
+      await env.DB.prepare(
+        `CREATE INDEX IF NOT EXISTS idx_chat_receiver_delivered ON chat_messages(receiver_id, is_delivered)`
       ).run();
 
       await env.DB.prepare(
@@ -446,10 +451,17 @@ export default {
         const body = await request.json().catch(() => ({}));
         return await handleSendChatMessage(env, currentUser, body, corsHeaders, ctx);
       }
+      const chatLikeMatch = url.pathname.match(/^\/api\/chat\/messages\/([^/]+)\/like$/);
+      if (chatLikeMatch && request.method === 'POST') {
+        if (!currentUser) return json({ error: 'Unauthorized' }, 401, corsHeaders);
+        return await handleToggleChatMessageLike(env, currentUser, decodeURIComponent(chatLikeMatch[1]), corsHeaders);
+      }
       const chatUserMatch = url.pathname.match(/^\/api\/chat\/messages\/([^/]+)$/);
       if (chatUserMatch && request.method === 'GET') {
         if (!currentUser) return json({ error: 'Unauthorized' }, 401, corsHeaders);
-        return await handleGetChatMessages(env, currentUser, decodeURIComponent(chatUserMatch[1]), corsHeaders);
+        const limit = Math.min(30, Math.max(1, Number(url.searchParams.get('limit') || 20)));
+        const before = Math.max(0, Number(url.searchParams.get('before') || 0));
+        return await handleGetChatMessages(env, currentUser, decodeURIComponent(chatUserMatch[1]), limit, before, corsHeaders);
       }
 
       // User Profile & Social Graph
@@ -1384,49 +1396,63 @@ async function handleRealtimeSync(env, currentUser, since, postId, tab, corsHead
            LEFT JOIN orbit_user_profiles sop ON sop.user_id = su.id
            JOIN users ru ON ru.id = m.receiver_id
            WHERE (m.receiver_id = ? OR m.sender_id = ?) AND m.created_at > ?
-           ORDER BY m.created_at ASC LIMIT 30`
+           ORDER BY m.created_at ASC LIMIT 20`
         ).bind(currentUser.id, currentUser.id, safeSince).all(),
       ];
 
       if (chatPartner) {
-        chatQueries.push(
-          env.DB.prepare(
-            `SELECT m.id, m.is_delivered, m.is_read
-             FROM chat_messages m
-             JOIN users u ON u.id = m.receiver_id
-             WHERE m.sender_id = ? AND LOWER(u.handle) = LOWER(?)
-             ORDER BY m.created_at DESC LIMIT 60`
-          ).bind(currentUser.id, chatPartner).all()
-        );
+        const partnerRow = await env.DB.prepare(
+          `SELECT id FROM users WHERE LOWER(handle) = LOWER(?) LIMIT 1`
+        ).bind(chatPartner).first();
+        if (partnerRow) {
+          chatQueries.push(
+            env.DB.prepare(
+              `SELECT m.id, m.is_delivered, m.is_read, m.liked_by_ids
+               FROM chat_messages m
+               WHERE (m.sender_id = ? AND m.receiver_id = ?) OR (m.sender_id = ? AND m.receiver_id = ?)
+               ORDER BY m.created_at DESC LIMIT 20`
+            ).bind(currentUser.id, partnerRow.id, partnerRow.id, currentUser.id).all()
+          );
+        }
       }
 
       const [unreadRow, chatRows, receiptRows] = await Promise.all(chatQueries);
       unreadChatCount = Number(unreadRow?.cnt || 0);
       if (receiptRows && Array.isArray(receiptRows.results)) {
-        chatReceipts = receiptRows.results.map((r) => ({
-          id: r.id,
-          is_delivered: Boolean(r.is_delivered),
-          is_read: Boolean(r.is_read),
-        }));
+        chatReceipts = receiptRows.results.map((r) => {
+          const likeIds = parseChatLikeIds(r.liked_by_ids);
+          return {
+            id: r.id,
+            is_delivered: Boolean(r.is_delivered),
+            is_read: Boolean(r.is_read),
+            likes_count: likeIds.length,
+            liked_by_me: likeIds.includes(currentUser.id),
+          };
+        });
       }
       newChatMessages = await attachSharedPostsToMessages(
         env,
-        (chatRows.results || []).map((m) => ({
-          id: m.id,
-          content: m.content,
-          shared_post_id: m.shared_post_id || '',
-          shared_post: null,
-          is_delivered: Boolean(m.is_delivered),
-          is_read: Boolean(m.is_read),
-          is_mine: m.sender_id === currentUser.id,
-          sender_handle: m.sender_handle,
-          sender_name: m.sender_name,
-          sender_avatar: m.sender_avatar || DEFAULT_AVATAR_URL,
-          sender_verified: Boolean(m.sender_verified),
-          receiver_handle: m.receiver_handle,
-          partner_handle: m.sender_id === currentUser.id ? m.receiver_handle : m.sender_handle,
-          created_at: m.created_at,
-        })),
+        (chatRows.results || []).map((m) => {
+          const likeIds = parseChatLikeIds(m.liked_by_ids);
+          return {
+            id: m.id,
+            content: m.content,
+            shared_post_id: m.shared_post_id || '',
+            shared_post: null,
+            is_delivered: Boolean(m.is_delivered),
+            is_read: Boolean(m.is_read),
+            likes_count: likeIds.length,
+            liked_by_me: likeIds.includes(currentUser.id),
+            is_mine: m.sender_id === currentUser.id,
+            sender_handle: m.sender_handle,
+            sender_name: m.sender_name,
+            sender_avatar: m.sender_avatar || DEFAULT_AVATAR_URL,
+            sender_verified: Boolean(m.sender_verified),
+            receiver_handle: m.receiver_handle,
+            partner_handle: m.sender_id === currentUser.id ? m.receiver_handle : m.sender_handle,
+            created_at: m.created_at,
+          };
+        }),
         currentUser.id
       );
     } catch {
@@ -3142,7 +3168,7 @@ async function handleGetChatThreads(env, currentUser, corsHeaders) {
      FROM chat_messages m
      WHERE m.sender_id = ? OR m.receiver_id = ?
      ORDER BY m.created_at DESC
-     LIMIT 400`
+     LIMIT 150`
   ).bind(currentUser.id, currentUser.id).all();
 
   const partnerMap = new Map();
@@ -3250,7 +3276,7 @@ async function handleGetChatUsers(env, currentUser, q, corsHeaders) {
   return json({ users }, 200, corsHeaders);
 }
 
-async function handleGetChatMessages(env, currentUser, targetHandle, corsHeaders) {
+async function handleGetChatMessages(env, currentUser, targetHandle, limit = 20, before = 0, corsHeaders) {
   const cleanHandle = String(targetHandle || '').replace(/^@+/, '').trim();
   if (!cleanHandle) return json({ error: 'Missing user handle' }, 400, corsHeaders);
 
@@ -3266,43 +3292,62 @@ async function handleGetChatMessages(env, currentUser, targetHandle, corsHeaders
   if (!partner) return json({ error: 'User not found' }, 404, corsHeaders);
   if (partner.id === currentUser.id) return json({ error: 'Cannot chat with yourself' }, 400, corsHeaders);
 
-  // Mark unread messages from this partner as delivered & read
-  const nowMs = Date.now();
-  await env.DB.prepare(
-    `UPDATE chat_messages
-     SET is_delivered = 1,
-         delivered_at = COALESCE(NULLIF(delivered_at, 0), ?),
-         is_read = 1,
-         read_at = ?
-     WHERE sender_id = ? AND receiver_id = ? AND is_read = 0`
-  ).bind(nowMs, nowMs, partner.id, currentUser.id).run();
+  if (!before) {
+    // Mark unread messages from this partner as delivered & read
+    const nowMs = Date.now();
+    await env.DB.prepare(
+      `UPDATE chat_messages
+       SET is_delivered = 1,
+           delivered_at = COALESCE(NULLIF(delivered_at, 0), ?),
+           is_read = 1,
+           read_at = ?
+       WHERE sender_id = ? AND receiver_id = ? AND is_read = 0`
+    ).bind(nowMs, nowMs, partner.id, currentUser.id).run();
 
-  // Also mark message notifications from this partner as read
-  await env.DB.prepare(
-    `UPDATE notifications SET is_read = 1 WHERE user_id = ? AND actor_id = ? AND type = 'message' AND is_read = 0`
-  ).bind(currentUser.id, partner.id).run().catch(() => null);
+    // Also mark message notifications from this partner as read
+    await env.DB.prepare(
+      `UPDATE notifications SET is_read = 1 WHERE user_id = ? AND actor_id = ? AND type = 'message' AND is_read = 0`
+    ).bind(currentUser.id, partner.id).run().catch(() => null);
+  }
 
-  const rows = await env.DB.prepare(
-    `SELECT id, sender_id, receiver_id, content, shared_post_id, is_delivered, is_read, created_at
-     FROM chat_messages
-     WHERE (sender_id = ? AND receiver_id = ?) OR (sender_id = ? AND receiver_id = ?)
-     ORDER BY created_at DESC
-     LIMIT 60`
-  ).bind(currentUser.id, partner.id, partner.id, currentUser.id).all();
+  const fetchLimit = limit + 1;
+  const rows = before > 0
+    ? await env.DB.prepare(
+        `SELECT id, sender_id, receiver_id, content, shared_post_id, is_delivered, is_read, liked_by_ids, created_at
+         FROM chat_messages
+         WHERE ((sender_id = ? AND receiver_id = ?) OR (sender_id = ? AND receiver_id = ?))
+           AND created_at < ?
+         ORDER BY created_at DESC
+         LIMIT ?`
+      ).bind(currentUser.id, partner.id, partner.id, currentUser.id, before, fetchLimit).all()
+    : await env.DB.prepare(
+        `SELECT id, sender_id, receiver_id, content, shared_post_id, is_delivered, is_read, liked_by_ids, created_at
+         FROM chat_messages
+         WHERE (sender_id = ? AND receiver_id = ?) OR (sender_id = ? AND receiver_id = ?)
+         ORDER BY created_at DESC
+         LIMIT ?`
+      ).bind(currentUser.id, partner.id, partner.id, currentUser.id, fetchLimit).all();
 
-  const ordered = (rows.results || []).reverse();
+  const rawList = rows.results || [];
+  const hasMore = rawList.length > limit;
+  const ordered = rawList.slice(0, limit).reverse();
   const messages = await attachSharedPostsToMessages(
     env,
-    ordered.map((m) => ({
-      id: m.id,
-      content: m.content,
-      shared_post_id: m.shared_post_id || '',
-      shared_post: null,
-      is_delivered: Boolean(m.is_delivered),
-      is_read: Boolean(m.is_read),
-      is_mine: m.sender_id === currentUser.id,
-      created_at: m.created_at,
-    })),
+    ordered.map((m) => {
+      const likeIds = parseChatLikeIds(m.liked_by_ids);
+      return {
+        id: m.id,
+        content: m.content,
+        shared_post_id: m.shared_post_id || '',
+        shared_post: null,
+        is_delivered: Boolean(m.is_delivered),
+        is_read: Boolean(m.is_read),
+        likes_count: likeIds.length,
+        liked_by_me: likeIds.includes(currentUser.id),
+        is_mine: m.sender_id === currentUser.id,
+        created_at: m.created_at,
+      };
+    }),
     currentUser.id
   );
 
@@ -3315,6 +3360,7 @@ async function handleGetChatMessages(env, currentUser, targetHandle, corsHeaders
         is_verified: Boolean(partner.is_verified),
       },
       messages,
+      has_more: hasMore,
     },
     200,
     corsHeaders
@@ -3386,6 +3432,8 @@ async function handleSendChatMessage(env, currentUser, body, corsHeaders, ctx) {
     shared_post: null,
     is_delivered: false,
     is_read: false,
+    likes_count: 0,
+    liked_by_me: false,
     is_mine: true,
     created_at: now,
   };
@@ -3394,4 +3442,40 @@ async function handleSendChatMessage(env, currentUser, body, corsHeaders, ctx) {
   }
 
   return json({ message, partner_handle: partner.handle }, 201, corsHeaders);
+}
+
+function parseChatLikeIds(raw) {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.map(Number).filter((n) => Number.isFinite(n) && n > 0) : [];
+  } catch {
+    return [];
+  }
+}
+
+async function handleToggleChatMessageLike(env, currentUser, messageId, corsHeaders) {
+  const msg = await env.DB.prepare(
+    `SELECT id, sender_id, receiver_id, liked_by_ids FROM chat_messages WHERE id = ? LIMIT 1`
+  ).bind(messageId).first();
+  if (!msg) return json({ error: 'Message not found' }, 404, corsHeaders);
+  if (msg.sender_id !== currentUser.id && msg.receiver_id !== currentUser.id) {
+    return json({ error: 'Forbidden' }, 403, corsHeaders);
+  }
+
+  const ids = parseChatLikeIds(msg.liked_by_ids);
+  const idx = ids.indexOf(currentUser.id);
+  let liked = false;
+  if (idx >= 0) {
+    ids.splice(idx, 1);
+  } else {
+    ids.push(currentUser.id);
+    liked = true;
+  }
+
+  await env.DB.prepare(
+    `UPDATE chat_messages SET liked_by_ids = ? WHERE id = ?`
+  ).bind(ids.length ? JSON.stringify(ids) : '', messageId).run();
+
+  return json({ id: messageId, likes_count: ids.length, liked_by_me: liked }, 200, corsHeaders);
 }

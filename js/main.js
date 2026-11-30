@@ -84,6 +84,8 @@
     chatActiveHandle: null,
     chatActivePartner: null,
     chatMessages: [],
+    chatHasMore: false,
+    chatLoadingMore: false,
     chatUnreadCount: 0,
     chatLoading: false,
     chatSending: false,
@@ -568,9 +570,21 @@
         let receiptChanged = false;
         state.chatMessages = state.chatMessages.map((m) => {
           const r = receiptMap.get(m.id);
-          if (r && (Boolean(m.is_delivered) !== Boolean(r.is_delivered) || Boolean(m.is_read) !== Boolean(r.is_read))) {
+          if (
+            r &&
+            (Boolean(m.is_delivered) !== Boolean(r.is_delivered) ||
+              Boolean(m.is_read) !== Boolean(r.is_read) ||
+              Number(m.likes_count || 0) !== Number(r.likes_count || 0) ||
+              Boolean(m.liked_by_me) !== Boolean(r.liked_by_me))
+          ) {
             receiptChanged = true;
-            return { ...m, is_delivered: Boolean(r.is_delivered), is_read: Boolean(r.is_read) };
+            return {
+              ...m,
+              is_delivered: Boolean(r.is_delivered),
+              is_read: Boolean(r.is_read),
+              likes_count: Number(r.likes_count || 0),
+              liked_by_me: Boolean(r.liked_by_me),
+            };
           }
           return m;
         });
@@ -599,8 +613,8 @@
         } else if (appendedToActive) {
           renderChatView();
           scrollChatToBottom();
-          if (state.chatActiveHandle) {
-            apiFetch(`/api/chat/messages/${encodeURIComponent(state.chatActiveHandle)}`, { silent: true }).catch(() => null);
+          if (state.chatActiveHandle && !document.hidden) {
+            apiFetch(`/api/chat/messages/${encodeURIComponent(state.chatActiveHandle)}?limit=1`, { silent: true }).catch(() => null);
           }
         }
       }
@@ -2245,20 +2259,25 @@
   async function loadChatMessages(handle) {
     if (!state.token || !handle) {
       state.chatMessages = [];
+      state.chatHasMore = false;
+      state.chatLoadingMore = false;
       state.chatActivePartner = null;
       state.chatLoading = false;
       if (state.view === 'chat') renderChatView();
       return;
     }
     state.chatLoading = true;
+    state.chatLoadingMore = false;
+    state.chatHasMore = false;
     state.chatMessages = [];
     state.chatActivePartner = { handle, name: handle, avatar_url: '' };
     if (state.view === 'chat') renderChatView();
     try {
-      const data = await apiFetch(`/api/chat/messages/${encodeURIComponent(handle)}`);
+      const data = await apiFetch(`/api/chat/messages/${encodeURIComponent(handle)}?limit=20`);
       state.workerOnline = true;
       if (data.partner) state.chatActivePartner = data.partner;
       state.chatMessages = Array.isArray(data.messages) ? data.messages : [];
+      state.chatHasMore = Boolean(data.has_more);
       // Recalculate unread count after marking this thread read
       state.chatThreads = state.chatThreads.map((t) =>
         t.user.handle.toLowerCase() === handle.toLowerCase() ? { ...t, unread_count: 0 } : t
@@ -2272,6 +2291,44 @@
       if (state.view === 'chat') {
         renderChatView();
         scrollChatToBottom();
+      }
+    }
+  }
+
+  async function loadOlderChatMessages() {
+    const handle = state.chatActiveHandle;
+    if (!state.token || !handle || !state.chatHasMore || state.chatLoadingMore || state.chatLoading) return;
+    const oldest = state.chatMessages[0];
+    if (!oldest || !oldest.created_at) return;
+
+    const list = document.getElementById('chatMessagesList');
+    const prevScrollHeight = list ? list.scrollHeight : 0;
+    const prevScrollTop = list ? list.scrollTop : 0;
+
+    state.chatLoadingMore = true;
+    renderChatView();
+    try {
+      const data = await apiFetch(
+        `/api/chat/messages/${encodeURIComponent(handle)}?limit=20&before=${encodeURIComponent(oldest.created_at)}`,
+        { silent: true }
+      );
+      const older = Array.isArray(data.messages) ? data.messages : [];
+      const existingIds = new Set(state.chatMessages.map((m) => m.id));
+      const freshOlder = older.filter((m) => !existingIds.has(m.id));
+      state.chatMessages = [...freshOlder, ...state.chatMessages];
+      state.chatHasMore = Boolean(data.has_more);
+    } catch {
+      // Keep current messages on transient error
+    } finally {
+      state.chatLoadingMore = false;
+      if (state.view === 'chat' && state.chatActiveHandle === handle) {
+        renderChatView();
+        requestAnimationFrame(() => {
+          const nextList = document.getElementById('chatMessagesList');
+          if (nextList) {
+            nextList.scrollTop = Math.max(0, nextList.scrollHeight - prevScrollHeight + prevScrollTop);
+          }
+        });
       }
     }
   }
@@ -2290,6 +2347,8 @@
       _sending: true,
       is_delivered: false,
       is_read: false,
+      likes_count: 0,
+      liked_by_me: false,
       is_mine: true,
       created_at: Date.now(),
     };
@@ -2319,6 +2378,35 @@
         scrollChatToBottom();
         document.getElementById('chatMessageInput')?.focus();
       }
+    }
+  }
+
+  async function toggleChatMessageLike(msgId) {
+    if (!msgId || String(msgId).startsWith('tmp-')) return;
+    if (!requireAuth()) return;
+    const target = state.chatMessages.find((m) => m.id === msgId);
+    if (!target) return;
+
+    const prevLiked = Boolean(target.liked_by_me);
+    const prevCount = Number(target.likes_count || 0);
+    target.liked_by_me = !prevLiked;
+    target.likes_count = Math.max(0, prevCount + (target.liked_by_me ? 1 : -1));
+    if (state.view === 'chat') renderChatView();
+
+    try {
+      const res = await apiFetch(`/api/chat/messages/${encodeURIComponent(msgId)}/like`, {
+        method: 'POST',
+        silent: true,
+      });
+      if (res && typeof res.likes_count === 'number') {
+        target.likes_count = res.likes_count;
+        target.liked_by_me = Boolean(res.liked_by_me);
+        if (state.view === 'chat') renderChatView();
+      }
+    } catch {
+      target.liked_by_me = prevLiked;
+      target.likes_count = prevCount;
+      if (state.view === 'chat') renderChatView();
     }
   }
 
@@ -2364,6 +2452,11 @@
 
           <div class="chat-messages-list" id="chatMessagesList">
             ${
+              state.chatLoadingMore
+                ? `<div class="loading-more-row" style="padding:6px 0;"><span class="mini-spinner" aria-hidden="true"></span><span>Loading older messages...</span></div>`
+                : ''
+            }
+            ${
               state.chatLoading
                 ? `<div class="empty-state"><p>Loading messages...</p></div>`
                 : state.chatMessages.length
@@ -2390,12 +2483,30 @@
                       }
                       return `
                 <div class="chat-msg-row ${m.is_mine ? 'is-mine' : 'is-theirs'}">
-                  ${m.content ? `<div class="chat-bubble">${formatPostText(m.content)}</div>` : ''}
-                  ${
-                    m.shared_post || m.shared_post_id
-                      ? `<div class="chat-shared-post-wrap">${renderQuotedPostCard(m.shared_post, m.shared_post_id, false)}</div>`
-                      : ''
-                  }
+                  <div class="chat-bubble-row">
+                    <div class="chat-bubble-wrap" data-chat-dbl-like="${escapeHtml(m.id)}">
+                      ${m.content ? `<div class="chat-bubble">${formatPostText(m.content)}</div>` : ''}
+                      ${
+                        m.shared_post || m.shared_post_id
+                          ? `<div class="chat-shared-post-wrap">${renderQuotedPostCard(m.shared_post, m.shared_post_id, false)}</div>`
+                          : ''
+                      }
+                      ${
+                        m.likes_count > 0
+                          ? `<button type="button" class="chat-heart-pill ${m.liked_by_me ? 'is-liked' : ''}" data-chat-like="${escapeHtml(m.id)}" aria-label="Heart reaction">❤️${
+                              m.likes_count > 1 ? ` <span>${m.likes_count}</span>` : ''
+                            }</button>`
+                          : ''
+                      }
+                    </div>
+                    ${
+                      !m._sending
+                        ? `<button type="button" class="chat-heart-btn ${m.liked_by_me ? 'is-liked' : ''}" data-chat-like="${escapeHtml(m.id)}" aria-label="React with heart" title="Thả tim">
+                            ${m.liked_by_me ? ICONS.heartFilled : ICONS.heart}
+                          </button>`
+                        : ''
+                    }
+                  </div>
                   <div class="chat-msg-time">${formatRelativeTime(m.created_at)}${statusHtml}</div>
                 </div>`;
                     })
@@ -2412,6 +2523,38 @@
       `;
 
       syncChatViewport();
+      const chatListEl = document.getElementById('chatMessagesList');
+      if (chatListEl) {
+        chatListEl.addEventListener('scroll', () => {
+          if (chatListEl.scrollTop <= 40 && state.chatHasMore && !state.chatLoadingMore && !state.chatLoading) {
+            loadOlderChatMessages();
+          }
+        }, { passive: true });
+      }
+      document.getElementById('chatMessagesList')?.querySelectorAll('[data-chat-like]').forEach((btn) => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          toggleChatMessageLike(btn.getAttribute('data-chat-like'));
+        });
+      });
+      document.getElementById('chatMessagesList')?.querySelectorAll('[data-chat-dbl-like]').forEach((wrap) => {
+        let lastTap = 0;
+        wrap.addEventListener('dblclick', (e) => {
+          if (e.target.closest('[data-open-quoted-post]') || e.target.closest('a')) return;
+          toggleChatMessageLike(wrap.getAttribute('data-chat-dbl-like'));
+        });
+        wrap.addEventListener('touchend', (e) => {
+          if (e.target.closest('[data-open-quoted-post]') || e.target.closest('a') || e.target.closest('[data-chat-like]')) return;
+          const now = Date.now();
+          if (now - lastTap < 280) {
+            e.preventDefault();
+            toggleChatMessageLike(wrap.getAttribute('data-chat-dbl-like'));
+            lastTap = 0;
+          } else {
+            lastTap = now;
+          }
+        });
+      });
       document.getElementById('chatBackToThreadsBtn')?.addEventListener('click', () => {
         navigate('chat', { chatHandle: null });
       });

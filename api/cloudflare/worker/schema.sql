@@ -139,6 +139,7 @@ CREATE TABLE IF NOT EXISTS chat_messages (
   shared_post_id TEXT DEFAULT '',
   is_delivered INTEGER NOT NULL DEFAULT 0,
   is_read INTEGER NOT NULL DEFAULT 0,
+  liked_by_ids TEXT NOT NULL DEFAULT '',
   delivered_at INTEGER DEFAULT 0,
   read_at INTEGER DEFAULT 0,
   created_at INTEGER NOT NULL,
@@ -148,4 +149,5 @@ CREATE TABLE IF NOT EXISTS chat_messages (
 
 CREATE INDEX IF NOT EXISTS idx_chat_pair ON chat_messages(sender_id, receiver_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_chat_receiver_unread ON chat_messages(receiver_id, is_read, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_chat_receiver_delivered ON chat_messages(receiver_id, is_delivered);
 CREATE INDEX IF NOT EXISTS idx_chat_created ON chat_messages(created_at DESC);

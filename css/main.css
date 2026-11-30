@@ -3729,6 +3729,90 @@ video {
   background: var(--bg);
 }
 
+.chat-bubble-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+}
+
+.chat-msg-row.is-mine .chat-bubble-row {
+  flex-direction: row-reverse;
+}
+
+.chat-bubble-wrap {
+  position: relative;
+  display: inline-flex;
+  flex-direction: column;
+  max-width: 100%;
+}
+
+.chat-bubble-wrap:has(.chat-heart-pill) {
+  margin-bottom: 10px;
+}
+
+.chat-heart-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-soft);
+  opacity: 0.35;
+  flex-shrink: 0;
+  transition: opacity 0.15s ease, color 0.15s ease, background 0.15s ease, transform 0.12s ease;
+}
+
+.chat-msg-row:hover .chat-heart-btn,
+.chat-heart-btn.is-liked {
+  opacity: 1;
+}
+
+.chat-heart-btn:hover {
+  background: var(--bg-subtle);
+  color: var(--like);
+  transform: scale(1.08);
+}
+
+.chat-heart-btn.is-liked {
+  color: var(--like);
+}
+
+.chat-heart-btn svg {
+  width: 15px;
+  height: 15px;
+}
+
+.chat-heart-pill {
+  position: absolute;
+  bottom: -11px;
+  right: 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 7px;
+  border-radius: var(--radius-pill);
+  background: var(--bg);
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 2px 6px rgba(15, 20, 25, 0.1);
+  font-size: 12px;
+  line-height: 1.2;
+  color: var(--text);
+  z-index: 2;
+}
+
+.chat-msg-row.is-mine .chat-heart-pill {
+  right: auto;
+  left: 8px;
+}
+
+@media (max-width: 760px) {
+  .chat-heart-btn {
+    opacity: 0.65;
+  }
+}
+
 .chat-msg-time {
   font-size: 11px;
   color: var(--text-soft);
