@@ -90,7 +90,7 @@
   }
   </script>
 
-  <link rel="stylesheet" href="css/main.css?v=41" />
+  <link rel="stylesheet" href="css/main.css?v=42" />
 </head>
 
 <body>
@@ -245,16 +245,6 @@
         </span>
         <span>Chat</span>
       </button>
-      <button type="button" class="bottom-nav-btn" data-nav="follow" aria-label="Friends">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"
-          stroke-linejoin="round">
-          <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
-          <circle cx="9" cy="7" r="4" />
-          <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
-          <path d="M16 3.13a4 4 0 0 1 0 7.75" />
-        </svg>
-        <span>Friends</span>
-      </button>
       <button type="button" class="bottom-nav-btn" data-nav="profile" aria-label="Profile">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"
           stroke-linejoin="round">
@@ -355,10 +345,10 @@
   <!-- Toast Notification -->
   <div class="orbit-toast" id="orbitToast" role="status" aria-live="polite" hidden></div>
 
-  <script src="js/main.js?v=41"></script>
+  <script src="js/main.js?v=42"></script>
   <script>
     (function () {
-      const APP_BUILD = '20261130-v41';
+      const APP_BUILD = '20261130-v42';
       const prevBuild = localStorage.getItem('orbit_app_build');
       const isNewBuild = prevBuild !== APP_BUILD;
 
@@ -379,7 +369,7 @@
 
         window.addEventListener('load', () => {
           navigator.serviceWorker
-            .register('/sw.js?v=41', { scope: '/', updateViaCache: 'none' })
+            .register('/sw.js?v=42', { scope: '/', updateViaCache: 'none' })
             .then((reg) => {
               reg.update().catch(() => { });
               if (reg.waiting) {
