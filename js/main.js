@@ -4945,6 +4945,11 @@
         title: label,
         artist: 'Orbit Video Call',
       });
+      navigator.mediaSession.playbackState = 'playing';
+      navigator.mediaSession.setActionHandler('play', () => attachCallStreams());
+      navigator.mediaSession.setActionHandler('pause', () => {
+        document.getElementById('orbitCallRemoteAudio')?.play().catch(() => null);
+      });
       navigator.mediaSession.setActionHandler('hangup', () => leaveCallRoom(true));
     } catch { /* ignore unsupported mediaSession actions */ }
   }
@@ -4986,10 +4991,34 @@
     updateCallMediaSession();
   }
 
+  function getOrCreateCallAudioEl() {
+    let audioEl = document.getElementById('orbitCallRemoteAudio');
+    if (!audioEl) {
+      audioEl = document.createElement('audio');
+      audioEl.id = 'orbitCallRemoteAudio';
+      audioEl.autoplay = true;
+      audioEl.setAttribute('playsinline', '');
+      audioEl.style.display = 'none';
+      document.body.appendChild(audioEl);
+    }
+    return audioEl;
+  }
+
   function attachCallStreams() {
     const localVideo = document.getElementById('callLocalVideo');
     const remoteVideo = document.getElementById('callRemoteVideo');
     const pipVideo = document.getElementById('callFloatingPipVideo');
+    if (callState.remoteStream) {
+      const audioTracks = callState.remoteStream.getAudioTracks();
+      if (audioTracks.length) {
+        const audioEl = getOrCreateCallAudioEl();
+        const currentTracks = audioEl.srcObject ? audioEl.srcObject.getAudioTracks() : [];
+        if (!currentTracks.length || currentTracks[0].id !== audioTracks[0].id) {
+          audioEl.srcObject = new MediaStream(audioTracks);
+        }
+        audioEl.play().catch(() => null);
+      }
+    }
     if (localVideo && callState.localStream) {
       if (localVideo.srcObject !== callState.localStream) {
         localVideo.srcObject = callState.localStream;
@@ -4997,6 +5026,7 @@
       localVideo.play().catch(() => null);
     }
     if (remoteVideo && callState.remoteStream) {
+      remoteVideo.muted = true;
       if (remoteVideo.srcObject !== callState.remoteStream) {
         remoteVideo.srcObject = callState.remoteStream;
       }
@@ -5011,7 +5041,7 @@
         if (pipVideo.srcObject !== pipStream) {
           pipVideo.srcObject = pipStream;
         }
-        pipVideo.muted = pipStream === callState.localStream;
+        pipVideo.muted = true;
         try { pipVideo.autoPictureInPicture = true; } catch { /* ignore */ }
         pipVideo.play().catch(() => null);
       }
@@ -5467,6 +5497,14 @@
     if (document.pictureInPictureElement) {
       document.exitPictureInPicture().catch(() => null);
     }
+    const audioEl = document.getElementById('orbitCallRemoteAudio');
+    if (audioEl) {
+      try { audioEl.pause(); } catch { /* ignore */ }
+      audioEl.srcObject = null;
+    }
+    if ('mediaSession' in navigator) {
+      try { navigator.mediaSession.playbackState = 'none'; } catch { /* ignore */ }
+    }
     callState.remoteStream = null;
     callState.roomId = null;
     callState.peerId = null;
@@ -5544,8 +5582,16 @@
   }
 
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden && callState.roomId) {
+    if (!callState.roomId) return;
+    if (document.hidden) {
       enterSystemPictureInPicture(true);
+      document.getElementById('orbitCallRemoteAudio')?.play().catch(() => null);
+      updateCallMediaSession();
+    } else {
+      attachCallStreams();
+      if (callState.pc && (callState.pc.iceConnectionState === 'disconnected' || callState.pc.iceConnectionState === 'failed')) {
+        retryCallIceConnection();
+      }
     }
   });
 
