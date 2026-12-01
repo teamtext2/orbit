@@ -2982,90 +2982,110 @@
     }
   }
 
-  function openChatMessageMenu(m) {
+  function closeChatMessageMenu() {
+    document.getElementById('orbitChatMsgPopupBackdrop')?.remove();
+  }
+
+  function openChatMessageMenu(m, anchorPos = null) {
     if (!m || m._sending || m.is_deleted) return;
-    const modal = document.getElementById('genericModal');
-    const box = document.getElementById('genericModalContent');
-    if (!modal || !box) return;
-    const preview = getChatMessagePreview(m);
+    closeChatMessageMenu();
+    closeChatReactionPopover();
+
     const currentReaction = m.my_reaction || (m.liked_by_me ? '❤️' : '');
-    box.innerHTML = `
-      <div class="chat-action-sheet">
+    const backdrop = document.createElement('div');
+    backdrop.id = 'orbitChatMsgPopupBackdrop';
+    backdrop.className = 'chat-msg-popup-backdrop';
+    backdrop.innerHTML = `
+      <div class="chat-msg-context-popup" role="dialog" aria-label="Tùy chọn tin nhắn">
         <div class="chat-reaction-bar">
           ${CHAT_REACTIONS.map(
             (emoji) => `<button type="button" class="chat-reaction-emoji-btn ${currentReaction === emoji ? 'is-active' : ''}" data-sheet-emoji="${emoji}" aria-label="React ${emoji}">${emoji}</button>`
           ).join('')}
         </div>
-        <div class="chat-action-sheet-preview">${escapeHtml(preview)}</div>
-        <button type="button" id="chatMenuReplyBtn">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 17 4 12 9 7"/><path d="M20 18v-2a4 4 0 0 0-4-4H4"/></svg>
-          <span>Trả lời</span>
-        </button>
-        ${
-          m.content
-            ? `<button type="button" id="chatMenuCopyBtn">
-                ${ICONS.copy}
-                <span>Sao chép</span>
-              </button>`
-            : ''
-        }
-        <button type="button" id="chatMenuPinBtn">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>
-          <span>${m.is_pinned ? 'Bỏ ghim tin nhắn' : 'Ghim tin nhắn'}</span>
-        </button>
-        <button type="button" id="chatMenuHeartBtn">
-          ${m.liked_by_me ? ICONS.heartFilled : ICONS.heart}
-          <span>${m.liked_by_me ? 'Bỏ thả tim' : 'Thả tim'}</span>
-        </button>
-        ${
-          (m.content || (Array.isArray(m.media_urls) && m.media_urls.length) || m.shared_post)
-            ? `<button type="button" id="chatMenuPostBtn">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 1 1 3 3L7 19l-4 1 1-4Z"/></svg>
-                <span>Tạo bài đăng</span>
-              </button>`
-            : ''
-        }
-        ${
-          m.is_mine
-            ? `<button type="button" class="danger" id="chatMenuDeleteBtn">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
-                <span>Xóa tin nhắn</span>
-              </button>`
-            : ''
-        }
+        <div class="chat-msg-context-card">
+          <button type="button" id="chatMenuReplyBtn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 17 4 12 9 7"/><path d="M20 18v-2a4 4 0 0 0-4-4H4"/></svg>
+            <span>Trả lời</span>
+          </button>
+          ${
+            m.content
+              ? `<button type="button" id="chatMenuCopyBtn">
+                  ${ICONS.copy}
+                  <span>Sao chép</span>
+                </button>`
+              : ''
+          }
+          <button type="button" id="chatMenuPinBtn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>
+            <span>${m.is_pinned ? 'Bỏ ghim' : 'Ghim tin nhắn'}</span>
+          </button>
+          ${
+            (m.content || (Array.isArray(m.media_urls) && m.media_urls.length) || m.shared_post)
+              ? `<button type="button" id="chatMenuPostBtn">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 1 1 3 3L7 19l-4 1 1-4Z"/></svg>
+                  <span>Tạo bài đăng</span>
+                </button>`
+              : ''
+          }
+          ${
+            m.is_mine
+              ? `<button type="button" class="danger" id="chatMenuDeleteBtn">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
+                  <span>Xóa tin nhắn</span>
+                </button>`
+              : ''
+          }
+        </div>
       </div>
     `;
-    modal.hidden = false;
-    box.querySelectorAll('[data-sheet-emoji]').forEach((btn) => {
+    document.body.appendChild(backdrop);
+
+    const popup = backdrop.querySelector('.chat-msg-context-popup');
+    if (popup) {
+      const popW = popup.offsetWidth || 232;
+      const popH = popup.offsetHeight || 220;
+      let ax = anchorPos && Number.isFinite(anchorPos.x) ? anchorPos.x : window.innerWidth / 2;
+      let ay = anchorPos && Number.isFinite(anchorPos.y) ? anchorPos.y : window.innerHeight / 2;
+      const preferLeft = m.is_mine ? ax - popW + 24 : ax - 24;
+      const left = Math.max(10, Math.min(window.innerWidth - popW - 10, preferLeft));
+      const openAbove = ay - popH - 12 >= 12;
+      const top = openAbove
+        ? ay - popH - 10
+        : Math.max(12, Math.min(window.innerHeight - popH - 12, ay + 10));
+      popup.style.left = `${Math.round(left)}px`;
+      popup.style.top = `${Math.round(top)}px`;
+      popup.style.transformOrigin = `${m.is_mine ? 'right' : 'left'} ${openAbove ? 'bottom' : 'top'}`;
+    }
+
+    backdrop.addEventListener('click', (e) => {
+      if (e.target === backdrop) closeChatMessageMenu();
+    });
+    backdrop.querySelectorAll('[data-sheet-emoji]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const emoji = btn.getAttribute('data-sheet-emoji') || '❤️';
-        modal.hidden = true;
+        closeChatMessageMenu();
         toggleChatMessageLike(m.id, emoji);
       });
     });
     document.getElementById('chatMenuReplyBtn')?.addEventListener('click', () => {
-      modal.hidden = true;
+      closeChatMessageMenu();
       setChatReplyTarget(m);
     });
     document.getElementById('chatMenuCopyBtn')?.addEventListener('click', async () => {
-      modal.hidden = true;
+      closeChatMessageMenu();
       await copyToClipboard(m.content);
       showToast('Đã sao chép tin nhắn.');
     });
     document.getElementById('chatMenuPinBtn')?.addEventListener('click', () => {
-      modal.hidden = true;
+      closeChatMessageMenu();
       toggleChatMessagePin(m.id);
     });
-    document.getElementById('chatMenuHeartBtn')?.addEventListener('click', () => {
-      modal.hidden = true;
-      toggleChatMessageLike(m.id);
-    });
     document.getElementById('chatMenuPostBtn')?.addEventListener('click', () => {
-      modal.hidden = true;
+      closeChatMessageMenu();
       createPostFromChatMessage(m);
     });
     document.getElementById('chatMenuDeleteBtn')?.addEventListener('click', () => {
-      modal.hidden = true;
+      closeChatMessageMenu();
       deleteChatMessage(m.id);
     });
   }
@@ -3292,8 +3312,18 @@
 
       row.addEventListener('contextmenu', (e) => {
         e.preventDefault();
-        openChatMessageMenu(msg);
+        openChatMessageMenu(msg, { x: e.clientX, y: e.clientY });
       });
+
+      const bubbleEl = row.querySelector('.chat-bubble');
+      if (bubbleEl) {
+        bubbleEl.addEventListener('click', (e) => {
+          if (e.target.closest('a, button, [data-chat-gallery], [data-open-quoted-post], [data-scroll-chat-msg], [data-chat-like]')) return;
+          if (window.getSelection && window.getSelection().toString().trim().length > 0) return;
+          e.stopPropagation();
+          openChatMessageMenu(msg, { x: e.clientX, y: e.clientY });
+        });
+      }
 
       let pressTimer = null;
       let startX = 0;
@@ -3310,7 +3340,7 @@
         swiping = false;
         pressTimer = setTimeout(() => {
           pressTimer = null;
-          openChatMessageMenu(msg);
+          openChatMessageMenu(msg, { x: startX, y: startY });
         }, 430);
       }, { passive: true });
 
