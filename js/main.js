@@ -3291,14 +3291,9 @@
                   </div>
                 </div>
               </div>
-              <div style="display:flex; align-items:center; gap:4px;">
-                <button type="button" class="icon-btn" id="chatStartCallBtn" title="Video Call (P2P)" aria-label="Start 1-on-1 Video Call">
-                  ${ICONS.video}
-                </button>
-                <button type="button" class="icon-btn" id="chatDeleteThreadBtn" title="Xóa đoạn chat" aria-label="Delete conversation">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
-                </button>
-              </div>
+              <button type="button" class="icon-btn" id="chatStartCallBtn" title="Video Call (P2P)" aria-label="Start 1-on-1 Video Call">
+                ${ICONS.video}
+              </button>
             </div>
           </header>
 
@@ -3348,9 +3343,6 @@
         const callUrl = `${window.location.origin}/#call/${roomId}`;
         await sendChatMessage(p.handle, `📹 Video Call: ${callUrl}`, '');
         navigate('call', { callRoomId: roomId });
-      });
-      document.getElementById('chatDeleteThreadBtn')?.addEventListener('click', () => {
-        deleteChatThread(p.handle);
       });
 
       const chatRoomEl = el.querySelector('.chat-room');
@@ -3470,7 +3462,7 @@
                     ? (lm.is_mine ? `You sent ${lm.media_count} photo(s)` : `Sent ${lm.media_count} photo(s)`)
                     : (lm.is_mine ? `You: ${lm.content}` : lm.content || '');
                   return `
-                  <button type="button" class="chat-thread-item ${t.unread_count > 0 ? 'is-unread' : ''}" data-open-chat="${escapeHtml(t.user.handle)}">
+                  <button type="button" class="chat-thread-item ${t.unread_count > 0 ? 'is-unread' : ''}" data-open-chat="${escapeHtml(t.user.handle)}" data-chat-thread-handle="${escapeHtml(t.user.handle)}" data-chat-thread-name="${escapeHtml(t.user.name || t.user.handle)}">
                     ${renderAvatar(t.user, 'avatar-md')}
                     <div class="chat-thread-meta">
                       <div class="chat-thread-top">
@@ -3541,6 +3533,65 @@
         }, 240);
       };
     }
+
+    // Long-press or right-click a conversation on the main chat list to delete it
+    const threadItems = el.querySelectorAll('.chat-thread-item[data-chat-thread-handle]');
+    const openThreadDeleteSheet = (handle, displayName) => {
+      document.getElementById('orbitChatActionBackdrop')?.remove();
+      const backdrop = document.createElement('div');
+      backdrop.id = 'orbitChatActionBackdrop';
+      backdrop.className = 'chat-action-backdrop';
+      backdrop.innerHTML = `
+        <div class="chat-action-sheet" role="dialog" aria-label="Tùy chọn đoạn chat">
+          <div style="padding:8px 12px 6px; font-size:13px; font-weight:700; color:var(--text-muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
+            ${escapeHtml(displayName || `@${handle}`)}
+          </div>
+          <button type="button" class="danger" data-thread-sheet-delete>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
+            <span>Xóa đoạn chat</span>
+          </button>
+        </div>
+      `;
+      backdrop.addEventListener('click', (ev) => {
+        if (ev.target === backdrop) backdrop.remove();
+      });
+      backdrop.querySelector('[data-thread-sheet-delete]')?.addEventListener('click', () => {
+        backdrop.remove();
+        deleteChatThread(handle);
+      });
+      document.body.appendChild(backdrop);
+    };
+
+    threadItems.forEach((item) => {
+      const handle = item.getAttribute('data-chat-thread-handle');
+      const displayName = item.getAttribute('data-chat-thread-name') || handle;
+      let holdTimer = null;
+      let held = false;
+      item.addEventListener('pointerdown', (ev) => {
+        if (ev.button !== 0 && ev.pointerType === 'mouse') return;
+        held = false;
+        clearTimeout(holdTimer);
+        holdTimer = setTimeout(() => {
+          held = true;
+          openThreadDeleteSheet(handle, displayName);
+        }, 480);
+      });
+      const cancelHold = () => clearTimeout(holdTimer);
+      item.addEventListener('pointerup', cancelHold);
+      item.addEventListener('pointercancel', cancelHold);
+      item.addEventListener('pointermove', cancelHold);
+      item.addEventListener('click', (ev) => {
+        if (held) {
+          ev.preventDefault();
+          ev.stopPropagation();
+          held = false;
+        }
+      }, true);
+      item.addEventListener('contextmenu', (ev) => {
+        ev.preventDefault();
+        openThreadDeleteSheet(handle, displayName);
+      });
+    });
   }
 
   function renderProfileView() {
