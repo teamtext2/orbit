@@ -17,12 +17,15 @@ function callJson(data, status = 200, corsHeaders = {}) {
   });
 }
 
-export async function handleCallSignalRoute(request, url, env, corsHeaders) {
+export async function handleCallSignalRoute(request, url, env, corsHeaders, authPayload = null) {
   if (url.pathname === '/api/call/ice' && request.method === 'GET') {
     const fallbackServers = [
       { urls: 'stun:stun.cloudflare.com:3478' },
       { urls: 'stun:stun.l.google.com:19302' },
     ];
+    if (!authPayload) {
+      return callJson({ iceServers: fallbackServers, provider: 'fallback', force_relay: false }, 200, corsHeaders);
+    }
     let cfStatus = 0;
     if (env.CF_TURN_KEY_ID && env.CF_TURN_API_TOKEN) {
       try {
@@ -134,6 +137,11 @@ export async function handleCallSignalRoute(request, url, env, corsHeaders) {
     const type = String(body.type || '').trim();
     if (!peerId || !type) return callJson({ error: 'Missing peer_id or type' }, 400, corsHeaders);
 
+    const activePeer = await env.DB.prepare(
+      `SELECT 1 FROM call_peers WHERE room_id = ? AND peer_id = ? LIMIT 1`
+    ).bind(roomId, peerId).first();
+    if (!activePeer) return callJson({ error: 'Forbidden: peer not in room' }, 403, corsHeaders);
+
     if (type === 'ping') {
       await env.DB.prepare(
         `UPDATE call_peers SET last_seen = ? WHERE room_id = ? AND peer_id = ?`
@@ -144,7 +152,7 @@ export async function handleCallSignalRoute(request, url, env, corsHeaders) {
     const allowed = new Set(['offer', 'answer', 'ice', 'hangup']);
     if (!allowed.has(type)) return callJson({ error: 'Invalid signal type' }, 400, corsHeaders);
 
-    const payload = body.payload !== undefined ? JSON.stringify(body.payload) : '{}';
+    const payload = body.payload !== undefined ? JSON.stringify(body.payload).slice(0, 32768) : '{}';
     const batch = [
       env.DB.prepare(
         `INSERT INTO call_signals (id, room_id, sender_peer_id, type, payload, created_at)
@@ -153,13 +161,14 @@ export async function handleCallSignalRoute(request, url, env, corsHeaders) {
     ];
 
     if (type === 'hangup') {
+      const escapedRoomId = roomId.replace(/[\\%_]/g, '\\$&');
       batch.push(
         env.DB.prepare(`DELETE FROM call_peers WHERE room_id = ? AND peer_id = ?`).bind(roomId, peerId),
         env.DB.prepare(
           `UPDATE chat_messages
            SET content = content || ' [ended]'
-           WHERE content LIKE ? AND content NOT LIKE '%[ended]%'`
-        ).bind(`%#call/${roomId}%`)
+           WHERE content LIKE ? ESCAPE '\\' AND content NOT LIKE '%[ended]%'`
+        ).bind(`%#call/${escapedRoomId}%`)
       );
     } else {
       batch.push(
@@ -176,6 +185,11 @@ export async function handleCallSignalRoute(request, url, env, corsHeaders) {
     const peerId = String(url.searchParams.get('peer_id') || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
     const since = Math.max(0, Number(url.searchParams.get('since') || 0));
     if (!peerId) return callJson({ error: 'Missing peer_id' }, 400, corsHeaders);
+
+    const activePeer = await env.DB.prepare(
+      `SELECT 1 FROM call_peers WHERE room_id = ? AND peer_id = ? LIMIT 1`
+    ).bind(roomId, peerId).first();
+    if (!activePeer) return callJson({ error: 'Forbidden: peer not in room' }, 403, corsHeaders);
 
     await env.DB.prepare(
       `UPDATE call_peers SET last_seen = ? WHERE room_id = ? AND peer_id = ?`

@@ -329,6 +329,12 @@
       const controllers = {};
       const loaded = { stats: false, reports: false, posts: false, users: false };
 
+      function safeUrl(u) {
+        const s = String(u || '').trim();
+        if (/^https?:\/\//i.test(s) || /^\/[^/]/.test(s) || /^media\//i.test(s)) return s;
+        return '';
+      }
+
       function esc(str) {
         return String(str || '')
           .replace(/&/g, '&amp;')
@@ -410,7 +416,7 @@
               <div>${esc(r.post.content) || '<span class="muted">(No text)</span>'}</div>
               ${
                 r.post.media_urls && r.post.media_urls.length
-                  ? `<div class="media-thumbs">${r.post.media_urls.map((u) => `<a href="${esc(u)}" target="_blank" rel="noopener"><img src="${esc(u)}" alt="Media" loading="lazy" decoding="async" /></a>`).join('')}</div>`
+                  ? `<div class="media-thumbs">${r.post.media_urls.map((u) => safeUrl(u)).filter(Boolean).map((u) => `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer"><img src="${esc(u)}" alt="Media" loading="lazy" decoding="async" /></a>`).join('')}</div>`
                   : ''
               }
             </div>
@@ -468,7 +474,7 @@
             <div>${esc(p.content) || '<span class="muted">(No text)</span>'}</div>
             ${
               p.media_urls && p.media_urls.length
-                ? `<div class="media-thumbs">${p.media_urls.map((u) => `<a href="${esc(u)}" target="_blank" rel="noopener"><img src="${esc(u)}" alt="Media" loading="lazy" decoding="async" /></a>`).join('')}</div>`
+                ? `<div class="media-thumbs">${p.media_urls.map((u) => safeUrl(u)).filter(Boolean).map((u) => `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer"><img src="${esc(u)}" alt="Media" loading="lazy" decoding="async" /></a>`).join('')}</div>`
                 : ''
             }
             <div class="actions-row">

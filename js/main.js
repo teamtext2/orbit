@@ -921,6 +921,16 @@
       .replace(/'/g, '&#39;');
   }
 
+  function sanitizeSafeUrl(raw, { allowDataImage = false, allowBlob = false } = {}) {
+    const s = String(raw || '').trim();
+    if (!s) return '';
+    if (/^https?:\/\//i.test(s)) return s;
+    if (/^\/[^/]/.test(s) || /^media\//i.test(s)) return s;
+    if (allowBlob && /^blob:/i.test(s)) return s;
+    if (allowDataImage && /^data:image\/(?:png|jpeg|jpg|webp|gif);base64,[a-z0-9+/=]+$/i.test(s)) return s;
+    return '';
+  }
+
   function renderVerifiedBadge(user) {
     if (!user || !user.is_verified) return '';
     return `<span class="verified-badge" title="Verified account" aria-label="Verified">${ICONS.verified}</span>`;
@@ -1001,7 +1011,7 @@
 
   function renderAvatar(user, sizeClass = 'avatar-md') {
     const name = (user && (user.name || user.handle)) || 'S';
-    const avatarSrc = (user && user.avatar_url) ? user.avatar_url : DEFAULT_AVATAR_URL;
+    const avatarSrc = (user && sanitizeSafeUrl(user.avatar_url, { allowDataImage: true, allowBlob: true })) || DEFAULT_AVATAR_URL;
     return `<div class="avatar ${sizeClass}"><img src="${escapeHtml(avatarSrc)}" alt="${escapeHtml(name)}" loading="lazy" /></div>`;
   }
 
@@ -1654,11 +1664,14 @@
   }
 
   function renderPostMedia(post) {
-    const mediaUrls = Array.isArray(post.media_urls) && post.media_urls.length
+    const rawMediaUrls = Array.isArray(post.media_urls) && post.media_urls.length
       ? post.media_urls
       : post.media_url
       ? [post.media_url]
       : [];
+    const mediaUrls = rawMediaUrls
+      .map((u) => sanitizeSafeUrl(u, { allowDataImage: true, allowBlob: true }))
+      .filter(Boolean);
     if (!mediaUrls.length) return '';
 
     const isLockedNsfw = Boolean(post.is_nsfw && !state.revealedNsfwPosts.has(post.id));
@@ -1710,11 +1723,14 @@
       return `<div class="quoted-post-card is-unavailable">Original post is unavailable.</div>`;
     }
     const qu = quotedPost.user || { handle: 'spac2', name: 'Spac2 User', avatar_url: '' };
-    const qUrls = Array.isArray(quotedPost.media_urls) && quotedPost.media_urls.length
+    const qUrls = (Array.isArray(quotedPost.media_urls) && quotedPost.media_urls.length
       ? quotedPost.media_urls
       : quotedPost.media_url
       ? [quotedPost.media_url]
-      : [];
+      : []
+    )
+      .map((u) => sanitizeSafeUrl(u, { allowDataImage: true, allowBlob: true }))
+      .filter(Boolean);
     let qMediaHtml = '';
     if (quotedPost.is_nsfw && qUrls.length) {
       qMediaHtml = `<div class="quoted-post-media-badge">18+ Sensitive media</div>`;
@@ -2995,7 +3011,9 @@
             : m.content
             ? `<div class="chat-bubble">${formatPostText(m.content)}</div>`
             : '';
-          const mUrls = Array.isArray(m.media_urls) ? m.media_urls : [];
+          const mUrls = (Array.isArray(m.media_urls) ? m.media_urls : [])
+            .map((u) => sanitizeSafeUrl(u, { allowDataImage: true, allowBlob: true }))
+            .filter(Boolean);
           let chatMediaHtml = '';
           if (mUrls.length === 1) {
             const raw = mUrls[0];
@@ -3602,7 +3620,7 @@
 
       <div class="profile-hero-wrap">
         <div class="profile-banner">
-          ${profile.banner_url ? `<img src="${escapeHtml(profile.banner_url)}" alt="Cover photo" />` : ''}
+          ${sanitizeSafeUrl(profile.banner_url, { allowDataImage: true, allowBlob: true }) ? `<img src="${escapeHtml(sanitizeSafeUrl(profile.banner_url, { allowDataImage: true, allowBlob: true }))}" alt="Cover photo" />` : ''}
         </div>
       </div>
 
@@ -3723,12 +3741,14 @@
             : mediaPosts.length
             ? `<div class="media-grid">
                 ${mediaPosts
-                  .map(
-                    (p) => `
-                  <div class="media-grid-item" data-open-post="${escapeHtml(p.id)}">
-                    <img src="${escapeHtml(p.media_url)}" alt="Media" loading="lazy" />
-                  </div>`
-                  )
+                  .map((p) => {
+                    const safeMedia = sanitizeSafeUrl(p.media_url, { allowDataImage: true, allowBlob: true });
+                    return safeMedia
+                      ? `<div class="media-grid-item" data-open-post="${escapeHtml(p.id)}">
+                          <img src="${escapeHtml(safeMedia)}" alt="Media" loading="lazy" />
+                        </div>`
+                      : '';
+                  })
                   .join('')}
               </div>`
             : `<div class="empty-state"><h3>No photos or videos yet</h3></div>`
@@ -3867,7 +3887,7 @@
         state.user
           ? `<div class="account-profile-card">
               <div class="account-cover-wrap">
-                ${u.banner_url ? `<img src="${escapeHtml(u.banner_url)}" alt="Cover photo" />` : ''}
+                ${sanitizeSafeUrl(u.banner_url, { allowDataImage: true, allowBlob: true }) ? `<img src="${escapeHtml(sanitizeSafeUrl(u.banner_url, { allowDataImage: true, allowBlob: true }))}" alt="Cover photo" />` : ''}
                 <label class="account-cover-edit-btn" title="Change Cover">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="15" height="15"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
                   <span>Change Cover</span>
@@ -6178,7 +6198,10 @@
     }
   }
 
-  function openGalleryLightbox(urls, startIndex = 0) {
+  function openGalleryLightbox(rawUrls, startIndex = 0) {
+    const urls = (Array.isArray(rawUrls) ? rawUrls : [])
+      .map((u) => sanitizeSafeUrl(u, { allowDataImage: true, allowBlob: true }))
+      .filter(Boolean);
     if (!urls.length) return;
     let currentIndex = Math.max(0, Math.min(startIndex, urls.length - 1));
     let zoomed = false;

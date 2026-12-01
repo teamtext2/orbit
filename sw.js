@@ -1,5 +1,5 @@
 /**
- * Spac2 Orbit — PWA Service Worker (Aggressive No-Cache + Web Push, v61)
+ * Spac2 Orbit — PWA Service Worker (Aggressive No-Cache + Web Push, v62)
  * Deletes all caches on activation and forces fresh network fetches for app shell assets.
  */
 
@@ -84,8 +84,16 @@ self.addEventListener('push', (event) => {
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  const targetPath = (event.notification.data && event.notification.data.url) || '/#notifications';
-  const targetUrl = new URL(targetPath, self.location.origin).href;
+  const rawPath = (event.notification.data && event.notification.data.url) || '/#notifications';
+  let targetUrl = `${self.location.origin}/#notifications`;
+  try {
+    const parsed = new URL(String(rawPath), self.location.origin);
+    if (parsed.origin === self.location.origin) {
+      targetUrl = parsed.href;
+    }
+  } catch {
+    // Fallback to default notifications route
+  }
 
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {

@@ -342,7 +342,8 @@ export default {
 
       // 1-on-1 P2P Call Signaling (D1-backed)
       if (url.pathname === '/api/call/ice' || url.pathname.startsWith('/api/call/room/')) {
-        const callRes = await handleCallSignalRoute(request, url, env, corsHeaders);
+        const callAuthPayload = url.pathname === '/api/call/ice' ? await verifySpac2Jwt(request, env) : null;
+        const callRes = await handleCallSignalRoute(request, url, env, corsHeaders, callAuthPayload);
         if (callRes) return callRes;
       }
 
@@ -908,6 +909,39 @@ async function ensureOrbitUser(jwtPayload, env, profileHint = null) {
   return await mergeOrbitProfile(env, created);
 }
 
+const SAFE_MEDIA_MIME_EXT = {
+  'image/jpeg': 'jpg',
+  'image/jpg': 'jpg',
+  'image/png': 'png',
+  'image/webp': 'webp',
+  'image/gif': 'gif',
+  'image/avif': 'avif',
+  'video/mp4': 'mp4',
+  'video/webm': 'webm',
+  'video/quicktime': 'mov',
+  'audio/mpeg': 'mp3',
+  'audio/mp4': 'm4a',
+  'audio/webm': 'weba',
+};
+
+const SAFE_CHAT_IMAGE_MIMES = new Set([
+  'image/jpeg',
+  'image/jpg',
+  'image/png',
+  'image/webp',
+  'image/gif',
+  'image/heic',
+  'image/heif',
+]);
+
+function sanitizeStoredMediaUrl(rawUrl) {
+  const s = String(rawUrl || '').trim();
+  if (!s) return '';
+  if (/^https?:\/\//i.test(s)) return s;
+  if (/^\/[^/]/.test(s) || /^media\//i.test(s)) return s;
+  return '';
+}
+
 // ============================================================================
 // R2 Media Upload & Serving
 // ============================================================================
@@ -923,13 +957,18 @@ async function handleMediaUpload(request, url, env, currentUser, corsHeaders) {
     return json({ error: 'File too large (max 15MB)' }, 413, corsHeaders);
   }
 
+  const mime = String(file.type || '').toLowerCase().split(';')[0].trim();
+  const ext = SAFE_MEDIA_MIME_EXT[mime];
+  if (!ext) {
+    return json({ error: 'Unsupported media file type' }, 400, corsHeaders);
+  }
+
   const rawFolder = String(formData.get('folder') || 'orbit').trim().toLowerCase();
   const folder = rawFolder === 'avatar' ? 'avatar' : rawFolder === 'banner' ? 'banner' : 'orbit';
-  const ext = (file.name && file.name.split('.').pop()) || 'bin';
   const key = `${folder}/${currentUser.id}/${Date.now()}-${crypto.randomUUID().slice(0, 8)}.${ext}`;
 
   await env.MEDIA_BUCKET.put(key, file.stream(), {
-    httpMetadata: { contentType: file.type || 'application/octet-stream' },
+    httpMetadata: { contentType: mime },
   });
 
   const publicUrl = env.R2_PUBLIC_URL
@@ -940,11 +979,22 @@ async function handleMediaUpload(request, url, env, currentUser, corsHeaders) {
 }
 
 async function handleServeMedia(key, env) {
-  const obj = await env.MEDIA_BUCKET.get(key);
+  const decodedKey = decodeURIComponent(String(key || '')).replace(/^\/+/, '');
+  if (!decodedKey || decodedKey.includes('..') || decodedKey.startsWith('chat-encrypted/')) {
+    return new Response('Forbidden', { status: 403 });
+  }
+  const obj = await env.MEDIA_BUCKET.get(decodedKey);
   if (!obj) return new Response('Not Found', { status: 404 });
 
   const headers = new Headers();
   obj.writeHttpMetadata(headers);
+  const ct = String(headers.get('Content-Type') || '').toLowerCase().split(';')[0].trim();
+  if (!SAFE_MEDIA_MIME_EXT[ct]) {
+    headers.set('Content-Type', 'application/octet-stream');
+    headers.set('Content-Disposition', 'attachment');
+  }
+  headers.set('X-Content-Type-Options', 'nosniff');
+  headers.set('Content-Security-Policy', "default-src 'none'; img-src 'self'; media-src 'self'; sandbox");
   headers.set('etag', obj.httpEtag);
   headers.set('Cache-Control', 'public, max-age=31536000, immutable');
   headers.set('X-Robots-Tag', 'noindex, noimageindex, noarchive');
@@ -1641,7 +1691,12 @@ async function handleResolveVideoUrl(body, corsHeaders) {
       const loc = resp.headers.get('location');
       if (loc) {
         const nextParsed = new URL(loc, currentUrl);
-        if (nextParsed.protocol !== 'https:' && nextParsed.protocol !== 'http:') break;
+        if (
+          (nextParsed.protocol !== 'https:' && nextParsed.protocol !== 'http:') ||
+          !isAllowedVideoSourceHost(nextParsed.hostname)
+        ) {
+          break;
+        }
         currentUrl = normalizeResolvedVideoUrl(nextParsed.toString());
         parsed = new URL(currentUrl);
         continue;
@@ -1697,9 +1752,9 @@ function isSupportedVideoEmbedUrl(rawUrl) {
 async function handleCreatePost(env, currentUser, body, corsHeaders, ctx) {
   const content = String(body.content || '').trim().slice(0, 5000);
   const rawUrls = Array.isArray(body.media_urls)
-    ? body.media_urls.map((u) => String(u || '').trim()).filter(Boolean)
+    ? body.media_urls.map((u) => sanitizeStoredMediaUrl(u)).filter(Boolean)
     : [];
-  const singleUrl = String(body.media_url || '').trim();
+  const singleUrl = sanitizeStoredMediaUrl(body.media_url);
   const mediaUrls = rawUrls.length ? rawUrls : (singleUrl ? [singleUrl] : []);
   const storedMediaUrl = mediaUrls.length > 1 ? JSON.stringify(mediaUrls) : (mediaUrls[0] || '');
   const mediaType = String(body.media_type || (mediaUrls.length ? 'image' : '')).trim();
@@ -2469,10 +2524,10 @@ async function handleUpdateMe(env, currentUser, body, corsHeaders) {
     ? String(body.name).trim().slice(0, 60)
     : (existingCustom?.display_name ?? currentUser.name ?? '');
   const avatarUrl = body.avatar_url !== undefined
-    ? String(body.avatar_url).trim()
+    ? sanitizeStoredMediaUrl(body.avatar_url)
     : (existingCustom?.avatar_url ?? currentUser.avatar_url ?? '');
   const bannerUrl = body.banner_url !== undefined
-    ? String(body.banner_url).trim()
+    ? sanitizeStoredMediaUrl(body.banner_url)
     : (existingCustom?.banner_url ?? currentUser.banner_url ?? '');
   const bio = body.bio !== undefined
     ? String(body.bio).trim().slice(0, 160)
@@ -3507,13 +3562,23 @@ async function handleSendChatMessage(env, currentUser, body, corsHeaders, ctx) {
     if (!postExists) return json({ error: 'Shared post not found' }, 404, corsHeaders);
   }
 
+  const minPairId = Math.min(currentUser.id, partner.id);
+  const maxPairId = Math.max(currentUser.id, partner.id);
+  const expectedPrefix = `/api/chat/media/chat-encrypted/${minPairId}_${maxPairId}/`;
+  const validatedMediaUrls = mediaUrls.filter(
+    (u) => u.startsWith(expectedPrefix) && /^\/api\/chat\/media\/chat-encrypted\/\d+_\d+\/[a-zA-Z0-9_.-]+\.enc$/.test(u)
+  );
+  if (mediaUrls.length && validatedMediaUrls.length !== mediaUrls.length) {
+    return json({ error: 'Invalid chat media URL' }, 400, corsHeaders);
+  }
+
   const id = crypto.randomUUID();
   const now = Date.now();
-  const storedMediaUrls = mediaUrls.length ? JSON.stringify(mediaUrls) : '';
+  const storedMediaUrls = validatedMediaUrls.length ? JSON.stringify(validatedMediaUrls) : '';
   const notifPreview = sharedPostId
     ? (content ? `sent you a post: "${content.slice(0, 80)}"` : 'sent you a post in chat.')
-    : mediaUrls.length && !content
-    ? `sent you ${mediaUrls.length > 1 ? `${mediaUrls.length} photos` : 'a photo'} in chat.`
+    : validatedMediaUrls.length && !content
+    ? `sent you ${validatedMediaUrls.length > 1 ? `${validatedMediaUrls.length} photos` : 'a photo'} in chat.`
     : `sent you a message: "${content.slice(0, 80)}"`;
 
   await env.DB.batch([
@@ -3744,9 +3809,9 @@ async function handleChatMediaUpload(request, env, currentUser, corsHeaders) {
   if (file.size > 10 * 1024 * 1024) {
     return json({ error: 'Image too large (max 10MB)' }, 413, corsHeaders);
   }
-  const mime = String(file.type || 'image/jpeg').toLowerCase();
-  if (!mime.startsWith('image/')) {
-    return json({ error: 'Only image files are allowed in chat' }, 400, corsHeaders);
+  const mime = String(file.type || 'image/jpeg').toLowerCase().split(';')[0].trim();
+  if (!SAFE_CHAT_IMAGE_MIMES.has(mime)) {
+    return json({ error: 'Only JPG, PNG, WebP, GIF, or HEIC images are allowed in chat' }, 400, corsHeaders);
   }
 
   const partner = await env.DB.prepare(
@@ -3812,11 +3877,14 @@ async function handleServeEncryptedChatMedia(env, currentUser, key, corsHeaders)
 
   try {
     const plainBuf = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, aesKey, cipherBytes);
-    const origType = (obj.customMetadata && obj.customMetadata.origType) || 'image/jpeg';
+    const rawOrigType = String((obj.customMetadata && obj.customMetadata.origType) || 'image/jpeg').toLowerCase().split(';')[0].trim();
+    const origType = SAFE_CHAT_IMAGE_MIMES.has(rawOrigType) ? rawOrigType : 'application/octet-stream';
     return new Response(plainBuf, {
       status: 200,
       headers: {
         'Content-Type': origType,
+        'X-Content-Type-Options': 'nosniff',
+        'Content-Security-Policy': "default-src 'none'; sandbox",
         'Cache-Control': 'private, max-age=86400',
         ...corsHeaders,
       },
