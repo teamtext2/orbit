@@ -2348,8 +2348,12 @@
       if (!rawUrl) return;
       const resolved = await resolveEncryptedChatMediaUrl(rawUrl);
       if (resolved && document.body.contains(img)) {
+        img.addEventListener('load', () => {
+          scrollChatToBottom(false, false);
+        }, { once: true });
         img.src = resolved;
         img.removeAttribute('data-chat-enc-src');
+        if (img.complete) scrollChatToBottom(false, false);
       }
     });
   }
@@ -2545,14 +2549,21 @@
     document.documentElement.style.setProperty('--chat-top', `${Math.round(top)}px`);
   }
 
-  function scrollChatToBottom(force = true) {
-    requestAnimationFrame(() => {
+  function scrollChatToBottom(force = true, smooth = false) {
+    const apply = () => {
       const list = document.getElementById('chatMessagesList');
       if (!list) return;
-      if (force || list.scrollHeight - list.scrollTop - list.clientHeight < 140) {
-        list.scrollTop = list.scrollHeight;
+      const nearBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 180;
+      if (force || nearBottom || Date.now() < (state.chatPinBottomUntil || 0)) {
+        if (smooth && typeof list.scrollTo === 'function') {
+          list.scrollTo({ top: list.scrollHeight, behavior: 'smooth' });
+        } else {
+          list.scrollTop = list.scrollHeight;
+        }
       }
-    });
+    };
+    apply();
+    requestAnimationFrame(apply);
   }
 
   async function loadChatThreads() {
@@ -2616,9 +2627,10 @@
       showToast(err.message || 'Could not load chat.');
     } finally {
       state.chatLoading = false;
+      state.chatPinBottomUntil = Date.now() + 2200;
       if (state.view === 'chat') {
         renderChatView();
-        scrollChatToBottom();
+        scrollChatToBottom(true, false);
       }
     }
   }
@@ -3371,11 +3383,17 @@
       updateChatMediaPreviewBar();
       const chatListEl = document.getElementById('chatMessagesList');
       if (chatListEl) {
+        chatListEl.scrollTop = chatListEl.scrollHeight;
         chatListEl.addEventListener('scroll', () => {
           if (chatListEl.scrollTop <= 40 && state.chatHasMore && !state.chatLoadingMore && !state.chatLoading) {
             loadOlderChatMessages();
           }
         }, { passive: true });
+        chatListEl.addEventListener('load', (e) => {
+          if (e.target && e.target.tagName === 'IMG') {
+            scrollChatToBottom(false, false);
+          }
+        }, true);
         bindChatMessagesEvents(chatListEl);
       }
       document.getElementById('chatBackToThreadsBtn')?.addEventListener('click', () => {

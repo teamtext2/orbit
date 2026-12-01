@@ -4097,8 +4097,14 @@ video {
   flex-direction: column;
   gap: 10px;
   overflow-y: auto;
+  overflow-anchor: none;
   -webkit-overflow-scrolling: touch;
   overscroll-behavior-y: contain;
+}
+
+.chat-media-box.is-single img[data-chat-enc-src] {
+  min-height: 150px;
+  background: var(--bg-subtle);
 }
 
 .chat-msg-row {
