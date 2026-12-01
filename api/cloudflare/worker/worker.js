@@ -513,7 +513,8 @@ export default {
       const chatLikeMatch = url.pathname.match(/^\/api\/chat\/messages\/([^/]+)\/like$/);
       if (chatLikeMatch && request.method === 'POST') {
         if (!currentUser) return json({ error: 'Unauthorized' }, 401, corsHeaders);
-        return await handleToggleChatMessageLike(env, currentUser, decodeURIComponent(chatLikeMatch[1]), corsHeaders);
+        const body = await request.json().catch(() => ({}));
+        return await handleToggleChatMessageLike(env, currentUser, decodeURIComponent(chatLikeMatch[1]), body, corsHeaders);
       }
       const chatPinMatch = url.pathname.match(/^\/api\/chat\/messages\/([^/]+)\/pin$/);
       if (chatPinMatch && request.method === 'POST') {
@@ -1545,22 +1546,24 @@ async function handleRealtimeSync(env, currentUser, since, postId, tab, corsHead
       unreadChatCount = Number(unreadRow?.cnt || 0);
       if (receiptRows && Array.isArray(receiptRows.results)) {
         chatReceipts = receiptRows.results.map((r) => {
-          const likeIds = parseChatLikeIds(r.liked_by_ids);
+          const rx = parseChatReactions(r.liked_by_ids, currentUser.id);
           return {
             id: r.id,
             is_delivered: Boolean(r.is_delivered),
             is_read: Boolean(r.is_read),
             is_pinned: Boolean(r.is_pinned),
             is_deleted: Number(r.deleted_at || 0) > 0,
-            likes_count: likeIds.length,
-            liked_by_me: likeIds.includes(currentUser.id),
+            likes_count: rx.total,
+            liked_by_me: rx.liked_by_me,
+            my_reaction: rx.my_reaction,
+            reactions: rx.reactions,
           };
         });
       }
       newChatMessages = await attachSharedPostsToMessages(
         env,
         (chatRows.results || []).map((m) => {
-          const likeIds = parseChatLikeIds(m.liked_by_ids);
+          const rx = parseChatReactions(m.liked_by_ids, currentUser.id);
           const isDeleted = Number(m.deleted_at || 0) > 0;
           return {
             id: m.id,
@@ -1575,8 +1578,10 @@ async function handleRealtimeSync(env, currentUser, since, postId, tab, corsHead
             reply_to_id: m.reply_to_id || '',
             reply_to_preview: m.reply_to_preview || '',
             reply_to_sender: m.reply_to_sender || '',
-            likes_count: likeIds.length,
-            liked_by_me: likeIds.includes(currentUser.id),
+            likes_count: rx.total,
+            liked_by_me: rx.liked_by_me,
+            my_reaction: rx.my_reaction,
+            reactions: rx.reactions,
             is_mine: m.sender_id === currentUser.id,
             sender_handle: m.sender_handle,
             sender_name: m.sender_name,
@@ -3521,7 +3526,7 @@ async function handleGetChatMessages(env, currentUser, targetHandle, limit = 20,
   const messages = await attachSharedPostsToMessages(
     env,
     ordered.map((m) => {
-      const likeIds = parseChatLikeIds(m.liked_by_ids);
+      const rx = parseChatReactions(m.liked_by_ids, currentUser.id);
       const isDeleted = Number(m.deleted_at || 0) > 0;
       return {
         id: m.id,
@@ -3536,8 +3541,10 @@ async function handleGetChatMessages(env, currentUser, targetHandle, limit = 20,
         reply_to_id: m.reply_to_id || '',
         reply_to_preview: m.reply_to_preview || '',
         reply_to_sender: m.reply_to_sender || '',
-        likes_count: likeIds.length,
-        liked_by_me: likeIds.includes(currentUser.id),
+        likes_count: rx.total,
+        liked_by_me: rx.liked_by_me,
+        my_reaction: rx.my_reaction,
+        reactions: rx.reactions,
         is_mine: m.sender_id === currentUser.id,
         created_at: m.created_at,
       };
@@ -3675,17 +3682,47 @@ async function handleSendChatMessage(env, currentUser, body, corsHeaders, ctx) {
   return json({ message, partner_handle: partner.handle }, 201, corsHeaders);
 }
 
-function parseChatLikeIds(raw) {
-  if (!raw) return [];
-  try {
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed.map(Number).filter((n) => Number.isFinite(n) && n > 0) : [];
-  } catch {
-    return [];
+const CHAT_REACTION_EMOJIS = ['❤️', '😂', '😮', '😢', '😡', '👍'];
+
+function parseChatReactions(raw, viewerId = 0) {
+  const map = {};
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        for (const id of parsed) {
+          const n = Number(id);
+          if (Number.isFinite(n) && n > 0) map[String(n)] = '❤️';
+        }
+      } else if (parsed && typeof parsed === 'object') {
+        for (const [uid, emoji] of Object.entries(parsed)) {
+          if (Number(uid) > 0 && CHAT_REACTION_EMOJIS.includes(emoji)) {
+            map[String(Number(uid))] = emoji;
+          }
+        }
+      }
+    } catch {
+      // ignore invalid JSON
+    }
   }
+  const counts = {};
+  for (const emoji of Object.values(map)) {
+    counts[emoji] = (counts[emoji] || 0) + 1;
+  }
+  const reactions = Object.entries(counts)
+    .sort((a, b) => b[1] - a[1])
+    .map(([emoji, count]) => ({ emoji, count }));
+  const myReaction = viewerId ? (map[String(viewerId)] || '') : '';
+  return {
+    map,
+    reactions,
+    total: Object.keys(map).length,
+    my_reaction: myReaction,
+    liked_by_me: Boolean(myReaction),
+  };
 }
 
-async function handleToggleChatMessageLike(env, currentUser, messageId, corsHeaders) {
+async function handleToggleChatMessageLike(env, currentUser, messageId, body, corsHeaders) {
   const msg = await env.DB.prepare(
     `SELECT id, sender_id, receiver_id, liked_by_ids FROM chat_messages WHERE id = ? LIMIT 1`
   ).bind(messageId).first();
@@ -3694,21 +3731,33 @@ async function handleToggleChatMessageLike(env, currentUser, messageId, corsHead
     return json({ error: 'Forbidden' }, 403, corsHeaders);
   }
 
-  const ids = parseChatLikeIds(msg.liked_by_ids);
-  const idx = ids.indexOf(currentUser.id);
-  let liked = false;
-  if (idx >= 0) {
-    ids.splice(idx, 1);
+  const rawEmoji = body && body.emoji ? String(body.emoji).trim() : '❤️';
+  const emoji = CHAT_REACTION_EMOJIS.includes(rawEmoji) ? rawEmoji : '❤️';
+  const rx = parseChatReactions(msg.liked_by_ids, currentUser.id);
+  const uidKey = String(currentUser.id);
+  if (rx.map[uidKey] === emoji) {
+    delete rx.map[uidKey];
   } else {
-    ids.push(currentUser.id);
-    liked = true;
+    rx.map[uidKey] = emoji;
   }
 
+  const serialized = Object.keys(rx.map).length ? JSON.stringify(rx.map) : '';
   await env.DB.prepare(
     `UPDATE chat_messages SET liked_by_ids = ? WHERE id = ?`
-  ).bind(ids.length ? JSON.stringify(ids) : '', messageId).run();
+  ).bind(serialized, messageId).run();
 
-  return json({ id: messageId, likes_count: ids.length, liked_by_me: liked }, 200, corsHeaders);
+  const updated = parseChatReactions(serialized, currentUser.id);
+  return json(
+    {
+      id: messageId,
+      likes_count: updated.total,
+      liked_by_me: updated.liked_by_me,
+      my_reaction: updated.my_reaction,
+      reactions: updated.reactions,
+    },
+    200,
+    corsHeaders
+  );
 }
 
 async function handleToggleChatMessagePin(env, currentUser, messageId, corsHeaders) {

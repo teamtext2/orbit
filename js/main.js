@@ -589,7 +589,9 @@
               Boolean(m.is_pinned) !== Boolean(r.is_pinned) ||
               Boolean(m.is_deleted) !== Boolean(r.is_deleted) ||
               Number(m.likes_count || 0) !== Number(r.likes_count || 0) ||
-              Boolean(m.liked_by_me) !== Boolean(r.liked_by_me))
+              Boolean(m.liked_by_me) !== Boolean(r.liked_by_me) ||
+              String(m.my_reaction || '') !== String(r.my_reaction || '') ||
+              JSON.stringify(m.reactions || []) !== JSON.stringify(r.reactions || []))
           ) {
             receiptChanged = true;
             return {
@@ -601,6 +603,8 @@
               ...(r.is_deleted ? { content: '', media_urls: [], shared_post_id: '', is_pinned: false } : {}),
               likes_count: Number(r.likes_count || 0),
               liked_by_me: Boolean(r.liked_by_me),
+              my_reaction: r.my_reaction || '',
+              reactions: Array.isArray(r.reactions) ? r.reactions : [],
             };
           }
           return m;
@@ -2757,31 +2761,104 @@
     }
   }
 
-  async function toggleChatMessageLike(msgId) {
+  const CHAT_REACTIONS = ['❤️', '😂', '😮', '😢', '😡', '👍'];
+
+  function closeChatReactionPopover() {
+    document.getElementById('orbitChatReactionPopover')?.remove();
+  }
+
+  function openChatReactionPicker(anchorEl, msgId) {
+    closeChatReactionPopover();
+    const msg = state.chatMessages.find((m) => m.id === msgId);
+    if (!msg || msg._sending || msg.is_deleted || !anchorEl) return;
+
+    const pop = document.createElement('div');
+    pop.id = 'orbitChatReactionPopover';
+    pop.className = 'chat-reaction-popover';
+    const current = msg.my_reaction || (msg.liked_by_me ? '❤️' : '');
+    pop.innerHTML = CHAT_REACTIONS.map(
+      (emoji) => `<button type="button" class="chat-reaction-emoji-btn ${current === emoji ? 'is-active' : ''}" data-pick-emoji="${emoji}" aria-label="React ${emoji}">${emoji}</button>`
+    ).join('');
+    document.body.appendChild(pop);
+
+    const rect = anchorEl.getBoundingClientRect();
+    const popW = pop.offsetWidth || 268;
+    const popH = pop.offsetHeight || 52;
+    const left = Math.max(10, Math.min(window.innerWidth - popW - 10, rect.left + rect.width / 2 - popW / 2));
+    const top = rect.top - popH - 8 >= 12 ? rect.top - popH - 8 : Math.min(window.innerHeight - popH - 12, rect.bottom + 8);
+    pop.style.left = `${Math.round(left)}px`;
+    pop.style.top = `${Math.round(top)}px`;
+
+    pop.querySelectorAll('[data-pick-emoji]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const emoji = btn.getAttribute('data-pick-emoji') || '❤️';
+        closeChatReactionPopover();
+        toggleChatMessageLike(msgId, emoji);
+      });
+    });
+
+    setTimeout(() => {
+      const dismiss = (ev) => {
+        if (!pop.contains(ev.target)) {
+          closeChatReactionPopover();
+          document.removeEventListener('pointerdown', dismiss, true);
+        }
+      };
+      document.addEventListener('pointerdown', dismiss, true);
+    }, 0);
+  }
+
+  async function toggleChatMessageLike(msgId, emoji = '❤️') {
     if (!msgId || String(msgId).startsWith('tmp-')) return;
     if (!requireAuth()) return;
     const target = state.chatMessages.find((m) => m.id === msgId);
     if (!target) return;
 
+    const chosen = CHAT_REACTIONS.includes(emoji) ? emoji : '❤️';
     const prevLiked = Boolean(target.liked_by_me);
     const prevCount = Number(target.likes_count || 0);
-    target.liked_by_me = !prevLiked;
-    target.likes_count = Math.max(0, prevCount + (target.liked_by_me ? 1 : -1));
+    const prevReaction = target.my_reaction || (prevLiked ? '❤️' : '');
+    const prevReactions = Array.isArray(target.reactions) ? target.reactions.map((r) => ({ ...r })) : [];
+
+    // Optimistic update
+    const nextMap = new Map(prevReactions.map((r) => [r.emoji, r.count]));
+    if (prevReaction) {
+      const c = (nextMap.get(prevReaction) || 1) - 1;
+      if (c > 0) nextMap.set(prevReaction, c);
+      else nextMap.delete(prevReaction);
+    }
+    if (prevReaction === chosen) {
+      target.my_reaction = '';
+      target.liked_by_me = false;
+      target.likes_count = Math.max(0, prevCount - 1);
+    } else {
+      nextMap.set(chosen, (nextMap.get(chosen) || 0) + 1);
+      target.my_reaction = chosen;
+      target.liked_by_me = true;
+      target.likes_count = prevReaction ? prevCount : prevCount + 1;
+    }
+    target.reactions = Array.from(nextMap.entries()).map(([e, count]) => ({ emoji: e, count }));
     if (state.view === 'chat') renderChatView();
 
     try {
       const res = await apiFetch(`/api/chat/messages/${encodeURIComponent(msgId)}/like`, {
         method: 'POST',
+        body: JSON.stringify({ emoji: chosen }),
         silent: true,
       });
       if (res && typeof res.likes_count === 'number') {
         target.likes_count = res.likes_count;
         target.liked_by_me = Boolean(res.liked_by_me);
+        target.my_reaction = res.my_reaction || '';
+        target.reactions = Array.isArray(res.reactions) ? res.reactions : [];
         if (state.view === 'chat') renderChatView();
       }
     } catch {
       target.liked_by_me = prevLiked;
       target.likes_count = prevCount;
+      target.my_reaction = prevReaction;
+      target.reactions = prevReactions;
       if (state.view === 'chat') renderChatView();
     }
   }
@@ -2911,8 +2988,14 @@
     const box = document.getElementById('genericModalContent');
     if (!modal || !box) return;
     const preview = getChatMessagePreview(m);
+    const currentReaction = m.my_reaction || (m.liked_by_me ? '❤️' : '');
     box.innerHTML = `
       <div class="chat-action-sheet">
+        <div class="chat-reaction-bar">
+          ${CHAT_REACTIONS.map(
+            (emoji) => `<button type="button" class="chat-reaction-emoji-btn ${currentReaction === emoji ? 'is-active' : ''}" data-sheet-emoji="${emoji}" aria-label="React ${emoji}">${emoji}</button>`
+          ).join('')}
+        </div>
         <div class="chat-action-sheet-preview">${escapeHtml(preview)}</div>
         <button type="button" id="chatMenuReplyBtn">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 17 4 12 9 7"/><path d="M20 18v-2a4 4 0 0 0-4-4H4"/></svg>
@@ -2953,6 +3036,13 @@
       </div>
     `;
     modal.hidden = false;
+    box.querySelectorAll('[data-sheet-emoji]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const emoji = btn.getAttribute('data-sheet-emoji') || '❤️';
+        modal.hidden = true;
+        toggleChatMessageLike(m.id, emoji);
+      });
+    });
     document.getElementById('chatMenuReplyBtn')?.addEventListener('click', () => {
       modal.hidden = true;
       setChatReplyTarget(m);
@@ -3136,18 +3226,24 @@
                       ? `<div class="chat-shared-post-wrap">${renderQuotedPostCard(m.shared_post, m.shared_post_id, false)}</div>`
                       : ''
                   }
-                  ${
-                    m.likes_count > 0
-                      ? `<button type="button" class="chat-heart-pill ${m.liked_by_me ? 'is-liked' : ''}" data-chat-like="${escapeHtml(m.id)}" aria-label="Heart reaction">❤️${
-                          m.likes_count > 1 ? ` <span>${m.likes_count}</span>` : ''
-                        }</button>`
-                      : ''
-                  }
+                  ${(() => {
+                    const rxList = Array.isArray(m.reactions) && m.reactions.length
+                      ? m.reactions
+                      : m.likes_count > 0
+                      ? [{ emoji: '❤️', count: m.likes_count }]
+                      : [];
+                    if (!rxList.length) return '';
+                    const emojisText = rxList.slice(0, 3).map((r) => r.emoji).join('');
+                    const totalCount = m.likes_count || rxList.reduce((s, r) => s + (r.count || 0), 0);
+                    return `<button type="button" class="chat-heart-pill ${m.liked_by_me ? 'is-liked' : ''}" data-chat-like="${escapeHtml(m.id)}" aria-label="Message reactions">${emojisText}${
+                      totalCount > 1 ? ` <span>${totalCount}</span>` : ''
+                    }</button>`;
+                  })()}
                 </div>
                 ${
                   !m._sending
-                    ? `<button type="button" class="chat-heart-btn ${m.liked_by_me ? 'is-liked' : ''}" data-chat-like="${escapeHtml(m.id)}" aria-label="React with heart" title="Thả tim">
-                        ${m.liked_by_me ? ICONS.heartFilled : ICONS.heart}
+                    ? `<button type="button" class="chat-heart-btn ${m.liked_by_me ? 'is-liked' : ''}" data-chat-like="${escapeHtml(m.id)}" aria-label="Bày tỏ cảm xúc" title="Bày tỏ cảm xúc">
+                        ${m.my_reaction ? `<span style="font-size:15px; line-height:1;">${m.my_reaction}</span>` : ICONS.heart}
                       </button>`
                     : ''
                 }
@@ -3180,7 +3276,7 @@
     chatListEl.querySelectorAll('[data-chat-like]').forEach((btn) => {
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
-        toggleChatMessageLike(btn.getAttribute('data-chat-like'));
+        openChatReactionPicker(btn, btn.getAttribute('data-chat-like'));
       });
     });
     chatListEl.querySelectorAll('[data-scroll-chat-msg]').forEach((el) => {
