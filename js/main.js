@@ -85,6 +85,7 @@
     chatActivePartner: null,
     chatMessages: [],
     chatPendingImages: [],
+    chatReplyingTo: null,
     chatHasMore: false,
     chatLoadingMore: false,
     chatUnreadCount: 0,
@@ -585,6 +586,8 @@
             r &&
             (Boolean(m.is_delivered) !== Boolean(r.is_delivered) ||
               Boolean(m.is_read) !== Boolean(r.is_read) ||
+              Boolean(m.is_pinned) !== Boolean(r.is_pinned) ||
+              Boolean(m.is_deleted) !== Boolean(r.is_deleted) ||
               Number(m.likes_count || 0) !== Number(r.likes_count || 0) ||
               Boolean(m.liked_by_me) !== Boolean(r.liked_by_me))
           ) {
@@ -593,6 +596,9 @@
               ...m,
               is_delivered: Boolean(r.is_delivered),
               is_read: Boolean(r.is_read),
+              is_pinned: Boolean(r.is_pinned),
+              is_deleted: Boolean(r.is_deleted),
+              ...(r.is_deleted ? { content: '', media_urls: [], shared_post_id: '', is_pinned: false } : {}),
               likes_count: Number(r.likes_count || 0),
               liked_by_me: Boolean(r.liked_by_me),
             };
@@ -1086,9 +1092,9 @@
       state.viewScroll[prevKey] = getWindowScrollTop();
     }
 
-    // Clean up active P2P call if navigating away from call view
-    if (prevView === 'call' && view !== 'call') {
-      leaveCallRoom(false);
+    // Keep active call alive when navigating away; toggle floating PiP popup
+    if (prevView === 'call' && view !== 'call' && callState.roomId) {
+      updateFloatingCallPip();
     }
 
     state.view = view;
@@ -2639,11 +2645,15 @@
     }
   }
 
-  async function sendChatMessage(toHandle, content, sharedPostId = '', mediaItems = []) {
+  async function sendChatMessage(toHandle, content, sharedPostId = '', mediaItems = [], replyTo = null) {
     const cleanText = String(content || '').trim();
     const images = Array.isArray(mediaItems) ? mediaItems : [];
     if ((!cleanText && !sharedPostId && !images.length) || !toHandle || state.chatSending) return;
     if (!requireAuth()) return;
+
+    const reply = replyTo || state.chatReplyingTo;
+    state.chatReplyingTo = null;
+    updateChatReplyPreviewBar();
 
     state.chatSending = true;
     const optimisticMsg = {
@@ -2652,6 +2662,11 @@
       shared_post_id: sharedPostId,
       shared_post: null,
       media_urls: images.map((i) => i.previewUrl),
+      reply_to_id: reply ? reply.id : '',
+      reply_to_preview: reply ? reply.preview : '',
+      reply_to_sender: reply ? reply.sender : '',
+      is_pinned: false,
+      is_deleted: false,
       _sending: true,
       is_delivered: false,
       is_read: false,
@@ -2693,6 +2708,9 @@
           content: cleanText,
           shared_post_id: sharedPostId,
           media_urls: uploadedUrls,
+          reply_to_id: reply ? reply.id : '',
+          reply_to_preview: reply ? reply.preview : '',
+          reply_to_sender: reply ? reply.sender : '',
         }),
       });
       if (res && res.message) {
@@ -2740,25 +2758,186 @@
     }
   }
 
+  function getChatMessagePreview(m) {
+    if (!m || m.is_deleted) return 'Tin nhắn đã bị xóa';
+    if (m.content) return String(m.content).replace(/\s+/g, ' ').trim().slice(0, 120);
+    if (Array.isArray(m.media_urls) && m.media_urls.length) {
+      return m.media_urls.length > 1 ? `[${m.media_urls.length} ảnh]` : '[Hình ảnh]';
+    }
+    if (m.shared_post_id) return '[Bài viết được chia sẻ]';
+    return 'Tin nhắn';
+  }
+
+  function updateChatReplyPreviewBar() {
+    const bar = document.getElementById('chatReplyPreviewBar');
+    if (!bar) return;
+    if (!state.chatReplyingTo) {
+      bar.hidden = true;
+      bar.innerHTML = '';
+      return;
+    }
+    bar.hidden = false;
+    bar.innerHTML = `
+      <div class="chat-reply-preview-meta">
+        <strong>Đang trả lời ${escapeHtml(state.chatReplyingTo.sender)}</strong>
+        <span>${escapeHtml(state.chatReplyingTo.preview)}</span>
+      </div>
+      <button type="button" class="icon-btn" id="chatReplyCancelBtn" aria-label="Cancel reply">×</button>
+    `;
+    document.getElementById('chatReplyCancelBtn')?.addEventListener('click', () => {
+      state.chatReplyingTo = null;
+      updateChatReplyPreviewBar();
+    });
+  }
+
+  function setChatReplyTarget(m) {
+    if (!m || m.is_deleted || m._sending) return;
+    const partner = state.chatActivePartner || { name: state.chatActiveHandle, handle: state.chatActiveHandle };
+    const senderLabel = m.is_mine ? (state.user ? state.user.name : 'Bạn') : (partner.name || partner.handle);
+    state.chatReplyingTo = {
+      id: m.id,
+      sender: senderLabel,
+      preview: getChatMessagePreview(m),
+    };
+    updateChatReplyPreviewBar();
+    document.getElementById('chatMessageInput')?.focus({ preventScroll: true });
+  }
+
+  function scrollToChatMessageById(msgId) {
+    if (!msgId) return;
+    const row = document.querySelector(`.chat-msg-row[data-chat-msg-id="${CSS.escape(msgId)}"]`);
+    if (!row) return;
+    row.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    row.classList.add('is-highlighted');
+    setTimeout(() => row.classList.remove('is-highlighted'), 1600);
+  }
+
+  async function toggleChatMessagePin(msgId) {
+    if (!msgId || String(msgId).startsWith('tmp-')) return;
+    if (!requireAuth()) return;
+    const target = state.chatMessages.find((m) => m.id === msgId);
+    if (!target || target.is_deleted) return;
+    const prevPinned = Boolean(target.is_pinned);
+    target.is_pinned = !prevPinned;
+    if (state.view === 'chat') renderChatView();
+    try {
+      const res = await apiFetch(`/api/chat/messages/${encodeURIComponent(msgId)}/pin`, {
+        method: 'POST',
+        silent: true,
+      });
+      if (res) {
+        target.is_pinned = Boolean(res.is_pinned);
+        if (state.view === 'chat') renderChatView();
+      }
+      showToast(target.is_pinned ? 'Đã ghim tin nhắn.' : 'Đã bỏ ghim tin nhắn.');
+    } catch {
+      target.is_pinned = prevPinned;
+      if (state.view === 'chat') renderChatView();
+    }
+  }
+
   async function deleteChatMessage(msgId) {
     if (!msgId || String(msgId).startsWith('tmp-')) return;
     if (!requireAuth()) return;
-    const idx = state.chatMessages.findIndex((m) => m.id === msgId);
-    if (idx < 0) return;
-    const removed = state.chatMessages[idx];
-    state.chatMessages = state.chatMessages.filter((m) => m.id !== msgId);
+    const target = state.chatMessages.find((m) => m.id === msgId);
+    if (!target || target.is_deleted) return;
+    const snapshot = { ...target };
+    target.is_deleted = true;
+    target.content = '';
+    target.media_urls = [];
+    target.shared_post_id = '';
+    target.is_pinned = false;
     if (state.view === 'chat') renderChatView();
     try {
       await apiFetch(`/api/chat/messages/${encodeURIComponent(msgId)}`, {
         method: 'DELETE',
         silent: true,
       });
-      showToast('Đã xóa tin nhắn.');
+      showToast('Đã xóa tin nhắn (tự giải phóng sau 7 ngày).');
     } catch (err) {
-      state.chatMessages.splice(idx, 0, removed);
+      Object.assign(target, snapshot);
       if (state.view === 'chat') renderChatView();
       showToast(err.message || 'Không thể xóa tin nhắn.');
     }
+  }
+
+  async function deleteChatThread(handle) {
+    if (!handle || !requireAuth()) return;
+    const ok = window.confirm(`Xóa toàn bộ cuộc trò chuyện với @${handle}? Toàn bộ tin nhắn và ảnh sẽ bị xóa vĩnh viễn.`);
+    if (!ok) return;
+    try {
+      await apiFetch(`/api/chat/threads/${encodeURIComponent(handle)}`, { method: 'DELETE' });
+      state.chatMessages = [];
+      state.chatReplyingTo = null;
+      state.chatThreads = state.chatThreads.filter((t) => t.user.handle.toLowerCase() !== handle.toLowerCase());
+      showToast('Đã xóa toàn bộ đoạn chat và ảnh.');
+      navigate('chat', { chatHandle: null });
+    } catch (err) {
+      showToast(err.message || 'Không thể xóa đoạn chat.');
+    }
+  }
+
+  function openChatMessageMenu(m) {
+    if (!m || m._sending || m.is_deleted) return;
+    const modal = document.getElementById('genericModal');
+    const box = document.getElementById('genericModalContent');
+    if (!modal || !box) return;
+    const preview = getChatMessagePreview(m);
+    box.innerHTML = `
+      <div class="chat-action-sheet">
+        <div class="chat-action-sheet-preview">${escapeHtml(preview)}</div>
+        <button type="button" id="chatMenuReplyBtn">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 17 4 12 9 7"/><path d="M20 18v-2a4 4 0 0 0-4-4H4"/></svg>
+          <span>Trả lời</span>
+        </button>
+        ${
+          m.content
+            ? `<button type="button" id="chatMenuCopyBtn">
+                ${ICONS.copy}
+                <span>Sao chép</span>
+              </button>`
+            : ''
+        }
+        <button type="button" id="chatMenuPinBtn">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>
+          <span>${m.is_pinned ? 'Bỏ ghim tin nhắn' : 'Ghim tin nhắn'}</span>
+        </button>
+        <button type="button" id="chatMenuHeartBtn">
+          ${m.liked_by_me ? ICONS.heartFilled : ICONS.heart}
+          <span>${m.liked_by_me ? 'Bỏ thả tim' : 'Thả tim'}</span>
+        </button>
+        ${
+          m.is_mine
+            ? `<button type="button" class="danger" id="chatMenuDeleteBtn">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
+                <span>Xóa tin nhắn</span>
+              </button>`
+            : ''
+        }
+      </div>
+    `;
+    modal.hidden = false;
+    document.getElementById('chatMenuReplyBtn')?.addEventListener('click', () => {
+      modal.hidden = true;
+      setChatReplyTarget(m);
+    });
+    document.getElementById('chatMenuCopyBtn')?.addEventListener('click', async () => {
+      modal.hidden = true;
+      await copyToClipboard(m.content);
+      showToast('Đã sao chép tin nhắn.');
+    });
+    document.getElementById('chatMenuPinBtn')?.addEventListener('click', () => {
+      modal.hidden = true;
+      toggleChatMessagePin(m.id);
+    });
+    document.getElementById('chatMenuHeartBtn')?.addEventListener('click', () => {
+      modal.hidden = true;
+      toggleChatMessageLike(m.id);
+    });
+    document.getElementById('chatMenuDeleteBtn')?.addEventListener('click', () => {
+      modal.hidden = true;
+      deleteChatMessage(m.id);
+    });
   }
 
   function buildChatMessagesHtml(p) {
@@ -2855,10 +3034,26 @@
                 </div>
               </div>`;
           }
+          if (m.is_deleted) {
+            return `
+            <div class="chat-msg-row ${m.is_mine ? 'is-mine' : 'is-theirs'}" data-chat-msg-id="${escapeHtml(m.id)}">
+              <div class="chat-bubble-row">
+                <div class="chat-bubble is-deleted">Tin nhắn đã bị xóa</div>
+              </div>
+              <div class="chat-msg-time">${formatRelativeTime(m.created_at)}</div>
+            </div>`;
+          }
+          const replyQuoteHtml = m.reply_to_preview
+            ? `<div class="chat-reply-quote" data-scroll-chat-msg="${escapeHtml(m.reply_to_id)}">
+                <strong>${escapeHtml(m.reply_to_sender || 'Trả lời')}</strong>
+                <span>${escapeHtml(m.reply_to_preview)}</span>
+              </div>`
+            : '';
           return `
-            <div class="chat-msg-row ${m.is_mine ? 'is-mine' : 'is-theirs'}">
+            <div class="chat-msg-row ${m.is_mine ? 'is-mine' : 'is-theirs'}" data-chat-msg-id="${escapeHtml(m.id)}">
               <div class="chat-bubble-row">
                 <div class="chat-bubble-wrap" data-chat-dbl-like="${escapeHtml(m.id)}">
+                  ${replyQuoteHtml}
                   ${bubbleHtml}
                   ${chatMediaHtml}
                   ${
@@ -2881,15 +3076,8 @@
                       </button>`
                     : ''
                 }
-                ${
-                  !m._sending && m.is_mine
-                    ? `<button type="button" class="chat-delete-btn" data-chat-delete="${escapeHtml(m.id)}" aria-label="Delete message" title="Xóa tin nhắn">
-                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
-                      </button>`
-                    : ''
-                }
               </div>
-              <div class="chat-msg-time">${formatRelativeTime(m.created_at)}${statusHtml}</div>
+              <div class="chat-msg-time">${formatRelativeTime(m.created_at)}${m.is_pinned ? ' · 📌 Đã ghim' : ''}${statusHtml}</div>
             </div>`;
         })
         .join('')
@@ -2920,11 +3108,68 @@
         toggleChatMessageLike(btn.getAttribute('data-chat-like'));
       });
     });
-    chatListEl.querySelectorAll('[data-chat-delete]').forEach((btn) => {
-      btn.addEventListener('click', (e) => {
+    chatListEl.querySelectorAll('[data-scroll-chat-msg]').forEach((el) => {
+      el.addEventListener('click', (e) => {
         e.stopPropagation();
-        deleteChatMessage(btn.getAttribute('data-chat-delete'));
+        scrollToChatMessageById(el.getAttribute('data-scroll-chat-msg'));
       });
+    });
+    chatListEl.querySelectorAll('.chat-msg-row[data-chat-msg-id]').forEach((row) => {
+      const mid = row.getAttribute('data-chat-msg-id');
+      const msg = state.chatMessages.find((x) => x.id === mid);
+      if (!msg || msg.is_deleted || msg._sending) return;
+
+      row.addEventListener('contextmenu', (e) => {
+        e.preventDefault();
+        openChatMessageMenu(msg);
+      });
+
+      let pressTimer = null;
+      let startX = 0;
+      let startY = 0;
+      let swiping = false;
+      let currentDx = 0;
+      const bubbleRow = row.querySelector('.chat-bubble-row');
+
+      row.addEventListener('touchstart', (e) => {
+        if (!e.touches || !e.touches[0]) return;
+        startX = e.touches[0].clientX;
+        startY = e.touches[0].clientY;
+        currentDx = 0;
+        swiping = false;
+        pressTimer = setTimeout(() => {
+          pressTimer = null;
+          openChatMessageMenu(msg);
+        }, 430);
+      }, { passive: true });
+
+      row.addEventListener('touchmove', (e) => {
+        if (!e.touches || !e.touches[0]) return;
+        const dx = e.touches[0].clientX - startX;
+        const dy = e.touches[0].clientY - startY;
+        if (Math.abs(dx) > 10 || Math.abs(dy) > 10) {
+          clearTimeout(pressTimer);
+          pressTimer = null;
+        }
+        if (dx > 12 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+          swiping = true;
+          currentDx = Math.min(58, dx);
+          if (bubbleRow) bubbleRow.style.transform = `translateX(${currentDx}px)`;
+        }
+      }, { passive: true });
+
+      const finishTouch = () => {
+        clearTimeout(pressTimer);
+        pressTimer = null;
+        if (bubbleRow) bubbleRow.style.transform = '';
+        if (swiping && currentDx >= 42) {
+          setChatReplyTarget(msg);
+        }
+        swiping = false;
+        currentDx = 0;
+      };
+      row.addEventListener('touchend', finishTouch, { passive: true });
+      row.addEventListener('touchcancel', finishTouch, { passive: true });
     });
     chatListEl.querySelectorAll('[data-chat-dbl-like]').forEach((wrap) => {
       let lastTap = 0;
@@ -2944,6 +3189,25 @@
         }
       });
     });
+  }
+
+  function updateChatPinnedBar() {
+    const bar = document.getElementById('chatPinnedBar');
+    if (!bar) return;
+    const pinned = [...state.chatMessages].reverse().find((m) => m.is_pinned && !m.is_deleted);
+    if (!pinned) {
+      bar.hidden = true;
+      bar.innerHTML = '';
+      return;
+    }
+    bar.hidden = false;
+    bar.innerHTML = `
+      <div class="chat-pinned-meta">
+        <strong>📌 Tin nhắn đã ghim</strong>
+        <span>${escapeHtml(getChatMessagePreview(pinned))}</span>
+      </div>
+    `;
+    bar.onclick = () => scrollToChatMessageById(pinned.id);
   }
 
   function renderChatView() {
@@ -2976,6 +3240,7 @@
         const wasNearBottom = prevHeight - prevTop - existingList.clientHeight < 140;
         existingList.innerHTML = buildChatMessagesHtml(p);
         bindChatMessagesEvents(existingList);
+        updateChatPinnedBar();
         const headerUser = el.querySelector('.chat-room-header-user');
         if (headerUser && p.name) {
           headerUser.innerHTML = `
@@ -3008,16 +3273,24 @@
                   </div>
                 </div>
               </div>
-              <button type="button" class="icon-btn" id="chatStartCallBtn" title="Video Call (P2P)" aria-label="Start 1-on-1 Video Call">
-                ${ICONS.video}
-              </button>
+              <div style="display:flex; align-items:center; gap:4px;">
+                <button type="button" class="icon-btn" id="chatStartCallBtn" title="Video Call (P2P)" aria-label="Start 1-on-1 Video Call">
+                  ${ICONS.video}
+                </button>
+                <button type="button" class="icon-btn" id="chatDeleteThreadBtn" title="Xóa đoạn chat" aria-label="Delete conversation">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
+                </button>
+              </div>
             </div>
           </header>
+
+          <div class="chat-pinned-bar" id="chatPinnedBar" hidden></div>
 
           <div class="chat-messages-list" id="chatMessagesList" data-chat-handle="${escapeHtml(state.chatActiveHandle)}">
             ${buildChatMessagesHtml(p)}
           </div>
 
+          <div class="chat-reply-preview-bar" id="chatReplyPreviewBar" hidden></div>
           <div class="chat-media-preview-bar" id="chatMediaPreviewBar" hidden></div>
 
           <div class="chat-composer-bar" id="chatMessageForm">
@@ -3035,6 +3308,8 @@
       `;
 
       syncChatViewport();
+      updateChatPinnedBar();
+      updateChatReplyPreviewBar();
       updateChatMediaPreviewBar();
       const chatListEl = document.getElementById('chatMessagesList');
       if (chatListEl) {
@@ -3055,6 +3330,9 @@
         const callUrl = `${window.location.origin}/#call/${roomId}`;
         await sendChatMessage(p.handle, `📹 Video Call: ${callUrl}`, '');
         navigate('call', { callRoomId: roomId });
+      });
+      document.getElementById('chatDeleteThreadBtn')?.addEventListener('click', () => {
+        deleteChatThread(p.handle);
       });
 
       const chatRoomEl = el.querySelector('.chat-room');
@@ -4383,19 +4661,33 @@
     return `${m}:${s}`;
   }
 
+  function updateCallMediaSession() {
+    if (!('mediaSession' in navigator) || !callState.roomId) return;
+    try {
+      const label = callState.isConnected && callState.connectedAt
+        ? `${callState.peerName || 'Orbit Call'} · ${formatCallDuration(Math.max(0, Math.floor((Date.now() - callState.connectedAt) / 1000)))}`
+        : (callState.peerName || 'Cuộc gọi Video Orbit');
+      navigator.mediaSession.metadata = new MediaMetadata({
+        title: label,
+        artist: 'Orbit Video Call',
+      });
+      navigator.mediaSession.setActionHandler('hangup', () => leaveCallRoom(true));
+    } catch { /* ignore unsupported mediaSession actions */ }
+  }
+
   function updateCallStatusUI() {
     const statusTextEl = document.getElementById('callStatusText');
     const dotEl = document.getElementById('callStatusDot');
     const placeholderEl = document.getElementById('callPlaceholder');
+    const sec = callState.isConnected && callState.connectedAt
+      ? Math.max(0, Math.floor((Date.now() - callState.connectedAt) / 1000))
+      : 0;
+    const statusLabel = callState.isConnected && callState.connectedAt
+      ? `${callState.peerName || 'Đã kết nối'} · ${formatCallDuration(sec)}`
+      : callState.status;
+
     if (dotEl) dotEl.classList.toggle('is-connected', callState.isConnected);
-    if (statusTextEl) {
-      if (callState.isConnected && callState.connectedAt) {
-        const sec = Math.max(0, Math.floor((Date.now() - callState.connectedAt) / 1000));
-        statusTextEl.textContent = `${callState.peerName || 'Đã kết nối'} · ${formatCallDuration(sec)}`;
-      } else {
-        statusTextEl.textContent = callState.status;
-      }
-    }
+    if (statusTextEl) statusTextEl.textContent = statusLabel;
     if (placeholderEl) {
       placeholderEl.hidden = callState.isConnected;
       const pTitle = placeholderEl.querySelector('h3');
@@ -4403,11 +4695,27 @@
       if (pTitle) pTitle.textContent = callState.peerName || 'Phòng gọi Video P2P';
       if (pSub) pSub.textContent = callState.status;
     }
+
+    const pipStatusEl = document.getElementById('callFloatingPipStatus');
+    const pipDotEl = document.getElementById('callFloatingPipDot');
+    const pipPlaceholderEl = document.getElementById('callFloatingPipPlaceholder');
+    if (pipDotEl) pipDotEl.classList.toggle('is-connected', callState.isConnected);
+    if (pipStatusEl) {
+      pipStatusEl.textContent = callState.isConnected && callState.connectedAt
+        ? formatCallDuration(sec)
+        : (callState.peerName || 'Đang gọi...');
+    }
+    if (pipPlaceholderEl) {
+      const hasRemoteVideo = Boolean(callState.remoteStream && callState.remoteStream.getVideoTracks().length);
+      pipPlaceholderEl.hidden = callState.isConnected && hasRemoteVideo;
+    }
+    updateCallMediaSession();
   }
 
   function attachCallStreams() {
     const localVideo = document.getElementById('callLocalVideo');
     const remoteVideo = document.getElementById('callRemoteVideo');
+    const pipVideo = document.getElementById('callFloatingPipVideo');
     if (localVideo && callState.localStream) {
       if (localVideo.srcObject !== callState.localStream) {
         localVideo.srcObject = callState.localStream;
@@ -4418,8 +4726,119 @@
       if (remoteVideo.srcObject !== callState.remoteStream) {
         remoteVideo.srcObject = callState.remoteStream;
       }
+      try { remoteVideo.autoPictureInPicture = true; } catch { /* ignore */ }
       remoteVideo.play().catch(() => null);
     }
+    if (pipVideo) {
+      const pipStream = (callState.remoteStream && callState.remoteStream.getTracks().length)
+        ? callState.remoteStream
+        : callState.localStream;
+      if (pipStream) {
+        if (pipVideo.srcObject !== pipStream) {
+          pipVideo.srcObject = pipStream;
+        }
+        pipVideo.muted = pipStream === callState.localStream;
+        try { pipVideo.autoPictureInPicture = true; } catch { /* ignore */ }
+        pipVideo.play().catch(() => null);
+      }
+    }
+  }
+
+  function getActiveCallPipVideoEl() {
+    const remoteVideo = document.getElementById('callRemoteVideo');
+    const pipVideo = document.getElementById('callFloatingPipVideo');
+    const localVideo = document.getElementById('callLocalVideo');
+    const candidates = state.view === 'call'
+      ? [remoteVideo, localVideo, pipVideo]
+      : [pipVideo, remoteVideo, localVideo];
+    for (const el of candidates) {
+      if (!el) continue;
+      if (!el.srcObject) {
+        const fallbackStream = (callState.remoteStream && callState.remoteStream.getVideoTracks().length)
+          ? callState.remoteStream
+          : callState.localStream;
+        if (fallbackStream) el.srcObject = fallbackStream;
+      }
+      if (el.srcObject) return el;
+    }
+    return null;
+  }
+
+  async function enterSystemPictureInPicture(silent = false) {
+    if (!callState.roomId) return false;
+    const videoEl = getActiveCallPipVideoEl();
+    if (!videoEl) {
+      if (!silent) showToast('Chưa có luồng video để mở popup.');
+      return false;
+    }
+    try {
+      await videoEl.play().catch(() => null);
+      if (typeof videoEl.webkitSetPresentationMode === 'function') {
+        const nextMode = videoEl.webkitPresentationMode === 'picture-in-picture' ? 'inline' : 'picture-in-picture';
+        videoEl.webkitSetPresentationMode(nextMode);
+        return true;
+      }
+      if (document.pictureInPictureEnabled && typeof videoEl.requestPictureInPicture === 'function') {
+        if (document.pictureInPictureElement) {
+          await document.exitPictureInPicture();
+        } else {
+          await videoEl.requestPictureInPicture();
+        }
+        return true;
+      }
+    } catch {
+      // Browser may block PiP without direct user gesture
+    }
+    if (!silent) {
+      showToast('Hãy bật video hoặc nhấn nút Popup trước khi chuyển ứng dụng.');
+    }
+    return false;
+  }
+
+  function updateFloatingCallPip() {
+    const pipEl = document.getElementById('orbitFloatingCallPip');
+    if (!pipEl) return;
+    if (!callState.roomId || state.view === 'call') {
+      pipEl.hidden = true;
+      pipEl.innerHTML = '';
+      return;
+    }
+    pipEl.hidden = false;
+    if (!pipEl.querySelector('#callFloatingPipVideo')) {
+      pipEl.innerHTML = `
+        <video id="callFloatingPipVideo" autoplay playsinline></video>
+        <div class="call-floating-pip-placeholder" id="callFloatingPipPlaceholder">
+          ${ICONS.video}
+          <span>${escapeHtml(callState.peerName || 'Đang gọi...')}</span>
+        </div>
+        <div class="call-floating-pip-top">
+          <span class="call-status-dot ${callState.isConnected ? 'is-connected' : ''}" id="callFloatingPipDot"></span>
+          <span id="callFloatingPipStatus"></span>
+        </div>
+        <div class="call-floating-pip-actions">
+          <button type="button" class="call-floating-pip-btn" id="callFloatingPipSysBtn" title="Mở popup ngoài app" aria-label="Mở popup ngoài app">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="14" rx="2"/><rect x="12" y="10" width="8" height="6" rx="1" fill="currentColor"/></svg>
+          </button>
+          <button type="button" class="call-floating-pip-btn is-end" id="callFloatingPipEndBtn" title="Kết thúc cuộc gọi" aria-label="Kết thúc cuộc gọi">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.68 13.31a16 16 0 0 0 3.41 2.6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7 2 2 0 0 1 1.72 2v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.42 19.42 0 0 1-3.33-2.67m-2.67-3.34a19.79 19.79 0 0 1-3.07-8.63A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91"/><line x1="22" y1="2" x2="2" y2="22"/></svg>
+          </button>
+        </div>
+      `;
+      pipEl.addEventListener('click', (e) => {
+        if (e.target.closest('button')) return;
+        if (callState.roomId) navigate('call', { callRoomId: callState.roomId });
+      });
+      document.getElementById('callFloatingPipSysBtn')?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        enterSystemPictureInPicture(false);
+      });
+      document.getElementById('callFloatingPipEndBtn')?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        leaveCallRoom(true);
+      });
+    }
+    attachCallStreams();
+    updateCallStatusUI();
   }
 
   function createCallPeerConnection() {
@@ -4507,7 +4926,7 @@
   }
 
   async function retryCallIceConnection() {
-    if (!callState.pc || !callState.roomId || state.view !== 'call') return;
+    if (!callState.pc || !callState.roomId) return;
     if (callState.iceRetryCount >= 3) return;
     callState.iceRetryCount += 1;
     try {
@@ -4551,13 +4970,13 @@
 
   function scheduleCallPoll() {
     clearTimeout(callState.pollTimer);
-    if (!callState.roomId || state.view !== 'call') return;
+    if (!callState.roomId) return;
     const delay = callState.isConnected ? 3500 : 500;
     callState.pollTimer = setTimeout(pollCallSignalsOnce, delay);
   }
 
   async function pollCallSignalsOnce() {
-    if (!callState.roomId || !callState.peerId || state.view !== 'call' || callState.pollBusy) {
+    if (!callState.roomId || !callState.peerId || callState.pollBusy) {
       scheduleCallPoll();
       return;
     }
@@ -4568,7 +4987,7 @@
         `/api/call/room/${encodeURIComponent(roomId)}/poll?peer_id=${encodeURIComponent(callState.peerId)}&since=${callState.lastSignalTs}`,
         { silent: true }
       );
-      if (callState.roomId !== roomId || state.view !== 'call') return;
+      if (callState.roomId !== roomId) return;
 
       if (res.other_peer) {
         callState.peerName = res.other_peer.name || res.other_peer.handle || callState.peerName;
@@ -4671,7 +5090,7 @@
       }
     }
 
-    if (state.view !== 'call' || callState.roomId !== roomId) {
+    if (callState.roomId !== roomId) {
       leaveCallRoom(false);
       return;
     }
@@ -4729,7 +5148,7 @@
       scheduleCallPoll();
       clearTimeout(callState.connectWatchdog);
       callState.connectWatchdog = setTimeout(() => {
-        if (state.view === 'call' && callState.roomId === roomId && !callState.isConnected && callState.pc) {
+        if (callState.roomId === roomId && !callState.isConnected && callState.pc) {
           retryCallIceConnection();
         }
       }, 7500);
@@ -4771,6 +5190,9 @@
       });
       callState.localStream = null;
     }
+    if (document.pictureInPictureElement) {
+      document.exitPictureInPicture().catch(() => null);
+    }
     callState.remoteStream = null;
     callState.roomId = null;
     callState.peerId = null;
@@ -4779,6 +5201,7 @@
     callState.isConnected = false;
     callState.connectedAt = 0;
     callState.pendingCandidates = [];
+    updateFloatingCallPip();
     if (navigateBack && state.view === 'call') {
       goBackInApp('chat');
     }
@@ -4805,28 +5228,52 @@
   async function switchCallCamera() {
     if (!callState.localStream || !navigator.mediaDevices) return;
     const nextFacing = callState.facingMode === 'user' ? 'environment' : 'user';
+    const oldTrack = callState.localStream.getVideoTracks()[0];
+    if (oldTrack) {
+      callState.localStream.removeTrack(oldTrack);
+      try { oldTrack.stop(); } catch { /* ignore */ }
+    }
+    let nextStream = null;
     try {
-      const nextStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: nextFacing } });
-      const newTrack = nextStream.getVideoTracks()[0];
-      if (!newTrack) return;
-      const oldTrack = callState.localStream.getVideoTracks()[0];
-      if (oldTrack) {
-        callState.localStream.removeTrack(oldTrack);
-        oldTrack.stop();
+      try {
+        nextStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { exact: nextFacing } } });
+      } catch {
+        nextStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: nextFacing } });
       }
+      const newTrack = nextStream.getVideoTracks()[0];
+      if (!newTrack) throw new Error('No video track');
       callState.localStream.addTrack(newTrack);
       newTrack.enabled = !callState.camOff;
       if (callState.pc) {
-        const sender = callState.pc.getSenders().find((s) => s.track && s.track.kind === 'video');
+        const sender = callState.pc.getSenders().find((s) => s.track && s.track.kind === 'video')
+          || callState.pc.getSenders().find((s) => !s.track || s.track.kind === 'video');
         if (sender) await sender.replaceTrack(newTrack);
       }
       callState.facingMode = nextFacing;
       document.getElementById('callLocalPip')?.classList.toggle('is-mirrored', nextFacing === 'user');
       attachCallStreams();
+      showToast(nextFacing === 'environment' ? 'Đã chuyển sang camera sau' : 'Đã chuyển sang camera trước');
     } catch {
-      showToast('Không thể chuyển camera.');
+      try {
+        const fallback = await navigator.mediaDevices.getUserMedia({ video: { facingMode: callState.facingMode } });
+        const fbTrack = fallback.getVideoTracks()[0];
+        if (fbTrack) {
+          callState.localStream.addTrack(fbTrack);
+          fbTrack.enabled = !callState.camOff;
+          const sender = callState.pc?.getSenders().find((s) => s.track?.kind === 'video');
+          if (sender) await sender.replaceTrack(fbTrack);
+          attachCallStreams();
+        }
+      } catch { /* ignore */ }
+      showToast('Thiết bị không hỗ trợ lật camera.');
     }
   }
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden && callState.roomId) {
+      enterSystemPictureInPicture(true);
+    }
+  });
 
   function renderCallView() {
     const el = document.getElementById('view-call');
@@ -4848,10 +5295,20 @@
             <span class="call-status-dot ${callState.isConnected ? 'is-connected' : ''}" id="callStatusDot"></span>
             <span id="callStatusText">${escapeHtml(callState.status)}</span>
           </div>
-          <button type="button" class="call-copy-btn" id="callCopyLinkBtn">
-            ${ICONS.copy}
-            <span>Copy link</span>
-          </button>
+          <div class="call-topbar-actions">
+            <button type="button" class="call-icon-pill-btn" id="callMinimizeBtn" title="Thu nhỏ cuộc gọi">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" y1="10" x2="21" y2="3"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+              <span>Thu nhỏ</span>
+            </button>
+            <button type="button" class="call-icon-pill-btn" id="callPipBtn" title="Popup ngoài app (PiP)">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="14" rx="2"/><rect x="12" y="10" width="8" height="6" rx="1" fill="currentColor"/></svg>
+              <span>Popup</span>
+            </button>
+            <button type="button" class="call-copy-btn" id="callCopyLinkBtn">
+              ${ICONS.copy}
+              <span>Copy link</span>
+            </button>
+          </div>
         </div>
 
         <div class="call-local-pip ${callState.facingMode === 'user' ? 'is-mirrored' : ''}" id="callLocalPip">
@@ -4877,7 +5334,15 @@
 
     attachCallStreams();
     updateCallStatusUI();
+    updateFloatingCallPip();
 
+    document.getElementById('callMinimizeBtn')?.addEventListener('click', () => {
+      goBackInApp('chat');
+      updateFloatingCallPip();
+    });
+    document.getElementById('callPipBtn')?.addEventListener('click', () => {
+      enterSystemPictureInPicture(false);
+    });
     document.getElementById('callCopyLinkBtn')?.addEventListener('click', async () => {
       await copyToClipboard(callUrl);
       showToast('Đã sao chép link phòng gọi!');

@@ -3887,6 +3887,169 @@ video {
   background: #fc8424;
 }
 
+/* Chat Pinned Banner, Reply Quote, Swipe-to-Reply & Long-Press Action Sheet */
+.chat-pinned-bar {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 14px;
+  background: #fff9f4;
+  border-bottom: 1px solid var(--border);
+  cursor: pointer;
+}
+
+.chat-pinned-bar[hidden] {
+  display: none !important;
+}
+
+.chat-pinned-meta {
+  flex: 1;
+  min-width: 0;
+}
+
+.chat-pinned-meta strong {
+  display: block;
+  font-size: 12px;
+  color: var(--accent);
+}
+
+.chat-pinned-meta span {
+  display: block;
+  font-size: 13px;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.chat-reply-preview-bar {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 14px;
+  background: var(--bg-subtle);
+  border-top: 1px solid var(--border);
+  border-left: 3px solid var(--accent);
+}
+
+.chat-reply-preview-bar[hidden] {
+  display: none !important;
+}
+
+.chat-reply-preview-meta {
+  flex: 1;
+  min-width: 0;
+}
+
+.chat-reply-preview-meta strong {
+  display: block;
+  font-size: 12px;
+  color: var(--accent);
+}
+
+.chat-reply-preview-meta span {
+  display: block;
+  font-size: 13px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.chat-reply-quote {
+  margin-bottom: 4px;
+  padding: 6px 10px;
+  border-radius: 12px;
+  border-left: 3px solid var(--accent);
+  background: rgba(15, 20, 25, 0.05);
+  font-size: 12.5px;
+  cursor: pointer;
+  max-width: 100%;
+}
+
+.chat-reply-quote strong {
+  display: block;
+  font-size: 11.5px;
+  color: var(--accent);
+}
+
+.chat-reply-quote span {
+  display: block;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.chat-bubble.is-deleted {
+  background: var(--bg-subtle) !important;
+  color: var(--text-soft) !important;
+  border: 1px dashed var(--border-strong) !important;
+  font-style: italic;
+  font-size: 13.5px;
+}
+
+.chat-msg-row {
+  position: relative;
+  touch-action: pan-y;
+}
+
+.chat-msg-row.is-highlighted .chat-bubble {
+  box-shadow: 0 0 0 3px rgba(252, 132, 36, 0.45);
+}
+
+.chat-bubble-row {
+  transition: transform 0.16s ease;
+}
+
+.chat-action-sheet {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.chat-action-sheet-preview {
+  padding: 8px 12px 10px;
+  font-size: 13px;
+  color: var(--text-muted);
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 4px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.chat-action-sheet button {
+  width: 100%;
+  text-align: left;
+  padding: 11px 12px;
+  border-radius: 12px;
+  font-size: 14.5px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--text);
+}
+
+.chat-action-sheet button:hover {
+  background: var(--bg-subtle);
+}
+
+.chat-action-sheet button.danger {
+  color: var(--danger);
+}
+
+.chat-action-sheet button svg {
+  width: 17px;
+  height: 17px;
+  flex-shrink: 0;
+}
+
 .chat-room .view-topbar {
   position: relative;
   top: auto;
@@ -4337,8 +4500,17 @@ video {
   background: #22c55e;
 }
 
-.call-copy-btn {
-  padding: 6px 12px;
+.call-topbar-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.call-copy-btn,
+.call-icon-pill-btn {
+  padding: 6px 11px;
   border-radius: var(--radius-pill);
   background: rgba(255, 255, 255, 0.14);
   backdrop-filter: blur(10px);
@@ -4349,6 +4521,13 @@ video {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+}
+
+.call-copy-btn svg,
+.call-icon-pill-btn svg {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
 }
 
 .call-local-pip {
@@ -4599,4 +4778,132 @@ video {
   .chat-msg-row {
     max-width: 86%;
   }
+
+  .call-floating-pip {
+    right: 12px;
+    bottom: calc(70px + env(safe-area-inset-bottom, 0px));
+    width: 128px;
+    height: 176px;
+  }
+
+  body.is-chat-room .call-floating-pip {
+    bottom: calc(76px + env(safe-area-inset-bottom, 0px));
+  }
+}
+
+.call-floating-pip {
+  position: fixed;
+  right: 20px;
+  bottom: 24px;
+  width: 152px;
+  height: 210px;
+  border-radius: 18px;
+  overflow: hidden;
+  background: #0f141e;
+  border: 1.5px solid rgba(255, 255, 255, 0.24);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.48);
+  z-index: 165;
+  cursor: pointer;
+  user-select: none;
+}
+
+.call-floating-pip[hidden] {
+  display: none !important;
+}
+
+.call-floating-pip video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  background: #0b0e14;
+}
+
+.call-floating-pip-placeholder {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 12px;
+  text-align: center;
+  color: #fff;
+  background: radial-gradient(circle at 50% 35%, rgba(28, 128, 255, 0.35), rgba(11, 14, 20, 0.94));
+}
+
+.call-floating-pip-placeholder[hidden] {
+  display: none;
+}
+
+.call-floating-pip-placeholder svg {
+  width: 24px;
+  height: 24px;
+  opacity: 0.9;
+}
+
+.call-floating-pip-placeholder span {
+  font-size: 12px;
+  font-weight: 700;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.call-floating-pip-top {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  right: 8px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(11, 14, 20, 0.68);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
+  pointer-events: none;
+}
+
+.call-floating-pip-top span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.call-floating-pip-actions {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16px 8px 8px;
+  background: linear-gradient(0deg, rgba(11, 14, 20, 0.86) 0%, rgba(11, 14, 20, 0) 100%);
+}
+
+.call-floating-pip-btn {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: rgba(255, 255, 255, 0.2);
+  color: #fff;
+}
+
+.call-floating-pip-btn.is-end {
+  background: #e11d48;
+}
+
+.call-floating-pip-btn svg {
+  width: 15px;
+  height: 15px;
 }

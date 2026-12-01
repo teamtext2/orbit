@@ -12,7 +12,7 @@
 import { handleCallSignalRoute } from './call.js';
 
 let schemaReadyPromise = null;
-const SCHEMA_VERSION = '20261201-chat-v6';
+const SCHEMA_VERSION = '20261201-chat-v7';
 const DEFAULT_AVATAR_URL = 'https://orbit.spac2.com/media/default-avatar.svg';
 
 async function ensureSchema(env) {
@@ -237,9 +237,14 @@ async function ensureSchema(env) {
           media_urls TEXT NOT NULL DEFAULT '',
           is_delivered INTEGER NOT NULL DEFAULT 0,
           is_read INTEGER NOT NULL DEFAULT 0,
+          is_pinned INTEGER NOT NULL DEFAULT 0,
+          reply_to_id TEXT NOT NULL DEFAULT '',
+          reply_to_preview TEXT NOT NULL DEFAULT '',
+          reply_to_sender TEXT NOT NULL DEFAULT '',
           liked_by_ids TEXT NOT NULL DEFAULT '',
           delivered_at INTEGER DEFAULT 0,
           read_at INTEGER DEFAULT 0,
+          deleted_at INTEGER DEFAULT 0,
           created_at INTEGER NOT NULL,
           FOREIGN KEY (sender_id) REFERENCES users(id) ON DELETE CASCADE,
           FOREIGN KEY (receiver_id) REFERENCES users(id) ON DELETE CASCADE
@@ -288,6 +293,11 @@ async function ensureSchema(env) {
         `ALTER TABLE chat_messages ADD COLUMN delivered_at INTEGER DEFAULT 0`,
         `ALTER TABLE chat_messages ADD COLUMN read_at INTEGER DEFAULT 0`,
         `ALTER TABLE chat_messages ADD COLUMN media_urls TEXT NOT NULL DEFAULT ''`,
+        `ALTER TABLE chat_messages ADD COLUMN is_pinned INTEGER NOT NULL DEFAULT 0`,
+        `ALTER TABLE chat_messages ADD COLUMN reply_to_id TEXT NOT NULL DEFAULT ''`,
+        `ALTER TABLE chat_messages ADD COLUMN reply_to_preview TEXT NOT NULL DEFAULT ''`,
+        `ALTER TABLE chat_messages ADD COLUMN reply_to_sender TEXT NOT NULL DEFAULT ''`,
+        `ALTER TABLE chat_messages ADD COLUMN deleted_at INTEGER DEFAULT 0`,
       ];
       for (const sql of migrations) {
         await env.DB.prepare(sql).run().catch(() => null);
@@ -481,7 +491,12 @@ export default {
       }
       if (url.pathname === '/api/chat/threads' && request.method === 'GET') {
         if (!currentUser) return json({ error: 'Unauthorized' }, 401, corsHeaders);
-        return await handleGetChatThreads(env, currentUser, corsHeaders);
+        return await handleGetChatThreads(env, currentUser, corsHeaders, ctx);
+      }
+      const chatThreadMatch = url.pathname.match(/^\/api\/chat\/threads\/([^/]+)$/);
+      if (chatThreadMatch && request.method === 'DELETE') {
+        if (!currentUser) return json({ error: 'Unauthorized' }, 401, corsHeaders);
+        return await handleDeleteChatThread(env, currentUser, decodeURIComponent(chatThreadMatch[1]), corsHeaders);
       }
       if (url.pathname === '/api/chat/users' && request.method === 'GET') {
         if (!currentUser) return json({ error: 'Unauthorized' }, 401, corsHeaders);
@@ -498,12 +513,17 @@ export default {
         if (!currentUser) return json({ error: 'Unauthorized' }, 401, corsHeaders);
         return await handleToggleChatMessageLike(env, currentUser, decodeURIComponent(chatLikeMatch[1]), corsHeaders);
       }
+      const chatPinMatch = url.pathname.match(/^\/api\/chat\/messages\/([^/]+)\/pin$/);
+      if (chatPinMatch && request.method === 'POST') {
+        if (!currentUser) return json({ error: 'Unauthorized' }, 401, corsHeaders);
+        return await handleToggleChatMessagePin(env, currentUser, decodeURIComponent(chatPinMatch[1]), corsHeaders);
+      }
       const chatUserMatch = url.pathname.match(/^\/api\/chat\/messages\/([^/]+)$/);
       if (chatUserMatch && request.method === 'GET') {
         if (!currentUser) return json({ error: 'Unauthorized' }, 401, corsHeaders);
         const limit = Math.min(30, Math.max(1, Number(url.searchParams.get('limit') || 20)));
         const before = Math.max(0, Number(url.searchParams.get('before') || 0));
-        return await handleGetChatMessages(env, currentUser, decodeURIComponent(chatUserMatch[1]), limit, before, corsHeaders);
+        return await handleGetChatMessages(env, currentUser, decodeURIComponent(chatUserMatch[1]), limit, before, corsHeaders, ctx);
       }
       if (chatUserMatch && request.method === 'DELETE') {
         if (!currentUser) return json({ error: 'Unauthorized' }, 401, corsHeaders);
@@ -1434,7 +1454,7 @@ async function handleRealtimeSync(env, currentUser, since, postId, tab, corsHead
           `SELECT COUNT(*) AS cnt FROM chat_messages WHERE receiver_id = ? AND is_read = 0`
         ).bind(currentUser.id).first(),
         env.DB.prepare(
-          `SELECT m.id, m.sender_id, m.receiver_id, m.content, m.shared_post_id, m.media_urls, m.is_delivered, m.is_read, m.created_at,
+          `SELECT m.id, m.sender_id, m.receiver_id, m.content, m.shared_post_id, m.media_urls, m.is_delivered, m.is_read, m.is_pinned, m.reply_to_id, m.reply_to_preview, m.reply_to_sender, m.deleted_at, m.created_at,
                   su.handle AS sender_handle,
                   COALESCE(NULLIF(sop.display_name, ''), su.name) AS sender_name,
                   COALESCE(NULLIF(sop.avatar_url, ''), su.avatar_url) AS sender_avatar,
@@ -1456,7 +1476,7 @@ async function handleRealtimeSync(env, currentUser, since, postId, tab, corsHead
         if (partnerRow) {
           chatQueries.push(
             env.DB.prepare(
-              `SELECT m.id, m.is_delivered, m.is_read, m.liked_by_ids
+              `SELECT m.id, m.is_delivered, m.is_read, m.is_pinned, m.deleted_at, m.liked_by_ids
                FROM chat_messages m
                WHERE (m.sender_id = ? AND m.receiver_id = ?) OR (m.sender_id = ? AND m.receiver_id = ?)
                ORDER BY m.created_at DESC LIMIT 20`
@@ -1474,6 +1494,8 @@ async function handleRealtimeSync(env, currentUser, since, postId, tab, corsHead
             id: r.id,
             is_delivered: Boolean(r.is_delivered),
             is_read: Boolean(r.is_read),
+            is_pinned: Boolean(r.is_pinned),
+            is_deleted: Number(r.deleted_at || 0) > 0,
             likes_count: likeIds.length,
             liked_by_me: likeIds.includes(currentUser.id),
           };
@@ -1483,14 +1505,20 @@ async function handleRealtimeSync(env, currentUser, since, postId, tab, corsHead
         env,
         (chatRows.results || []).map((m) => {
           const likeIds = parseChatLikeIds(m.liked_by_ids);
+          const isDeleted = Number(m.deleted_at || 0) > 0;
           return {
             id: m.id,
-            content: m.content,
-            shared_post_id: m.shared_post_id || '',
+            content: isDeleted ? '' : m.content,
+            shared_post_id: isDeleted ? '' : (m.shared_post_id || ''),
             shared_post: null,
-            media_urls: parseMediaUrls(m.media_urls),
+            media_urls: isDeleted ? [] : parseMediaUrls(m.media_urls),
             is_delivered: Boolean(m.is_delivered),
             is_read: Boolean(m.is_read),
+            is_pinned: !isDeleted && Boolean(m.is_pinned),
+            is_deleted: isDeleted,
+            reply_to_id: m.reply_to_id || '',
+            reply_to_preview: m.reply_to_preview || '',
+            reply_to_sender: m.reply_to_sender || '',
             likes_count: likeIds.length,
             liked_by_me: likeIds.includes(currentUser.id),
             is_mine: m.sender_id === currentUser.id,
@@ -3214,13 +3242,16 @@ async function attachSharedPostsToMessages(env, messages, viewerId) {
   return messages;
 }
 
-async function handleGetChatThreads(env, currentUser, corsHeaders) {
+async function handleGetChatThreads(env, currentUser, corsHeaders, ctx) {
+  if (ctx && typeof ctx.waitUntil === 'function') {
+    ctx.waitUntil(purgeExpiredDeletedChatMessages(env));
+  }
   await env.DB.prepare(
     `UPDATE chat_messages SET is_delivered = 1, delivered_at = ? WHERE receiver_id = ? AND is_delivered = 0`
   ).bind(Date.now(), currentUser.id).run();
 
   const rows = await env.DB.prepare(
-    `SELECT m.id, m.sender_id, m.receiver_id, m.content, m.shared_post_id, m.media_urls, m.is_delivered, m.is_read, m.created_at
+    `SELECT m.id, m.sender_id, m.receiver_id, m.content, m.shared_post_id, m.media_urls, m.is_delivered, m.is_read, m.deleted_at, m.created_at
      FROM chat_messages m
      WHERE m.sender_id = ? OR m.receiver_id = ?
      ORDER BY m.created_at DESC
@@ -3232,20 +3263,22 @@ async function handleGetChatThreads(env, currentUser, corsHeaders) {
   for (const r of rows.results || []) {
     const isMine = r.sender_id === currentUser.id;
     const partnerId = isMine ? r.receiver_id : r.sender_id;
-    const isUnread = !isMine && !r.is_read;
+    const isDeleted = Number(r.deleted_at || 0) > 0;
+    const isUnread = !isMine && !r.is_read && !isDeleted;
     if (isUnread) totalUnread += 1;
 
     if (!partnerMap.has(partnerId)) {
-      const mUrls = parseMediaUrls(r.media_urls);
+      const mUrls = isDeleted ? [] : parseMediaUrls(r.media_urls);
       partnerMap.set(partnerId, {
         partner_id: partnerId,
         last_message: {
           id: r.id,
-          content: r.content,
-          shared_post_id: r.shared_post_id || '',
+          content: isDeleted ? 'Tin nhắn đã bị xóa' : r.content,
+          shared_post_id: isDeleted ? '' : (r.shared_post_id || ''),
           media_count: mUrls.length,
           is_delivered: Boolean(r.is_delivered),
           is_read: Boolean(r.is_read),
+          is_deleted: isDeleted,
           is_mine: isMine,
           created_at: r.created_at,
         },
@@ -3334,9 +3367,13 @@ async function handleGetChatUsers(env, currentUser, q, corsHeaders) {
   return json({ users }, 200, corsHeaders);
 }
 
-async function handleGetChatMessages(env, currentUser, targetHandle, limit = 20, before = 0, corsHeaders) {
+async function handleGetChatMessages(env, currentUser, targetHandle, limit = 20, before = 0, corsHeaders, ctx) {
   const cleanHandle = String(targetHandle || '').replace(/^@+/, '').trim();
   if (!cleanHandle) return json({ error: 'Missing user handle' }, 400, corsHeaders);
+
+  if (ctx && typeof ctx.waitUntil === 'function') {
+    ctx.waitUntil(purgeExpiredDeletedChatMessages(env));
+  }
 
   const partner = await env.DB.prepare(
     `SELECT u.id, u.handle, u.is_verified,
@@ -3371,7 +3408,7 @@ async function handleGetChatMessages(env, currentUser, targetHandle, limit = 20,
   const fetchLimit = limit + 1;
   const rows = before > 0
     ? await env.DB.prepare(
-        `SELECT id, sender_id, receiver_id, content, shared_post_id, media_urls, is_delivered, is_read, liked_by_ids, created_at
+        `SELECT id, sender_id, receiver_id, content, shared_post_id, media_urls, is_delivered, is_read, is_pinned, reply_to_id, reply_to_preview, reply_to_sender, liked_by_ids, deleted_at, created_at
          FROM chat_messages
          WHERE ((sender_id = ? AND receiver_id = ?) OR (sender_id = ? AND receiver_id = ?))
            AND created_at < ?
@@ -3379,7 +3416,7 @@ async function handleGetChatMessages(env, currentUser, targetHandle, limit = 20,
          LIMIT ?`
       ).bind(currentUser.id, partner.id, partner.id, currentUser.id, before, fetchLimit).all()
     : await env.DB.prepare(
-        `SELECT id, sender_id, receiver_id, content, shared_post_id, media_urls, is_delivered, is_read, liked_by_ids, created_at
+        `SELECT id, sender_id, receiver_id, content, shared_post_id, media_urls, is_delivered, is_read, is_pinned, reply_to_id, reply_to_preview, reply_to_sender, liked_by_ids, deleted_at, created_at
          FROM chat_messages
          WHERE (sender_id = ? AND receiver_id = ?) OR (sender_id = ? AND receiver_id = ?)
          ORDER BY created_at DESC
@@ -3393,14 +3430,20 @@ async function handleGetChatMessages(env, currentUser, targetHandle, limit = 20,
     env,
     ordered.map((m) => {
       const likeIds = parseChatLikeIds(m.liked_by_ids);
+      const isDeleted = Number(m.deleted_at || 0) > 0;
       return {
         id: m.id,
-        content: m.content,
-        shared_post_id: m.shared_post_id || '',
+        content: isDeleted ? '' : m.content,
+        shared_post_id: isDeleted ? '' : (m.shared_post_id || ''),
         shared_post: null,
-        media_urls: parseMediaUrls(m.media_urls),
+        media_urls: isDeleted ? [] : parseMediaUrls(m.media_urls),
         is_delivered: Boolean(m.is_delivered),
         is_read: Boolean(m.is_read),
+        is_pinned: !isDeleted && Boolean(m.is_pinned),
+        is_deleted: isDeleted,
+        reply_to_id: m.reply_to_id || '',
+        reply_to_preview: m.reply_to_preview || '',
+        reply_to_sender: m.reply_to_sender || '',
         likes_count: likeIds.length,
         liked_by_me: likeIds.includes(currentUser.id),
         is_mine: m.sender_id === currentUser.id,
@@ -3430,6 +3473,9 @@ async function handleSendChatMessage(env, currentUser, body, corsHeaders, ctx) {
   const toHandle = String(body.to_handle || '').replace(/^@+/, '').trim();
   const content = String(body.content || '').trim().slice(0, 2000);
   const sharedPostId = String(body.shared_post_id || '').trim();
+  const replyToId = String(body.reply_to_id || '').trim().slice(0, 64);
+  const replyToPreview = String(body.reply_to_preview || '').trim().slice(0, 140);
+  const replyToSender = String(body.reply_to_sender || '').trim().slice(0, 80);
   const mediaUrls = Array.isArray(body.media_urls)
     ? body.media_urls.map((u) => String(u || '').trim()).filter((u) => u.startsWith('/api/chat/media/chat-encrypted/')).slice(0, 12)
     : [];
@@ -3472,9 +3518,9 @@ async function handleSendChatMessage(env, currentUser, body, corsHeaders, ctx) {
 
   await env.DB.batch([
     env.DB.prepare(
-      `INSERT INTO chat_messages (id, sender_id, receiver_id, content, shared_post_id, media_urls, is_read, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, 0, ?)`
-    ).bind(id, currentUser.id, partner.id, content, sharedPostId, storedMediaUrls, now),
+      `INSERT INTO chat_messages (id, sender_id, receiver_id, content, shared_post_id, media_urls, reply_to_id, reply_to_preview, reply_to_sender, is_read, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`
+    ).bind(id, currentUser.id, partner.id, content, sharedPostId, storedMediaUrls, replyToId, replyToPreview, replyToSender, now),
     env.DB.prepare(
       `INSERT INTO notifications (id, user_id, actor_id, type, post_id, message, created_at)
        VALUES (?, ?, ?, 'message', ?, ?, ?)`
@@ -3510,6 +3556,11 @@ async function handleSendChatMessage(env, currentUser, body, corsHeaders, ctx) {
     media_urls: mediaUrls,
     is_delivered: false,
     is_read: false,
+    is_pinned: false,
+    is_deleted: false,
+    reply_to_id: replyToId,
+    reply_to_preview: replyToPreview,
+    reply_to_sender: replyToSender,
     likes_count: 0,
     liked_by_me: false,
     is_mine: true,
@@ -3558,24 +3609,113 @@ async function handleToggleChatMessageLike(env, currentUser, messageId, corsHead
   return json({ id: messageId, likes_count: ids.length, liked_by_me: liked }, 200, corsHeaders);
 }
 
+async function handleToggleChatMessagePin(env, currentUser, messageId, corsHeaders) {
+  const msg = await env.DB.prepare(
+    `SELECT id, sender_id, receiver_id, is_pinned, deleted_at FROM chat_messages WHERE id = ? LIMIT 1`
+  ).bind(messageId).first();
+  if (!msg || Number(msg.deleted_at || 0) > 0) return json({ error: 'Message not found' }, 404, corsHeaders);
+  if (msg.sender_id !== currentUser.id && msg.receiver_id !== currentUser.id) {
+    return json({ error: 'Forbidden' }, 403, corsHeaders);
+  }
+  const nextPinned = msg.is_pinned ? 0 : 1;
+  await env.DB.prepare(`UPDATE chat_messages SET is_pinned = ? WHERE id = ?`).bind(nextPinned, messageId).run();
+  return json({ id: messageId, is_pinned: Boolean(nextPinned) }, 200, corsHeaders);
+}
+
 async function handleDeleteChatMessage(env, currentUser, messageId, corsHeaders) {
   const msg = await env.DB.prepare(
-    `SELECT id, sender_id, media_urls FROM chat_messages WHERE id = ? LIMIT 1`
+    `SELECT id, sender_id FROM chat_messages WHERE id = ? LIMIT 1`
   ).bind(messageId).first();
   if (!msg) return json({ error: 'Message not found' }, 404, corsHeaders);
   if (msg.sender_id !== currentUser.id) return json({ error: 'Forbidden' }, 403, corsHeaders);
 
-  const mediaUrls = parseMediaUrls(msg.media_urls);
-  await env.DB.prepare(`DELETE FROM chat_messages WHERE id = ? AND sender_id = ?`).bind(messageId, currentUser.id).run();
-  if (env.MEDIA_BUCKET && mediaUrls.length) {
-    const keys = mediaUrls
-      .map((u) => (u.startsWith('/api/chat/media/') ? u.slice('/api/chat/media/'.length) : ''))
-      .filter((k) => k.startsWith('chat-encrypted/'));
+  // Soft delete first; R2 media & D1 row are permanently purged after 7 days
+  await env.DB.prepare(
+    `UPDATE chat_messages SET deleted_at = ?, is_pinned = 0 WHERE id = ? AND sender_id = ?`
+  ).bind(Date.now(), messageId, currentUser.id).run();
+  return json({ deleted: true, soft_deleted: true, id: messageId }, 200, corsHeaders);
+}
+
+async function handleDeleteChatThread(env, currentUser, targetHandle, corsHeaders) {
+  const cleanHandle = String(targetHandle || '').replace(/^@+/, '').trim();
+  if (!cleanHandle) return json({ error: 'Missing user handle' }, 400, corsHeaders);
+
+  const partner = await env.DB.prepare(
+    `SELECT id FROM users WHERE LOWER(handle) = LOWER(?) LIMIT 1`
+  ).bind(cleanHandle).first();
+  if (!partner) return json({ error: 'User not found' }, 404, corsHeaders);
+
+  const mediaRows = await env.DB.prepare(
+    `SELECT media_urls FROM chat_messages
+     WHERE ((sender_id = ? AND receiver_id = ?) OR (sender_id = ? AND receiver_id = ?))
+       AND media_urls != ''`
+  ).bind(currentUser.id, partner.id, partner.id, currentUser.id).all();
+
+  const keys = [];
+  for (const r of mediaRows.results || []) {
+    for (const u of parseMediaUrls(r.media_urls)) {
+      if (u.startsWith('/api/chat/media/')) {
+        const k = u.slice('/api/chat/media/'.length);
+        if (k.startsWith('chat-encrypted/')) keys.push(k);
+      }
+    }
+  }
+
+  await env.DB.prepare(
+    `DELETE FROM chat_messages
+     WHERE (sender_id = ? AND receiver_id = ?) OR (sender_id = ? AND receiver_id = ?)`
+  ).bind(currentUser.id, partner.id, partner.id, currentUser.id).run();
+
+  if (env.MEDIA_BUCKET) {
     if (keys.length) {
       await Promise.allSettled(keys.map((k) => env.MEDIA_BUCKET.delete(k)));
     }
+    const minId = Math.min(currentUser.id, partner.id);
+    const maxId = Math.max(currentUser.id, partner.id);
+    try {
+      const listed = await env.MEDIA_BUCKET.list({ prefix: `chat-encrypted/${minId}_${maxId}/`, limit: 500 });
+      if (listed && listed.objects && listed.objects.length) {
+        await Promise.allSettled(listed.objects.map((o) => env.MEDIA_BUCKET.delete(o.key)));
+      }
+    } catch {
+      // Ignore R2 list errors
+    }
   }
-  return json({ deleted: true, id: messageId }, 200, corsHeaders);
+
+  return json({ deleted: true, handle: cleanHandle }, 200, corsHeaders);
+}
+
+async function purgeExpiredDeletedChatMessages(env) {
+  try {
+    const cutoff = Date.now() - 7 * 24 * 60 * 60 * 1000;
+    const rows = await env.DB.prepare(
+      `SELECT id, media_urls FROM chat_messages WHERE deleted_at > 0 AND deleted_at < ? LIMIT 50`
+    ).bind(cutoff).all();
+    const expired = rows.results || [];
+    if (!expired.length) return;
+
+    if (env.MEDIA_BUCKET) {
+      const keys = [];
+      for (const r of expired) {
+        for (const u of parseMediaUrls(r.media_urls)) {
+          if (u.startsWith('/api/chat/media/')) {
+            const k = u.slice('/api/chat/media/'.length);
+            if (k.startsWith('chat-encrypted/')) keys.push(k);
+          }
+        }
+      }
+      if (keys.length) {
+        await Promise.allSettled(keys.map((k) => env.MEDIA_BUCKET.delete(k)));
+      }
+    }
+
+    const placeholders = expired.map(() => '?').join(',');
+    await env.DB.prepare(`DELETE FROM chat_messages WHERE id IN (${placeholders})`)
+      .bind(...expired.map((r) => r.id))
+      .run();
+  } catch {
+    // Ignore background purge errors
+  }
 }
 
 // ============================================================================
