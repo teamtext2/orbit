@@ -955,6 +955,54 @@ video {
   display: none;
 }
 
+.search-profile-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.search-profile-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 13px 16px;
+  border-bottom: 1px solid var(--border);
+  cursor: pointer;
+  transition: background 0.14s ease;
+}
+
+.search-profile-card:hover {
+  background: var(--bg-subtle);
+}
+
+.search-profile-meta {
+  flex: 1;
+  min-width: 0;
+}
+
+.search-profile-name-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.search-profile-handle {
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.search-profile-bio {
+  margin-top: 3px;
+  font-size: 13.5px;
+  color: var(--text-secondary);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
 .trend-chip {
   flex-shrink: 0;
   display: inline-flex;

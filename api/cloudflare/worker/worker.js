@@ -551,30 +551,14 @@ export default {
       }
 
       if (url.pathname === '/api/users/search' && request.method === 'GET') {
-        const q = (url.searchParams.get('q') || '').trim().toLowerCase();
-        const likeQ = `%${q}%`;
-        const rows = q
-          ? await env.DB.prepare(
-              `SELECT u.handle,
-                      u.is_verified,
-                      COALESCE(NULLIF(op.display_name, ''), u.name) AS name,
-                      COALESCE(NULLIF(op.avatar_url, ''), u.avatar_url) AS avatar_url
-               FROM users u
-               LEFT JOIN orbit_user_profiles op ON op.user_id = u.id
-               WHERE u.handle LIKE ? OR u.name LIKE ? OR op.display_name LIKE ?
-               ORDER BY u.is_verified DESC, u.followers_count DESC, u.created_at DESC LIMIT 8`
-            ).bind(likeQ, likeQ, likeQ).all()
-          : await env.DB.prepare(
-              `SELECT u.handle,
-                      u.is_verified,
-                      COALESCE(NULLIF(op.display_name, ''), u.name) AS name,
-                      COALESCE(NULLIF(op.avatar_url, ''), u.avatar_url) AS avatar_url
-               FROM users u
-               LEFT JOIN orbit_user_profiles op ON op.user_id = u.id
-               ORDER BY u.is_verified DESC, u.followers_count DESC, u.created_at DESC LIMIT 8`
-            ).all();
-        const users = (rows.results || []).map((u) => ({ ...u, is_verified: Boolean(u.is_verified) }));
-        return json({ users }, 200, corsHeaders);
+        const rl = checkSearchRateLimit(request, currentUser);
+        if (!rl.ok) {
+          return json({ error: 'Bạn tìm kiếm quá nhanh, vui lòng thử lại sau vài giây.' }, 429, { ...corsHeaders, 'Retry-After': '5' });
+        }
+        const rawQ = (url.searchParams.get('q') || '').trim().slice(0, 60);
+        const q = rawQ.replace(/^@+/, '').toLowerCase();
+        const result = await handleSearchUsers(request, env, q, corsHeaders);
+        return result;
       }
 
       const userMatch = url.pathname.match(/^\/api\/users\/([^/]+)(?:\/(follow|follow-notify|block|followers|following))?$/);
@@ -692,28 +676,18 @@ export default {
         return json({ trends }, 200, corsHeaders);
       }
 
-      // Search
+      // Search (separated: type=posts | type=users, rate-limited + edge-cached + LIKE-escaped)
       if (url.pathname === '/api/search' && request.method === 'GET') {
-        const q = (url.searchParams.get('q') || '').trim();
-        if (!q) return json({ posts: [] }, 200, corsHeaders);
-        const viewerId = currentUser ? currentUser.id : -1;
-        const likeQ = `%${q}%`;
-        const rows = await env.DB.prepare(
-          `SELECT p.*, u.handle, u.is_verified, u.is_verified,
-                  COALESCE(NULLIF(op.display_name, ''), u.name) AS name,
-                  COALESCE(NULLIF(op.avatar_url, ''), u.avatar_url) AS avatar_url,
-                  COALESCE(NULLIF(op.bio, ''), u.bio) AS bio,
-                  EXISTS(SELECT 1 FROM likes l WHERE l.post_id = p.id AND l.user_id = ?) AS liked_by_me,
-                  EXISTS(SELECT 1 FROM reposts r WHERE r.post_id = p.id AND r.user_id = ?) AS reposted_by_me
-           FROM posts p
-           JOIN users u ON u.id = p.user_id
-           LEFT JOIN orbit_user_profiles op ON op.user_id = u.id
-           WHERE p.visibility = 'public'
-             AND (p.content LIKE ? OR u.handle LIKE ? OR u.name LIKE ? OR op.display_name LIKE ?)
-           ORDER BY p.created_at DESC LIMIT 30`
-        ).bind(viewerId, viewerId, likeQ, likeQ, likeQ, likeQ).all();
-        const posts = await attachQuotePosts(env, mapPostRows(rows.results || []), viewerId);
-        return json({ posts }, 200, corsHeaders);
+        const rl = checkSearchRateLimit(request, currentUser);
+        if (!rl.ok) {
+          return json({ error: 'Bạn tìm kiếm quá nhanh, vui lòng thử lại sau vài giây.' }, 429, { ...corsHeaders, 'Retry-After': '5' });
+        }
+        const type = (url.searchParams.get('type') || 'posts').trim().toLowerCase();
+        const q = (url.searchParams.get('q') || '').trim().slice(0, 60);
+        if (type === 'users') {
+          return await handleSearchUsers(request, env, q.replace(/^@+/, '').toLowerCase(), corsHeaders);
+        }
+        return await handleSearchPosts(request, env, currentUser, q, corsHeaders);
       }
 
       // Admin Routes (/hero/)
@@ -762,6 +736,149 @@ export default {
     }
   },
 };
+
+const searchRateBuckets = new Map();
+
+function checkSearchRateLimit(request, currentUser) {
+  const now = Date.now();
+  const windowMs = 10000;
+  const maxReqs = 20;
+  const ip = (request.headers.get('CF-Connecting-IP') || request.headers.get('X-Forwarded-For') || '').split(',')[0].trim();
+  const key = currentUser ? `u:${currentUser.id}` : `ip:${ip || 'anon'}`;
+
+  if (searchRateBuckets.size > 2000) {
+    for (const [k, v] of searchRateBuckets.entries()) {
+      if (now - v.start > windowMs) searchRateBuckets.delete(k);
+    }
+  }
+  const bucket = searchRateBuckets.get(key);
+  if (!bucket || now - bucket.start > windowMs) {
+    searchRateBuckets.set(key, { start: now, count: 1 });
+    return { ok: true };
+  }
+  bucket.count += 1;
+  if (bucket.count > maxReqs) {
+    return { ok: false };
+  }
+  return { ok: true };
+}
+
+function escapeSqlLike(str) {
+  return String(str || '').replace(/[\\%_]/g, '\\$&');
+}
+
+async function handleSearchUsers(request, env, q, corsHeaders) {
+  if (q && q.length < 2) {
+    return json({ users: [], min_length: 2 }, 200, corsHeaders);
+  }
+  const cache = typeof caches !== 'undefined' ? caches.default : null;
+  const cacheKey = new Request(`https://orbit-search-cache.local/users?q=${encodeURIComponent(q)}`);
+  if (cache) {
+    const cached = await cache.match(cacheKey).catch(() => null);
+    if (cached) {
+      const body = await cached.text();
+      return new Response(body, {
+        status: 200,
+        headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'public, max-age=30', ...corsHeaders },
+      });
+    }
+  }
+
+  let rows;
+  if (q) {
+    const likeQ = `%${escapeSqlLike(q)}%`;
+    rows = await env.DB.prepare(
+      `SELECT u.handle,
+              u.is_verified,
+              u.followers_count,
+              COALESCE(NULLIF(op.display_name, ''), u.name) AS name,
+              COALESCE(NULLIF(op.avatar_url, ''), u.avatar_url) AS avatar_url,
+              COALESCE(NULLIF(op.bio, ''), u.bio) AS bio
+       FROM users u
+       LEFT JOIN orbit_user_profiles op ON op.user_id = u.id
+       WHERE u.handle LIKE ? ESCAPE '\\' OR u.name LIKE ? ESCAPE '\\' OR op.display_name LIKE ? ESCAPE '\\'
+       ORDER BY (LOWER(u.handle) = ?) DESC, u.is_verified DESC, u.followers_count DESC, u.created_at DESC
+       LIMIT 15`
+    ).bind(likeQ, likeQ, likeQ, q).all();
+  } else {
+    rows = await env.DB.prepare(
+      `SELECT u.handle,
+              u.is_verified,
+              u.followers_count,
+              COALESCE(NULLIF(op.display_name, ''), u.name) AS name,
+              COALESCE(NULLIF(op.avatar_url, ''), u.avatar_url) AS avatar_url,
+              COALESCE(NULLIF(op.bio, ''), u.bio) AS bio
+       FROM users u
+       LEFT JOIN orbit_user_profiles op ON op.user_id = u.id
+       ORDER BY u.is_verified DESC, u.followers_count DESC, u.created_at DESC
+       LIMIT 10`
+    ).all();
+  }
+  const users = (rows.results || []).map((u) => ({
+    ...u,
+    avatar_url: u.avatar_url || DEFAULT_AVATAR_URL,
+    is_verified: Boolean(u.is_verified),
+  }));
+  const payload = JSON.stringify({ users });
+  if (cache) {
+    await cache.put(cacheKey, new Response(payload, {
+      headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': q ? 'public, max-age=30' : 'public, max-age=60' },
+    })).catch(() => null);
+  }
+  return new Response(payload, {
+    status: 200,
+    headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'public, max-age=30', ...corsHeaders },
+  });
+}
+
+async function handleSearchPosts(request, env, currentUser, q, corsHeaders) {
+  if (!q || q.length < 2) {
+    return json({ posts: [], min_length: 2 }, 200, corsHeaders);
+  }
+  const viewerId = currentUser ? currentUser.id : -1;
+  const cache = !currentUser && typeof caches !== 'undefined' ? caches.default : null;
+  const cacheKey = cache ? new Request(`https://orbit-search-cache.local/posts?q=${encodeURIComponent(q.toLowerCase())}`) : null;
+  if (cache && cacheKey) {
+    const cached = await cache.match(cacheKey).catch(() => null);
+    if (cached) {
+      const body = await cached.text();
+      return new Response(body, {
+        status: 200,
+        headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'public, max-age=20', ...corsHeaders },
+      });
+    }
+  }
+
+  const escaped = escapeSqlLike(q);
+  const likeQ = `%${escaped}%`;
+  const rows = await env.DB.prepare(
+    `SELECT p.*, u.handle, u.is_verified,
+            COALESCE(NULLIF(op.display_name, ''), u.name) AS name,
+            COALESCE(NULLIF(op.avatar_url, ''), u.avatar_url) AS avatar_url,
+            COALESCE(NULLIF(op.bio, ''), u.bio) AS bio,
+            EXISTS(SELECT 1 FROM likes l WHERE l.post_id = p.id AND l.user_id = ?) AS liked_by_me,
+            EXISTS(SELECT 1 FROM reposts r WHERE r.post_id = p.id AND r.user_id = ?) AS reposted_by_me
+     FROM posts p
+     JOIN users u ON u.id = p.user_id
+     LEFT JOIN orbit_user_profiles op ON op.user_id = u.id
+     WHERE p.visibility = 'public'
+       AND p.content LIKE ? ESCAPE '\\'
+     ORDER BY p.created_at DESC
+     LIMIT 20`
+  ).bind(viewerId, viewerId, likeQ).all();
+
+  const posts = await attachQuotePosts(env, mapPostRows(rows.results || []), viewerId);
+  const payload = JSON.stringify({ posts });
+  if (cache && cacheKey) {
+    await cache.put(cacheKey, new Response(payload, {
+      headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'public, max-age=20' },
+    })).catch(() => null);
+  }
+  return new Response(payload, {
+    status: 200,
+    headers: { 'Content-Type': 'application/json; charset=utf-8', ...corsHeaders },
+  });
+}
 
 // ============================================================================
 // CORS & Response Helpers

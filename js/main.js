@@ -100,7 +100,9 @@
     openRepostMenuPostId: null,
     quotingPost: null,
     searchQuery: '',
+    searchTab: 'posts',
     searchResults: null,
+    searchUserResults: null,
     searchLoading: false,
     token: null,
     user: null,
@@ -2006,29 +2008,71 @@
 
   let exploreSearchTimer = null;
 
+  const searchResultCache = new Map();
+  let exploreSearchAbortCtrl = null;
+
   async function runExploreSearch(query) {
     const q = String(query || '').trim();
-    if (!q) {
-      state.searchResults = null;
+    const tab = state.searchTab === 'users' ? 'users' : 'posts';
+    if (!q || q.length < 2) {
+      if (exploreSearchAbortCtrl) {
+        try { exploreSearchAbortCtrl.abort(); } catch { /* ignore */ }
+      }
+      if (tab === 'users') state.searchUserResults = null;
+      else state.searchResults = null;
       state.searchLoading = false;
       renderExploreResults();
       return;
     }
     if (!state.workerOnline) {
-      state.searchResults = null;
+      if (tab === 'users') state.searchUserResults = null;
+      else state.searchResults = null;
       state.searchLoading = false;
       renderExploreResults();
       return;
     }
+
+    const cacheKey = `${tab}:${q.toLowerCase()}`;
+    const cached = searchResultCache.get(cacheKey);
+    if (cached && Date.now() - cached.ts < 30000) {
+      if (tab === 'users') state.searchUserResults = cached.data;
+      else state.searchResults = cached.data;
+      state.searchLoading = false;
+      if (state.view === 'explore') renderExploreResults();
+      return;
+    }
+
+    if (exploreSearchAbortCtrl) {
+      try { exploreSearchAbortCtrl.abort(); } catch { /* ignore */ }
+    }
+    exploreSearchAbortCtrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+
     state.searchLoading = true;
     renderExploreResults();
     try {
-      const data = await apiFetch(`/api/search?q=${encodeURIComponent(q)}`);
-      if (state.searchQuery.trim() === q) {
-        state.searchResults = Array.isArray(data.posts) ? data.posts : [];
+      const endpoint = tab === 'users'
+        ? `/api/users/search?q=${encodeURIComponent(q)}`
+        : `/api/search?type=posts&q=${encodeURIComponent(q)}`;
+      const data = await apiFetch(endpoint, {
+        silent: true,
+        ...(exploreSearchAbortCtrl ? { signal: exploreSearchAbortCtrl.signal } : {}),
+      });
+      if (state.searchQuery.trim() === q && state.searchTab === tab) {
+        const list = tab === 'users'
+          ? (Array.isArray(data.users) ? data.users : [])
+          : (Array.isArray(data.posts) ? data.posts : []);
+        searchResultCache.set(cacheKey, { ts: Date.now(), data: list });
+        if (searchResultCache.size > 40) {
+          const oldestKey = searchResultCache.keys().next().value;
+          searchResultCache.delete(oldestKey);
+        }
+        if (tab === 'users') state.searchUserResults = list;
+        else state.searchResults = list;
       }
-    } catch {
-      state.searchResults = null;
+    } catch (err) {
+      if (err && err.name === 'AbortError') return;
+      if (tab === 'users') state.searchUserResults = null;
+      else state.searchResults = null;
     } finally {
       state.searchLoading = false;
       if (state.view === 'explore') renderExploreResults();
@@ -2038,7 +2082,9 @@
   function renderExploreResults() {
     const resultsEl = document.getElementById('exploreResults');
     if (!resultsEl) return;
-    const q = state.searchQuery.trim().toLowerCase();
+    const rawQ = state.searchQuery.trim();
+    const q = rawQ.toLowerCase();
+    const tab = state.searchTab === 'users' ? 'users' : 'posts';
 
     document.querySelectorAll('#exploreTrendsRow .trend-chip').forEach((chip) => {
       const tag = (chip.getAttribute('data-trend') || '').toLowerCase();
@@ -2047,6 +2093,58 @@
 
     if (state.searchLoading) {
       resultsEl.innerHTML = renderPostSkeletons(2, false);
+      return;
+    }
+
+    if (rawQ.length === 1) {
+      resultsEl.innerHTML = `<div class="empty-state"><h3>Nhập thêm ký tự</h3><p>Vui lòng nhập ít nhất 2 ký tự để tìm kiếm.</p></div>`;
+      return;
+    }
+
+    if (tab === 'users') {
+      let users = [];
+      if (q && state.workerOnline && Array.isArray(state.searchUserResults)) {
+        users = state.searchUserResults;
+      } else {
+        const seen = new Set();
+        for (const p of state.posts) {
+          if (p.user && p.user.handle && !seen.has(p.user.handle)) {
+            seen.add(p.user.handle);
+            users.push(p.user);
+          }
+        }
+        if (q) {
+          const cleanQ = q.replace(/^@+/, '');
+          users = users.filter(
+            (u) =>
+              (u.handle && u.handle.toLowerCase().includes(cleanQ)) ||
+              (u.name && u.name.toLowerCase().includes(cleanQ))
+          );
+        }
+      }
+      users = users.filter((u) => u && !state.blockedUsers.includes(u.handle));
+      resultsEl.innerHTML = users.length
+        ? `<div class="search-profile-list">
+            ${users
+              .map(
+                (u) => `
+              <div class="search-profile-card" data-open-profile="${escapeHtml(u.handle)}">
+                ${renderAvatar(u, 'avatar-md')}
+                <div class="search-profile-meta">
+                  <div class="search-profile-name-row">
+                    <span>${escapeHtml(u.name || u.handle)}</span>${renderVerifiedBadge(u)}
+                  </div>
+                  <div class="search-profile-handle">@${escapeHtml(u.handle)}${
+                    typeof u.followers_count === 'number' ? ` · ${u.followers_count} followers` : ''
+                  }</div>
+                  ${u.bio ? `<div class="search-profile-bio">${escapeHtml(u.bio)}</div>` : ''}
+                </div>
+                <button type="button" class="btn-secondary btn-sm" data-open-profile="${escapeHtml(u.handle)}">Xem trang</button>
+              </div>`
+              )
+              .join('')}
+          </div>`
+        : `<div class="empty-state"><h3>Không tìm thấy hồ sơ</h3><p>${q ? 'Thử tìm với tên hoặc @handle khác.' : 'Nhập tên hoặc @handle để tìm mọi người.'}</p></div>`;
       return;
     }
 
@@ -2069,7 +2167,7 @@
 
     resultsEl.innerHTML = results.length
       ? results.map(renderPostCard).join('')
-      : `<div class="empty-state"><h3>No results found</h3><p>Try a different keyword.</p></div>`;
+      : `<div class="empty-state"><h3>Không tìm thấy bài viết</h3><p>Thử từ khóa hoặc hashtag khác.</p></div>`;
     observePostImpressions();
   }
 
@@ -2077,20 +2175,27 @@
     const el = document.getElementById('view-explore');
     const q = state.searchQuery.trim().toLowerCase();
     const trends = getActiveTrends();
+    const isUsersTab = state.searchTab === 'users';
 
     el.innerHTML = `
       <header class="view-topbar">
         <div class="topbar-row">
           <h1 class="topbar-title">Explore</h1>
         </div>
-        <div style="padding: 0 16px 12px;">
+        <div style="padding: 0 16px 10px;">
           <div class="search-box">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-            <input type="search" id="exploreSearchInput" value="${escapeHtml(state.searchQuery)}" placeholder="Search posts, @handle, #hashtag..." autocomplete="off" />
+            <input type="search" id="exploreSearchInput" value="${escapeHtml(state.searchQuery)}" placeholder="${
+              isUsersTab ? 'Tìm kiếm hồ sơ (@handle, tên)...' : 'Tìm kiếm bài viết, #hashtag...'
+            }" autocomplete="off" maxlength="60" />
           </div>
         </div>
+        <div class="feed-tabs">
+          <button type="button" class="tab-btn ${!isUsersTab ? 'is-active' : ''}" data-search-tab="posts">Bài viết</button>
+          <button type="button" class="tab-btn ${isUsersTab ? 'is-active' : ''}" data-search-tab="users">Hồ sơ</button>
+        </div>
         ${
-          trends.length
+          !isUsersTab && trends.length
             ? `<div class="explore-trends" id="exploreTrendsRow" aria-label="Trending hashtags">
                 ${trends
                   .map((t) => {
@@ -2111,17 +2216,28 @@
     `;
 
     renderExploreResults();
-    if (q && state.workerOnline && state.searchResults === null && !state.searchLoading) {
-      runExploreSearch(state.searchQuery);
+    if (q.length >= 2 && state.workerOnline && !state.searchLoading) {
+      const hasCached = isUsersTab ? state.searchUserResults !== null : state.searchResults !== null;
+      if (!hasCached) runExploreSearch(state.searchQuery);
     }
+
+    el.querySelectorAll('[data-search-tab]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const nextTab = btn.getAttribute('data-search-tab') === 'users' ? 'users' : 'posts';
+        if (state.searchTab === nextTab) return;
+        state.searchTab = nextTab;
+        renderExploreView();
+      });
+    });
 
     const input = document.getElementById('exploreSearchInput');
     input.addEventListener('input', (e) => {
       state.searchQuery = e.target.value;
       state.searchResults = null;
+      state.searchUserResults = null;
       renderExploreResults();
       clearTimeout(exploreSearchTimer);
-      exploreSearchTimer = setTimeout(() => runExploreSearch(state.searchQuery), 260);
+      exploreSearchTimer = setTimeout(() => runExploreSearch(state.searchQuery), 420);
     });
   }
 
