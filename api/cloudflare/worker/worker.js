@@ -12,7 +12,7 @@
 import { handleCallSignalRoute } from './call.js';
 
 let schemaReadyPromise = null;
-const SCHEMA_VERSION = '20261201-chat-v7';
+const SCHEMA_VERSION = '20261201-handle-v8';
 const DEFAULT_AVATAR_URL = 'https://orbit.spac2.com/media/default-avatar.svg';
 
 async function ensureSchema(env) {
@@ -298,6 +298,7 @@ async function ensureSchema(env) {
         `ALTER TABLE chat_messages ADD COLUMN reply_to_preview TEXT NOT NULL DEFAULT ''`,
         `ALTER TABLE chat_messages ADD COLUMN reply_to_sender TEXT NOT NULL DEFAULT ''`,
         `ALTER TABLE chat_messages ADD COLUMN deleted_at INTEGER DEFAULT 0`,
+        `ALTER TABLE orbit_user_profiles ADD COLUMN custom_handle TEXT NOT NULL DEFAULT ''`,
       ];
       for (const sql of migrations) {
         await env.DB.prepare(sql).run().catch(() => null);
@@ -850,11 +851,12 @@ async function mergeOrbitProfile(env, user) {
     is_verified: Boolean(user.is_verified),
   };
   const custom = await env.DB.prepare(
-    `SELECT display_name, avatar_url, banner_url, bio FROM orbit_user_profiles WHERE user_id = ? LIMIT 1`
+    `SELECT display_name, avatar_url, banner_url, bio, custom_handle FROM orbit_user_profiles WHERE user_id = ? LIMIT 1`
   ).bind(user.id).first();
   if (!custom) return baseUser;
   return {
     ...baseUser,
+    handle: custom.custom_handle || user.handle,
     name: custom.display_name || user.name,
     avatar_url: custom.avatar_url || user.avatar_url || DEFAULT_AVATAR_URL,
     banner_url: custom.banner_url || user.banner_url,
@@ -882,13 +884,17 @@ async function ensureOrbitUser(jwtPayload, env, profileHint = null) {
 
   if (existing) {
     if (profileHint) {
+      const customHandleRow = await env.DB.prepare(
+        `SELECT custom_handle FROM orbit_user_profiles WHERE user_id = ? LIMIT 1`
+      ).bind(existing.id).first().catch(() => null);
+      const nextHandle = (customHandleRow && customHandleRow.custom_handle) ? customHandleRow.custom_handle : exactUsername;
       const nextName = displayName || existing.name;
       const nextAvatar = avatarUrl || existing.avatar_url || DEFAULT_AVATAR_URL;
       const nextBio = bio !== '' ? bio : existing.bio;
       await env.DB.prepare(
         `UPDATE users SET handle = ?, name = ?, avatar_url = ?, bio = ?, updated_at = ? WHERE id = ?`
-      ).bind(exactUsername, nextName, nextAvatar, nextBio, now, existing.id).run();
-      return await mergeOrbitProfile(env, { ...existing, handle: exactUsername, name: nextName, avatar_url: nextAvatar, bio: nextBio });
+      ).bind(nextHandle, nextName, nextAvatar, nextBio, now, existing.id).run();
+      return await mergeOrbitProfile(env, { ...existing, handle: nextHandle, name: nextName, avatar_url: nextAvatar, bio: nextBio });
     }
     if (!existing.avatar_url) {
       await env.DB.prepare(
@@ -2517,8 +2523,29 @@ async function handleGetUserProfile(env, currentUser, handle, limit, offset, cor
 
 async function handleUpdateMe(env, currentUser, body, corsHeaders) {
   const existingCustom = await env.DB.prepare(
-    `SELECT display_name, avatar_url, banner_url, bio FROM orbit_user_profiles WHERE user_id = ? LIMIT 1`
+    `SELECT display_name, avatar_url, banner_url, bio, custom_handle FROM orbit_user_profiles WHERE user_id = ? LIMIT 1`
   ).bind(currentUser.id).first();
+
+  let nextHandle = currentUser.handle;
+  let customHandle = existingCustom?.custom_handle ?? '';
+  if (body.handle !== undefined) {
+    const requested = String(body.handle || '').replace(/^@+/, '').trim();
+    if (!/^[a-zA-Z0-9_.-]{3,30}$/.test(requested)) {
+      return json({ error: 'Username phải từ 3–30 ký tự (chữ cái, số, _, ., -).' }, 400, corsHeaders);
+    }
+    const reservedHandles = new Set(['admin', 'orbit', 'spac2', 'guest', 'system', 'support', 'moderator', 'root']);
+    if (reservedHandles.has(requested.toLowerCase())) {
+      return json({ error: 'Username này không khả dụng.' }, 400, corsHeaders);
+    }
+    const conflict = await env.DB.prepare(
+      `SELECT id FROM users WHERE LOWER(handle) = LOWER(?) AND id != ? LIMIT 1`
+    ).bind(requested, currentUser.id).first();
+    if (conflict) {
+      return json({ error: 'Username này đã có người sử dụng.' }, 409, corsHeaders);
+    }
+    nextHandle = requested;
+    customHandle = requested;
+  }
 
   const displayName = body.name !== undefined
     ? String(body.name).trim().slice(0, 60)
@@ -2534,16 +2561,25 @@ async function handleUpdateMe(env, currentUser, body, corsHeaders) {
     : (existingCustom?.bio ?? currentUser.bio ?? '');
 
   const now = Date.now();
-  await env.DB.prepare(
-    `INSERT INTO orbit_user_profiles (user_id, display_name, avatar_url, banner_url, bio, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?)
-     ON CONFLICT(user_id) DO UPDATE SET
-       display_name = excluded.display_name,
-       avatar_url = excluded.avatar_url,
-       banner_url = excluded.banner_url,
-       bio = excluded.bio,
-       updated_at = excluded.updated_at`
-  ).bind(currentUser.id, displayName, avatarUrl, bannerUrl, bio, now).run();
+  const batch = [
+    env.DB.prepare(
+      `INSERT INTO orbit_user_profiles (user_id, display_name, avatar_url, banner_url, bio, custom_handle, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(user_id) DO UPDATE SET
+         display_name = excluded.display_name,
+         avatar_url = excluded.avatar_url,
+         banner_url = excluded.banner_url,
+         bio = excluded.bio,
+         custom_handle = excluded.custom_handle,
+         updated_at = excluded.updated_at`
+    ).bind(currentUser.id, displayName, avatarUrl, bannerUrl, bio, customHandle, now),
+  ];
+  if (nextHandle !== currentUser.handle) {
+    batch.push(
+      env.DB.prepare(`UPDATE users SET handle = ?, updated_at = ? WHERE id = ?`).bind(nextHandle, now, currentUser.id)
+    );
+  }
+  await env.DB.batch(batch);
 
   // Clean up replaced R2 avatar/banner objects if they changed
   if (env.MEDIA_BUCKET) {
@@ -2560,6 +2596,7 @@ async function handleUpdateMe(env, currentUser, body, corsHeaders) {
     {
       user: {
         ...currentUser,
+        handle: nextHandle,
         name: displayName || currentUser.name,
         avatar_url: avatarUrl || currentUser.avatar_url || DEFAULT_AVATAR_URL,
         banner_url: bannerUrl || currentUser.banner_url,

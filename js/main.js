@@ -2923,6 +2923,14 @@
           <span>${m.liked_by_me ? 'Bỏ thả tim' : 'Thả tim'}</span>
         </button>
         ${
+          (m.content || (Array.isArray(m.media_urls) && m.media_urls.length) || m.shared_post)
+            ? `<button type="button" id="chatMenuPostBtn">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 1 1 3 3L7 19l-4 1 1-4Z"/></svg>
+                <span>Tạo bài đăng</span>
+              </button>`
+            : ''
+        }
+        ${
           m.is_mine
             ? `<button type="button" class="danger" id="chatMenuDeleteBtn">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
@@ -2950,10 +2958,47 @@
       modal.hidden = true;
       toggleChatMessageLike(m.id);
     });
+    document.getElementById('chatMenuPostBtn')?.addEventListener('click', () => {
+      modal.hidden = true;
+      createPostFromChatMessage(m);
+    });
     document.getElementById('chatMenuDeleteBtn')?.addEventListener('click', () => {
       modal.hidden = true;
       deleteChatMessage(m.id);
     });
+  }
+
+  async function createPostFromChatMessage(m) {
+    if (!m) return;
+    openComposeModal(null, m.shared_post || null);
+    const textarea = document.getElementById('composeTextarea');
+    if (textarea && m.content) {
+      textarea.value = String(m.content).slice(0, 1000);
+      updateComposeCounter();
+    }
+    const rawUrls = Array.isArray(m.media_urls) ? m.media_urls.slice(0, 4) : [];
+    if (rawUrls.length) {
+      showToast('Đang tải ảnh vào bài đăng...');
+      const items = [];
+      for (let i = 0; i < rawUrls.length; i++) {
+        try {
+          const resolved = await resolveEncryptedChatMediaUrl(rawUrls[i]);
+          if (!resolved) continue;
+          const resp = await fetch(resolved);
+          const blob = await resp.blob();
+          const ext = (blob.type && blob.type.split('/')[1]) || 'jpg';
+          const file = new File([blob], `orbit-post-${Date.now()}-${i}.${ext}`, { type: blob.type || 'image/jpeg' });
+          items.push({ file, originalFile: file, previewUrl: URL.createObjectURL(file), type: 'image' });
+        } catch {
+          // Skip failed image
+        }
+      }
+      if (items.length) {
+        state.modalMediaItems = items;
+        updateComposeModalMedia();
+        updateComposeCounter();
+      }
+    }
   }
 
   function buildChatMessagesHtml(p) {
@@ -3961,9 +4006,9 @@
                 </div>
                 <div class="account-form-divider"></div>
                 <div class="form-field">
-                  <label for="accHandleInput">Username (Spac2)</label>
-                  <input type="text" id="accHandleInput" value="@${escapeHtml(u.handle)}" disabled />
-                  <div class="account-readonly-hint">Synced from Spac2 and cannot be changed here.</div>
+                  <label for="accHandleInput">Username (Orbit @handle)</label>
+                  <input type="text" id="accHandleInput" value="${escapeHtml(u.handle)}" maxlength="30" autocomplete="off" autocapitalize="none" spellcheck="false" />
+                  <div class="account-readonly-hint">3–30 ký tự: chữ cái, số, dấu chấm (.), gạch dưới (_) hoặc gạch ngang (-).</div>
                 </div>
                 <div class="form-field">
                   <label for="accNameInput">Display Name</label>
@@ -4083,21 +4128,35 @@
       const saveBtn = document.getElementById('accSaveProfileBtn');
       if (saveBtn) {
         saveBtn.addEventListener('click', async () => {
-          const nextName = document.getElementById('accNameInput').value.trim() || state.user.handle;
+          const oldHandle = state.user.handle;
+          const nextHandle = (document.getElementById('accHandleInput')?.value || '')
+            .replace(/^@+/, '')
+            .trim();
+          if (!/^[a-zA-Z0-9_.-]{3,30}$/.test(nextHandle)) {
+            showToast('Username phải từ 3–30 ký tự (chữ cái, số, _, ., -).');
+            return;
+          }
+          const nextName = document.getElementById('accNameInput').value.trim() || nextHandle;
           const nextBio = document.getElementById('accBioInput').value.trim();
-          state.user.name = nextName;
-          state.user.bio = nextBio;
           if (state.workerOnline) {
             try {
               const res = await apiFetch('/api/users/me', {
                 method: 'PATCH',
-                body: JSON.stringify({ name: nextName, bio: nextBio }),
+                body: JSON.stringify({ handle: nextHandle, name: nextName, bio: nextBio }),
               });
               if (res && res.user) state.user = { ...state.user, ...res.user };
             } catch (err) {
               showToast(`Failed to save: ${err.message || 'Server error'}`);
               return;
             }
+          } else {
+            state.user.handle = nextHandle;
+            state.user.name = nextName;
+            state.user.bio = nextBio;
+          }
+          if (state.profileHandle === oldHandle) state.profileHandle = state.user.handle;
+          if (state.profileUser && state.profileUser.handle === oldHandle) {
+            state.profileUser = { ...state.profileUser, handle: state.user.handle, name: state.user.name, bio: state.user.bio };
           }
           localStorage.setItem('spac2_user', JSON.stringify(state.user));
           localStorage.setItem('user-profile', JSON.stringify(state.user));
@@ -6084,6 +6143,14 @@
     content.innerHTML = `
       <h3>Edit Orbit Profile</h3>
       <div class="form-field">
+        <label for="editHandleInput">Username (@handle)</label>
+        <input type="text" id="editHandleInput" value="${escapeHtml(state.user?.handle || '')}" maxlength="30" autocomplete="off" autocapitalize="none" spellcheck="false" />
+      </div>
+      <div class="form-field">
+        <label for="editNameInput">Display Name</label>
+        <input type="text" id="editNameInput" value="${escapeHtml(state.user?.name || '')}" maxlength="60" />
+      </div>
+      <div class="form-field">
         <label for="editBioInput">Bio</label>
         <textarea id="editBioInput" rows="3" maxlength="160">${escapeHtml(state.user?.bio || '')}</textarea>
       </div>
@@ -6095,14 +6162,41 @@
     modal.hidden = false;
     document.getElementById('closeGenericModalBtn').onclick = () => (modal.hidden = true);
     document.getElementById('saveProfileBtn').onclick = async () => {
+      const oldHandle = state.user?.handle || '';
+      const handle = (document.getElementById('editHandleInput').value || '').replace(/^@+/, '').trim();
+      if (!/^[a-zA-Z0-9_.-]{3,30}$/.test(handle)) {
+        showToast('Username phải từ 3–30 ký tự (chữ cái, số, _, ., -).');
+        return;
+      }
+      const name = document.getElementById('editNameInput').value.trim() || handle;
       const bio = document.getElementById('editBioInput').value.trim();
-      if (state.user) state.user.bio = bio;
       if (state.workerOnline) {
-        await apiFetch('/api/users/me', { method: 'PATCH', body: JSON.stringify({ bio }) }).catch(() => null);
+        try {
+          const res = await apiFetch('/api/users/me', {
+            method: 'PATCH',
+            body: JSON.stringify({ handle, name, bio }),
+          });
+          if (res && res.user && state.user) state.user = { ...state.user, ...res.user };
+        } catch (err) {
+          showToast(err.message || 'Không thể cập nhật hồ sơ.');
+          return;
+        }
+      } else if (state.user) {
+        state.user.handle = handle;
+        state.user.name = name;
+        state.user.bio = bio;
+      }
+      if (state.profileHandle === oldHandle && state.user) state.profileHandle = state.user.handle;
+      if (state.profileUser && state.profileUser.handle === oldHandle && state.user) {
+        state.profileUser = { ...state.profileUser, handle: state.user.handle, name: state.user.name, bio: state.user.bio };
+      }
+      if (state.user) {
+        localStorage.setItem('spac2_user', JSON.stringify(state.user));
+        localStorage.setItem('user-profile', JSON.stringify(state.user));
       }
       modal.hidden = true;
       showToast('Profile updated.');
-      renderProfileView();
+      renderAll();
     };
   }
 
