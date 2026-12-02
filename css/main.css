@@ -4594,13 +4594,24 @@ video {
 .call-room {
   position: fixed;
   inset: 0;
-  z-index: 70;
+  height: 100vh;
+  height: 100dvh;
+  z-index: 120;
   background: #0b0e14;
   color: #ffffff;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
   overflow: hidden;
+}
+
+body.is-call-view {
+  overflow: hidden;
+}
+
+body.is-call-view .mobile-bottom-nav,
+body.is-call-view .floating-compose-fab {
+  display: none !important;
 }
 
 .call-remote-video {
@@ -4786,13 +4797,13 @@ video {
 
 .call-controls-dock {
   position: relative;
-  z-index: 3;
+  z-index: 5;
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 16px;
-  padding: 18px 16px max(22px, env(safe-area-inset-bottom, 0px));
-  background: linear-gradient(0deg, rgba(11, 14, 20, 0.84) 0%, rgba(11, 14, 20, 0) 100%);
+  padding: 20px 16px calc(36px + env(safe-area-inset-bottom, 0px));
+  background: linear-gradient(0deg, rgba(11, 14, 20, 0.88) 0%, rgba(11, 14, 20, 0) 100%);
 }
 
 .call-ctrl-btn {

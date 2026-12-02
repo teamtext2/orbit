@@ -1147,6 +1147,7 @@
 
     document.body.classList.toggle('is-chat-view', view === 'chat');
     document.body.classList.toggle('is-chat-room', view === 'chat' && Boolean(state.chatActiveHandle));
+    document.body.classList.toggle('is-call-view', view === 'call');
 
     document.querySelectorAll('[data-nav]').forEach((btn) => {
       const isMatch = btn.getAttribute('data-nav') === view;
