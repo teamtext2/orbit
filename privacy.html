@@ -5,7 +5,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Privacy Policy — Spac2 Orbit</title>
-  <meta name="description" content="Privacy Policy for Spac2 Orbit explaining what data we collect, how it is used, stored on Cloudflare, and your privacy controls." />
+  <meta name="description" content="Privacy Policy for Spac2 Orbit explaining what data we collect across posts, encrypted direct chat, 1-on-1 video calls, push notifications, and your privacy controls." />
   <meta name="theme-color" content="#FC8424" />
   <link rel="icon" href="/favicon.ico?v=7" sizes="any" />
   <style>
@@ -133,28 +133,34 @@
     <article class="card">
       <span class="badge">Spac2 Orbit</span>
       <h1>Privacy Policy</h1>
-      <p class="updated">Last updated: November 28, 2026</p>
+      <p class="updated">Last updated: December 2, 2026</p>
 
       <p>
-        Spac2 Orbit (<strong>"Orbit"</strong>, available at <a class="inline-link" href="https://orbit.spac2.com/">orbit.spac2.com</a>) is a social networking web application within the <strong>Spac2</strong> ecosystem (<a class="inline-link" href="https://spac2.com/">spac2.com</a>). This Privacy Policy explains how we collect, use, store, and protect your information when you browse or use Orbit.
+        Spac2 Orbit (<strong>"Orbit"</strong>, available at <a class="inline-link" href="https://orbit.spac2.com/">orbit.spac2.com</a>) is a social networking, direct messaging, and 1-on-1 video calling web application within the <strong>Spac2</strong> ecosystem (<a class="inline-link" href="https://spac2.com/">spac2.com</a>). This Privacy Policy explains how we collect, use, store, and protect your information when you browse or use Orbit.
       </p>
 
       <h2>1. Information We Collect</h2>
       <ul>
         <li>
-          <strong>Spac2 Account &amp; Profile Data:</strong> When you sign in via the Spac2 Unified Account Center, Orbit receives and indexes your Spac2 user ID, username (<code>@handle</code>), email address, display name, avatar, banner image, and bio. You can customize your Orbit display name, bio, avatar, and cover image independently in the Account view while your handle remains synced with Spac2.
+          <strong>Spac2 Account &amp; Orbit Profile Data:</strong> When you sign in via the Spac2 Unified Account Center, Orbit receives and indexes your Spac2 user ID, username (<code>@handle</code>), email address, display name, avatar, banner image, and bio. You can customize your Orbit username (<code>@handle</code>), display name, bio, avatar, and cover image independently in <strong>Account</strong> or <strong>Edit Profile</strong>.
         </li>
         <li>
-          <strong>Posts, Media &amp; Social Interactions:</strong> We store the content you create and interactions you perform on Orbit, including text posts (up to 5,000 characters), visibility settings (<em>Public</em>, <em>Followers</em>, or <em>Only me</em>), sensitive-content (<code>18+</code>) flags, uploaded photos or videos, comments and replies, likes, reposts, follows, blocked accounts, hidden posts, and content moderation reports (reason and optional details).
+          <strong>Posts, Media &amp; Social Interactions:</strong> We store the content you create and interactions you perform on Orbit, including text posts (up to 5,000 characters), quote posts, supported video link embeds, visibility settings (<em>Public</em>, <em>Friends</em>, <em>Followers</em>, or <em>Only me</em>), sensitive-content (<code>18+</code>) flags, uploaded photos or videos (up to 15 MB), comments and replies, likes, reposts, follows, blocked accounts, hidden posts, and content moderation reports (reason and optional details).
         </li>
         <li>
-          <strong>Media Processing &amp; Storage:</strong> Photos selected for upload may be compressed locally in your browser (using a Web Worker and <code>OffscreenCanvas</code> to WebP format) before being uploaded. Uploaded images and videos (up to 15 MB) are stored in Cloudflare R2 object storage and served via <code>cdn.orbit.spac2.com</code>.
+          <strong>Direct Messages &amp; Encrypted Chat Media:</strong> When you use 1-on-1 Direct Chat, we store message text, reply references, pinned status, multi-emoji reactions, delivery/read timestamps (<code>Sent</code>, <code>Delivered</code>, <code>Seen</code>), and shared post references in Cloudflare D1. Photos sent in chat (up to 12 per message, 10 MB max each) are compressed in your browser and <strong>encrypted at rest using AES-256-GCM</strong> in Cloudflare R2 under conversation-specific folders, and are only decrypted and served to the two authenticated participants of that conversation.
         </li>
         <li>
-          <strong>Feed Impressions &amp; Network Data:</strong> To deduplicate post views and rank the <em>For You</em> feed, Orbit records post impressions using your Orbit user ID if signed in, or your IP address (from Cloudflare's <code>CF-Connecting-IP</code> header) if browsing as a guest.
+          <strong>1-on-1 Video Call Signaling &amp; Permissions:</strong> When you join a 1-on-1 video call, your browser requests camera and microphone access locally. Orbit temporarily stores room participant metadata (peer ID, handle, name, role, heartbeat timestamp) and WebRTC signaling messages (SDP offer/answer, ICE candidates, hangup events) in D1 to establish the call. Audio and video media streams are relayed via Cloudflare Realtime TURN when needed and are <strong>never recorded or stored</strong> by Orbit.
         </li>
         <li>
-          <strong>Web Push Notification Subscriptions:</strong> If you explicitly enable Push Notifications (on iOS 16.4+ PWA, Android, or Desktop), we store your browser push subscription endpoint, cryptographic keys (<code>p256dh</code> and <code>auth</code>), and a truncated <code>User-Agent</code> string so we can deliver real-time alerts for new posts, comments, likes, reposts, and follows.
+          <strong>Media Processing &amp; Public Storage:</strong> Photos selected for posts, avatars, or banners may be compressed locally in your browser (using a Web Worker and <code>OffscreenCanvas</code> to WebP format) before upload. Public post media and profile images are validated against safe image/video MIME types, stored in Cloudflare R2, and served via <code>cdn.orbit.spac2.com</code> or Orbit's media endpoint.
+        </li>
+        <li>
+          <strong>Feed Impressions, Online Presence &amp; Search Protection:</strong> To rank the <em>For You</em> feed, Orbit records post impressions using your Orbit user ID if signed in, or your IP address (from Cloudflare's <code>CF-Connecting-IP</code> header) if browsing as a guest. We also record a lightweight <code>last_active_at</code> timestamp while you are actively using the app so we can show in-app popups instead of redundant Web Push alerts, and we temporarily process IP/user identifiers in memory to rate-limit search requests against abuse.
+        </li>
+        <li>
+          <strong>Web Push Notification Subscriptions:</strong> If you explicitly enable Push Notifications (on iOS 16.4+ PWA, Android, or Desktop), we store your browser push subscription endpoint, cryptographic keys (<code>p256dh</code> and <code>auth</code>), and a truncated <code>User-Agent</code> string so we can deliver alerts when you are away or offline for new posts, comments, likes, reposts, follows, mentions, messages, and incoming call links.
         </li>
       </ul>
 
@@ -170,22 +176,25 @@
 
       <h2>3. How We Use Your Information</h2>
       <ul>
-        <li>Authenticate your Spac2 account and synchronize your Orbit profile.</li>
+        <li>Authenticate your Spac2 account and synchronize your Orbit profile and custom <code>@handle</code>.</li>
         <li>Publish and display your posts, media, comments, and profile according to the visibility settings you choose.</li>
-        <li>Rank and personalize feeds (<em>For You</em> and <em>Following</em>), compute trending topics, and power search.</li>
-        <li>Send in-app notifications and opt-in Web Push alerts.</li>
-        <li>Enforce user blocks, hidden-post preferences, and review reported content for community safety.</li>
-        <li>Monitor service health, traffic, and performance.</li>
+        <li>Deliver 1-on-1 direct messages, encrypted chat photos, read receipts, and WebRTC video call signaling.</li>
+        <li>Rank and personalize feeds (<em>For You</em> and <em>Following</em>), compute trending hashtags, and power separated Post &amp; Profile search.</li>
+        <li>Send floating in-app popups while you are online and opt-in Web Push alerts when you are offline.</li>
+        <li>Enforce user blocks, hidden-post preferences, rate limits, and review reported content for community safety.</li>
       </ul>
 
       <h2>4. Third-Party Infrastructure &amp; Analytics</h2>
       <p>We do not sell your personal information. Orbit relies on the following infrastructure and analytics services:</p>
       <ul>
         <li>
-          <strong>Cloudflare (Workers, D1, R2):</strong> Hosts Orbit's API (<code>api.orbit.spac2.com</code>), relational database, and media storage (<code>cdn.orbit.spac2.com</code>). Cloudflare processes standard HTTP request metadata (such as IP addresses) for security, routing, and rate/impression handling.
+          <strong>Cloudflare (Workers, D1, R2, Realtime TURN):</strong> Hosts Orbit's API (<code>api.orbit.spac2.com</code>), relational database (D1), object storage (R2), and TURN relay credentials for 1-on-1 WebRTC calls. Cloudflare processes standard HTTP/WebRTC metadata (such as IP addresses) for routing, security, and rate limiting.
         </li>
         <li>
           <strong>Spac2 Ecosystem Services:</strong> Account authentication and profile synchronization communicate with Spac2's account API (<code>api1.spac2.com</code>) and pageview tracker (<code>team.spac2.com</code>).
+        </li>
+        <li>
+          <strong>Embedded Video Platforms:</strong> When a post embeds a link from YouTube, Facebook, TikTok, or X, the embedded player loads directly from that platform and is subject to its own privacy policy.
         </li>
         <li>
           <strong>Google Analytics (<code>gtag.js</code>):</strong> Orbit uses Google Analytics (<code>G-JCMEMFLZ14</code>) to understand aggregate usage patterns and page views. Google may set analytics cookies subject to <a class="inline-link" href="https://policies.google.com/privacy" target="_blank" rel="noopener noreferrer">Google's Privacy Policy</a>.
@@ -197,30 +206,34 @@
 
       <h2>5. Sharing &amp; Visibility of Content</h2>
       <ul>
-        <li>Posts marked <strong>Public</strong>, along with your public profile (display name, <code>@handle</code>, avatar, banner, bio, and follower/following counts), can be viewed by anyone visiting Orbit.</li>
-        <li>Posts marked <strong>Followers</strong> are restricted to your followers and yourself; posts marked <strong>Only me</strong> are visible only to you.</li>
-        <li>When you interact with public posts (liking, commenting, reposting, or following), those interactions may be visible to other users and trigger notifications to the relevant author.</li>
+        <li>Posts marked <strong>Public</strong>, along with your public profile (display name, <code>@handle</code>, avatar, banner, bio, and follower/following counts), can be viewed by anyone visiting Orbit and discovered in Profile/Post search.</li>
+        <li>Posts marked <strong>Friends</strong> are restricted to mutual followers and yourself; posts marked <strong>Followers</strong> are restricted to your followers and yourself; posts marked <strong>Only me</strong> are visible only to you.</li>
+        <li>Direct chat messages and AES-256-GCM encrypted chat images are private between the two conversation participants (unless you explicitly choose to convert one of your messages into a post).</li>
+        <li>When you interact with public posts (liking, commenting, quoting, reposting, or following), those interactions may be visible to other users and trigger notifications to the relevant author.</li>
       </ul>
 
       <h2>6. Data Retention &amp; Your Controls</h2>
       <ul>
         <li>
-          <strong>Edit Profile:</strong> Update your Orbit display name, bio, avatar, or banner anytime in <strong>Account</strong>, or manage your core Spac2 account at <a class="inline-link" href="https://spac2.com/account/profile.html">Spac2 Account Center</a>.
+          <strong>Edit Profile &amp; Handle:</strong> Update your Orbit <code>@handle</code>, display name, bio, avatar, or banner anytime in <strong>Account</strong> or <strong>Edit Profile</strong>, or manage your core Spac2 account at <a class="inline-link" href="https://spac2.com/account/profile.html">Spac2 Account Center</a>. Replaced avatars and banners are automatically cleaned up from R2 storage.
         </li>
         <li>
-          <strong>Delete Posts:</strong> You can delete any post you created directly in Orbit. Deleting a post removes it along with its associated comments, likes, reposts, and impression records.
+          <strong>Delete Posts:</strong> You can delete any post you created directly in Orbit. Deleting a post removes it from D1 along with its R2 media, comments, likes, reposts, and impression records.
         </li>
         <li>
-          <strong>Block &amp; Hide Controls:</strong> You can block accounts (and manage your blocked list under <strong>Account → Blocked accounts</strong>) or hide specific posts from your feed.
+          <strong>Delete Chat Messages &amp; Conversations:</strong> Deleting an individual chat message marks it as deleted immediately and <strong>permanently purges</strong> the database row and its encrypted R2 media after <strong>7 days</strong>. Long-pressing a conversation on the Chat list and choosing <strong>Delete conversation</strong> immediately and permanently deletes all messages in D1 and all encrypted media files in R2 for that chat.
+        </li>
+        <li>
+          <strong>Ephemeral Call Signaling:</strong> Call peer heartbeats expire after 60 seconds of inactivity and call signaling records are automatically purged after 10 minutes.
+        </li>
+        <li>
+          <strong>Block &amp; Hide Controls:</strong> You can block accounts (and manage your blocked list under <strong>Account → Blocked accounts</strong>) to prevent them from seeing or messaging you, or hide specific posts from your feed.
         </li>
         <li>
           <strong>Push Notifications:</strong> You can enable or turn off Push Notifications anytime in <strong>Account → Push Notifications</strong>, from the Notifications tab, or in your device/browser settings.
         </li>
         <li>
-          <strong>Sign Out:</strong> Signing out clears your shared Spac2 session tokens and cookies from your browser.
-        </li>
-        <li>
-          <strong>Account Deletion &amp; Data Requests:</strong> To request access to, correction of, or permanent deletion of your Spac2 account and associated Orbit data, please manage your account through <a class="inline-link" href="https://spac2.com/">Spac2</a> or contact Spac2 support.
+          <strong>Sign Out &amp; Account Deletion:</strong> Signing out clears your shared Spac2 session tokens and cookies from your browser. To request access to, correction of, or permanent deletion of your Spac2 account and associated Orbit data, please manage your account through <a class="inline-link" href="https://spac2.com/">Spac2</a> or contact Spac2 support.
         </li>
       </ul>
 
