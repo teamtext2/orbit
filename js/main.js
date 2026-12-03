@@ -3087,11 +3087,25 @@
   function loadCanvasImageSafe(url) {
     return new Promise((resolve) => {
       if (!url) return resolve(null);
-      const img = new Image();
-      img.crossOrigin = 'anonymous';
-      img.onload = () => resolve(img);
-      img.onerror = () => resolve(null);
-      img.src = url;
+      const tryImg = (src, allowFallback) => {
+        const img = new Image();
+        img.crossOrigin = 'anonymous';
+        img.onload = () => resolve(img);
+        img.onerror = async () => {
+          if (!allowFallback) return resolve(null);
+          try {
+            const resp = await fetch(url, { mode: 'cors', cache: 'no-cache' });
+            if (!resp.ok) return resolve(null);
+            const blob = await resp.blob();
+            const objUrl = URL.createObjectURL(blob);
+            tryImg(objUrl, false);
+          } catch {
+            resolve(null);
+          }
+        };
+        img.src = src;
+      };
+      tryImg(url, true);
     });
   }
 

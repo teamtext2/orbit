@@ -12,7 +12,7 @@
 import { handleCallSignalRoute } from './call.js';
 
 let schemaReadyPromise = null;
-const SCHEMA_VERSION = '20261203-streaks-v14';
+const SCHEMA_VERSION = '20261203-streaks-v15';
 const DEFAULT_AVATAR_URL = 'https://orbit.spac2.com/media/default-avatar.svg';
 
 async function ensureSchema(env) {
@@ -1170,6 +1170,7 @@ async function handleServeMedia(key, env) {
     headers.set('Content-Disposition', 'attachment');
   }
   headers.set('X-Content-Type-Options', 'nosniff');
+  headers.set('Access-Control-Allow-Origin', '*');
   headers.set('Content-Security-Policy', "default-src 'none'; img-src 'self'; media-src 'self'; sandbox");
   headers.set('etag', obj.httpEtag);
   headers.set('Cache-Control', 'public, max-age=31536000, immutable');
@@ -3464,34 +3465,67 @@ async function notifyMentionedUsers(env, currentUser, text, postId, contextLabel
 
   const placeholders = handles.map(() => '?').join(',');
   const usersRes = await env.DB.prepare(
-    `SELECT id, handle FROM users WHERE handle IN (${placeholders})`
+    `SELECT id, handle FROM users WHERE LOWER(handle) IN (${placeholders})`
   ).bind(...handles).all();
 
-  const excluded = new Set([currentUser.id, ...excludeUserIds]);
-  const targets = (usersRes.results || []).filter((u) => !excluded.has(u.id));
-  if (!targets.length) return;
+  const allMentioned = (usersRes.results || []).filter((u) => u.id !== currentUser.id);
+  if (!allMentioned.length) return;
+
+  // Exclude pairs where either user has blocked the other
+  const mIds = allMentioned.map((u) => u.id);
+  const bPh = mIds.map(() => '?').join(',');
+  const blockRows = await env.DB.prepare(
+    `SELECT blocker_id, blocked_id FROM blocks
+     WHERE (blocker_id = ? AND blocked_id IN (${bPh}))
+        OR (blocked_id = ? AND blocker_id IN (${bPh}))`
+  ).bind(currentUser.id, ...mIds, currentUser.id, ...mIds).all().catch(() => ({ results: [] }));
+  const blockedSet = new Set();
+  for (const b of blockRows.results || []) {
+    blockedSet.add(b.blocker_id === currentUser.id ? b.blocked_id : b.blocker_id);
+  }
+  const safeMentioned = allMentioned.filter((u) => !blockedSet.has(u.id));
+  if (!safeMentioned.length) return;
 
   const now = Date.now();
+  const excludedNotif = new Set(excludeUserIds);
+  const notifTargets = safeMentioned.filter((u) => !excludedNotif.has(u.id));
   const msg = contextLabel === 'comment' ? 'mentioned you in a comment.' : 'mentioned you in a post.';
-  await env.DB.batch(
-    targets.map((t) =>
-      env.DB.prepare(
-        `INSERT INTO notifications (id, user_id, actor_id, type, post_id, message, created_at)
-         VALUES (?, ?, ?, 'mention', ?, ?, ?)`
-      ).bind(crypto.randomUUID(), t.id, currentUser.id, postId, msg, now)
-    )
+
+  const batch = notifTargets.map((t) =>
+    env.DB.prepare(
+      `INSERT INTO notifications (id, user_id, actor_id, type, post_id, message, created_at)
+       VALUES (?, ?, ?, 'mention', ?, ?, ?)`
+    ).bind(crypto.randomUUID(), t.id, currentUser.id, postId, msg, now)
   );
 
-  await sendPushToUsers(
-    env,
-    targets.map((t) => t.id),
-    {
-      title: `${currentUser.name} mentioned you`,
-      body: String(text || '').slice(0, 120),
-      url: `/#post/${postId}`,
-      tag: `mention-${postId}`,
+  // Automatically share the post into the 1-on-1 chat with each @mentioned user
+  if (contextLabel === 'post') {
+    for (const t of safeMentioned) {
+      batch.push(
+        env.DB.prepare(
+          `INSERT INTO chat_messages (id, sender_id, receiver_id, content, shared_post_id, media_urls, is_read, created_at)
+           VALUES (?, ?, ?, ?, ?, '', 0, ?)`
+        ).bind(crypto.randomUUID(), currentUser.id, t.id, 'Đã nhắc đến bạn trong một bài viết', postId, now)
+      );
     }
-  );
+  }
+
+  if (batch.length) {
+    await env.DB.batch(batch);
+  }
+
+  if (notifTargets.length) {
+    await sendPushToUsers(
+      env,
+      notifTargets.map((t) => t.id),
+      {
+        title: `${currentUser.name} mentioned you`,
+        body: String(text || '').slice(0, 120),
+        url: `/#post/${postId}`,
+        tag: `mention-${postId}`,
+      }
+    );
+  }
 }
 
 // ============================================================================
@@ -3950,7 +3984,7 @@ function getPrevOrbitDayKey(dayKey) {
 async function backfillChatStreaksOnce(env) {
   try {
     const doneRow = await env.DB.prepare(
-      `SELECT value FROM app_settings WHERE key = 'streak_backfill_v3' LIMIT 1`
+      `SELECT value FROM app_settings WHERE key = 'streak_backfill_v4' LIMIT 1`
     ).first().catch(() => null);
     if (doneRow && doneRow.value === '1') return;
 
@@ -4076,9 +4110,9 @@ async function backfillChatStreaksOnce(env) {
         const existingCard = await env.DB.prepare(
           `SELECT 1 FROM chat_messages
            WHERE ((sender_id = ? AND receiver_id = ?) OR (sender_id = ? AND receiver_id = ?))
-             AND content LIKE '__ORBIT_STREAK_MILESTONE__:%'
+             AND content LIKE ?
            LIMIT 1`
-        ).bind(m.minId, m.maxId, m.maxId, m.minId).first().catch(() => null);
+        ).bind(m.minId, m.maxId, m.maxId, m.minId, `__ORBIT_STREAK_MILESTONE__:{"days":${m.milestoneDays},%`).first().catch(() => null);
         if (existingCard) continue;
 
         const u1 = userMap.get(m.minId);
@@ -4105,7 +4139,7 @@ async function backfillChatStreaksOnce(env) {
     }
 
     await env.DB.prepare(
-      `INSERT INTO app_settings (key, value) VALUES ('streak_backfill_v3', '1')
+      `INSERT INTO app_settings (key, value) VALUES ('streak_backfill_v4', '1')
        ON CONFLICT(key) DO UPDATE SET value = excluded.value`
     ).run();
   } catch {
