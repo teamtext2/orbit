@@ -343,6 +343,13 @@
           .replace(/"/g, '&quot;');
       }
 
+      function algoBadgeHtml(status) {
+        const s = Number(status || 0);
+        if (s === 1) return '<span class="pill pill-ok" style="margin-left:6px;">Boosted</span>';
+        if (s === -1) return '<span class="pill pill-danger" style="margin-left:6px;">Restricted</span>';
+        return '';
+      }
+
       function fmtDate(ts) {
         return ts ? new Date(Number(ts)).toLocaleString() : '';
       }
@@ -462,11 +469,14 @@
           container.innerHTML = '<p class="muted">No posts found.</p>';
           return;
         }
-        container.innerHTML = posts.map((p) => `
+        container.innerHTML = posts.map((p) => {
+          const algo = Number(p.algo_status || 0);
+          return `
           <div class="item-card" data-post-card="${esc(p.id)}">
             <div class="item-header">
               <div>
                 <strong>${esc(p.user.name)}</strong> <span class="muted">@${esc(p.user.handle)} · ${fmtDate(p.created_at)}</span>
+                <span data-post-algo-badge="${esc(p.id)}">${algoBadgeHtml(algo)}</span>
                 ${p.pending_reports_count > 0 ? `<span class="pill pill-danger" style="margin-left:6px;">${p.pending_reports_count} report(s)</span>` : ''}
               </div>
               <span class="muted">${esc(p.visibility)} · ❤️ ${p.likes_count} · 💬 ${p.comments_count}</span>
@@ -478,10 +488,39 @@
                 : ''
             }
             <div class="actions-row">
+              <button type="button" class="btn ${algo === 1 ? 'btn-primary' : 'btn-secondary'}" data-post-algo-id="${esc(p.id)}" data-algo-val="1">Boost đề xuất</button>
+              <button type="button" class="btn ${algo === 0 ? 'btn-primary' : 'btn-secondary'}" data-post-algo-id="${esc(p.id)}" data-algo-val="0">Bình thường</button>
+              <button type="button" class="btn ${algo === -1 ? 'btn-danger' : 'btn-secondary'}" data-post-algo-id="${esc(p.id)}" data-algo-val="-1">Hạn chế</button>
               <button type="button" class="btn btn-danger" data-admin-delete-post="${esc(p.id)}">Delete Post (D1 + R2)</button>
             </div>
-          </div>
-        `).join('');
+          </div>`;
+        }).join('');
+
+        container.querySelectorAll('[data-post-algo-id]').forEach((btn) => {
+          btn.onclick = async () => {
+            const pid = btn.getAttribute('data-post-algo-id');
+            const algoVal = Number(btn.getAttribute('data-algo-val'));
+            const rowBtns = container.querySelectorAll(`[data-post-algo-id="${CSS.escape(pid)}"]`);
+            rowBtns.forEach((b) => (b.disabled = true));
+            try {
+              const res = await adminFetch(`/api/admin/posts/${encodeURIComponent(pid)}/algo`, {
+                method: 'POST',
+                body: JSON.stringify({ algo_status: algoVal }),
+              });
+              const nextAlgo = Number(res.algo_status || 0);
+              const badgeEl = container.querySelector(`[data-post-algo-badge="${CSS.escape(pid)}"]`);
+              if (badgeEl) badgeEl.innerHTML = algoBadgeHtml(nextAlgo);
+              rowBtns.forEach((b) => {
+                const v = Number(b.getAttribute('data-algo-val'));
+                b.className = `btn ${v === nextAlgo ? (v === -1 ? 'btn-danger' : 'btn-primary') : 'btn-secondary'}`;
+              });
+            } catch (err) {
+              showError(err.message);
+            } finally {
+              rowBtns.forEach((b) => (b.disabled = false));
+            }
+          };
+        });
 
         container.querySelectorAll('[data-admin-delete-post]').forEach((btn) => {
           btn.onclick = async () => {
@@ -515,7 +554,9 @@
           return;
         }
         const verifiedSvg = '<svg viewBox="0 0 24 24" width="16" height="16" style="vertical-align:-3px;margin-left:4px;" aria-label="Verified"><circle cx="12" cy="12" r="10" fill="#1D9BF0"/><path d="M9.5 12.6 11.2 14.3 15.2 10.1" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
-        container.innerHTML = users.map((u) => `
+        container.innerHTML = users.map((u) => {
+          const algo = Number(u.algo_status || 0);
+          return `
           <div class="item-card" style="display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap;">
             <div style="display:flex; align-items:center; gap:12px; min-width:0;">
               ${
@@ -527,17 +568,47 @@
                 <div style="font-weight:700;" data-user-name-row="${esc(u.handle)}">
                   ${esc(u.name)}${u.is_verified ? verifiedSvg : ''}
                   ${u.is_verified ? '<span class="pill pill-ok" style="margin-left:6px;">Verified</span>' : ''}
+                  <span data-user-algo-badge="${esc(u.handle)}">${algoBadgeHtml(algo)}</span>
                 </div>
                 <div class="muted">@${esc(u.handle)} · ${u.followers_count} followers · ${u.posts_count} posts</div>
               </div>
             </div>
-            <div>
+            <div class="actions-row" style="margin-top:0;">
+              <button type="button" class="btn ${algo === 1 ? 'btn-primary' : 'btn-secondary'}" data-user-algo-handle="${esc(u.handle)}" data-algo-val="1">Boost</button>
+              <button type="button" class="btn ${algo === 0 ? 'btn-primary' : 'btn-secondary'}" data-user-algo-handle="${esc(u.handle)}" data-algo-val="0">Bình thường</button>
+              <button type="button" class="btn ${algo === -1 ? 'btn-danger' : 'btn-secondary'}" data-user-algo-handle="${esc(u.handle)}" data-algo-val="-1">Hạn chế</button>
               <button type="button" class="btn ${u.is_verified ? 'btn-secondary' : 'btn-primary'}" data-verify-handle="${esc(u.handle)}" data-user-name="${esc(u.name)}" data-next-verified="${u.is_verified ? '0' : '1'}">
                 ${u.is_verified ? 'Revoke Verified' : 'Grant Verified (Tích xanh)'}
               </button>
             </div>
-          </div>
-        `).join('');
+          </div>`;
+        }).join('');
+
+        container.querySelectorAll('[data-user-algo-handle]').forEach((btn) => {
+          btn.onclick = async () => {
+            const handle = btn.getAttribute('data-user-algo-handle');
+            const algoVal = Number(btn.getAttribute('data-algo-val'));
+            const rowBtns = container.querySelectorAll(`[data-user-algo-handle="${CSS.escape(handle)}"]`);
+            rowBtns.forEach((b) => (b.disabled = true));
+            try {
+              const res = await adminFetch(`/api/admin/users/${encodeURIComponent(handle)}/algo`, {
+                method: 'POST',
+                body: JSON.stringify({ algo_status: algoVal }),
+              });
+              const nextAlgo = Number(res.algo_status || 0);
+              const badgeEl = container.querySelector(`[data-user-algo-badge="${CSS.escape(handle)}"]`);
+              if (badgeEl) badgeEl.innerHTML = algoBadgeHtml(nextAlgo);
+              rowBtns.forEach((b) => {
+                const v = Number(b.getAttribute('data-algo-val'));
+                b.className = `btn ${v === nextAlgo ? (v === -1 ? 'btn-danger' : 'btn-primary') : 'btn-secondary'}`;
+              });
+            } catch (err) {
+              showError(err.message);
+            } finally {
+              rowBtns.forEach((b) => (b.disabled = false));
+            }
+          };
+        });
 
         container.querySelectorAll('[data-verify-handle]').forEach((btn) => {
           btn.onclick = async () => {

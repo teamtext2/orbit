@@ -12,7 +12,7 @@
 import { handleCallSignalRoute } from './call.js';
 
 let schemaReadyPromise = null;
-const SCHEMA_VERSION = '20261201-handle-v8';
+const SCHEMA_VERSION = '20261203-algo-v9';
 const DEFAULT_AVATAR_URL = 'https://orbit.spac2.com/media/default-avatar.svg';
 
 async function ensureSchema(env) {
@@ -299,6 +299,8 @@ async function ensureSchema(env) {
         `ALTER TABLE chat_messages ADD COLUMN reply_to_sender TEXT NOT NULL DEFAULT ''`,
         `ALTER TABLE chat_messages ADD COLUMN deleted_at INTEGER DEFAULT 0`,
         `ALTER TABLE orbit_user_profiles ADD COLUMN custom_handle TEXT NOT NULL DEFAULT ''`,
+        `ALTER TABLE posts ADD COLUMN algo_status INTEGER NOT NULL DEFAULT 0`,
+        `ALTER TABLE users ADD COLUMN algo_status INTEGER NOT NULL DEFAULT 0`,
       ];
       for (const sql of migrations) {
         await env.DB.prepare(sql).run().catch(() => null);
@@ -708,6 +710,11 @@ export default {
         if (adminPostMatch && request.method === 'DELETE') {
           return await handleAdminDeletePost(env, decodeURIComponent(adminPostMatch[1]), corsHeaders);
         }
+        const adminPostAlgoMatch = url.pathname.match(/^\/api\/admin\/posts\/([^/]+)\/algo$/);
+        if (adminPostAlgoMatch && request.method === 'POST') {
+          const body = await request.json().catch(() => ({}));
+          return await handleAdminSetPostAlgo(env, decodeURIComponent(adminPostAlgoMatch[1]), body, corsHeaders);
+        }
         if (url.pathname === '/api/admin/reports' && request.method === 'GET') {
           const status = url.searchParams.get('status') || 'pending';
           return await handleAdminListReports(env, status, corsHeaders);
@@ -727,6 +734,11 @@ export default {
         if (adminVerifyMatch && request.method === 'POST') {
           const body = await request.json().catch(() => ({}));
           return await handleAdminVerifyUser(env, decodeURIComponent(adminVerifyMatch[1]), body, corsHeaders);
+        }
+        const adminUserAlgoMatch = url.pathname.match(/^\/api\/admin\/users\/([^/]+)\/algo$/);
+        if (adminUserAlgoMatch && request.method === 'POST') {
+          const body = await request.json().catch(() => ({}));
+          return await handleAdminSetUserAlgo(env, decodeURIComponent(adminUserAlgoMatch[1]), body, corsHeaders);
         }
       }
 
@@ -1307,7 +1319,7 @@ async function handleGetForYouFeed(request, env, currentUser, limit, offset, see
 
   // 1. Fetch candidate pool excluding blocked users & hidden posts
   const candidatesRes = await env.DB.prepare(
-    `SELECT p.*, u.handle, u.is_verified,
+    `SELECT p.*, u.handle, u.is_verified, COALESCE(u.algo_status, 0) AS author_algo_status,
             COALESCE(NULLIF(op.display_name, ''), u.name) AS name,
             COALESCE(NULLIF(op.avatar_url, ''), u.avatar_url) AS avatar_url,
             COALESCE(NULLIF(op.bio, ''), u.bio) AS bio,
@@ -1434,20 +1446,25 @@ async function handleGetForYouFeed(request, env, currentUser, limit, offset, see
     sortedRates[i].feedback = n === 1 ? 0.5 : i / (n - 1);
   }
 
-  // Final score = 0.50 * recency + 0.30 * relationship + 0.20 * feedback + seeded variety - seen/exclude rotation
+  // Final score = 0.50 * recency + 0.30 * relationship + 0.20 * feedback + seeded variety + admin algo boost/restrict - seen/exclude rotation
   for (const item of enriched) {
     const baseScore = 0.50 * item.recency + 0.30 * item.relationship + 0.20 * item.feedback;
     const jitter = hashSeedToUnit(seed, item.row.id);
     const seenPenalty = item.row.seen_by_me ? 0.25 : 0;
     const excludePenalty = excludeSet.has(item.row.id) ? 0.75 : 0;
+    const postAlgo = Number(item.row.algo_status || 0);
+    const authorAlgo = Number(item.row.author_algo_status || 0);
+    const algoDelta =
+      (postAlgo === 1 ? 1.5 : postAlgo === -1 ? -2.0 : 0) +
+      (authorAlgo === 1 ? 0.9 : authorAlgo === -1 ? -1.8 : 0);
     item.jitter = jitter;
-    item.score = baseScore + 0.45 * jitter - seenPenalty - excludePenalty;
+    item.score = baseScore + 0.45 * jitter + algoDelta - seenPenalty - excludePenalty;
   }
 
-  // Sort main pool & exploration pool (new, low-impression posts from unknown authors)
+  // Sort main pool & exploration pool (new, low-impression posts from unknown authors, excluding restricted items)
   const mainPool = [...enriched].sort((a, b) => b.score - a.score);
   const explorePool = [...enriched]
-    .filter((item) => item.relationship === 0 && item.ageHours <= 72 && item.impressions < 25)
+    .filter((item) => item.relationship === 0 && item.ageHours <= 72 && item.impressions < 25 && Number(item.row.algo_status || 0) >= 0 && Number(item.row.author_algo_status || 0) >= 0)
     .sort((a, b) => (excludeSet.has(a.row.id) ? 1 : 0) - (excludeSet.has(b.row.id) ? 1 : 0) || (a.row.seen_by_me ? 1 : 0) - (b.row.seen_by_me ? 1 : 0) || b.jitter - a.jitter);
 
   // Build ordered list: 2 exploration slots per 20 posts + avoid consecutive same-author posts
@@ -3157,6 +3174,7 @@ async function handleAdminListPosts(env, q, limit, offset, corsHeaders) {
 
   const posts = (rows.results || []).map((r) => ({
     ...mapPostRows([r])[0],
+    algo_status: Number(r.algo_status || 0),
     pending_reports_count: r.pending_reports_count || 0,
   }));
 
@@ -3270,7 +3288,7 @@ async function handleAdminResolveReport(env, currentUser, reportId, body, corsHe
 async function handleAdminListUsers(env, q, limit, offset, corsHeaders) {
   const likeQ = `%${q}%`;
   const sql = q
-    ? `SELECT u.id, u.handle, u.is_verified, u.followers_count, u.following_count, u.posts_count, u.created_at,
+    ? `SELECT u.id, u.handle, u.is_verified, COALESCE(u.algo_status, 0) AS algo_status, u.followers_count, u.following_count, u.posts_count, u.created_at,
               COALESCE(NULLIF(op.display_name, ''), u.name) AS name,
               COALESCE(NULLIF(op.avatar_url, ''), u.avatar_url) AS avatar_url
        FROM users u
@@ -3278,7 +3296,7 @@ async function handleAdminListUsers(env, q, limit, offset, corsHeaders) {
        WHERE u.handle LIKE ? OR u.name LIKE ? OR op.display_name LIKE ?
        ORDER BY u.is_verified DESC, u.followers_count DESC, u.created_at DESC
        LIMIT ? OFFSET ?`
-    : `SELECT u.id, u.handle, u.is_verified, u.followers_count, u.following_count, u.posts_count, u.created_at,
+    : `SELECT u.id, u.handle, u.is_verified, COALESCE(u.algo_status, 0) AS algo_status, u.followers_count, u.following_count, u.posts_count, u.created_at,
               COALESCE(NULLIF(op.display_name, ''), u.name) AS name,
               COALESCE(NULLIF(op.avatar_url, ''), u.avatar_url) AS avatar_url
        FROM users u
@@ -3299,6 +3317,7 @@ async function handleAdminListUsers(env, q, limit, offset, corsHeaders) {
     following_count: u.following_count || 0,
     posts_count: u.posts_count || 0,
     is_verified: Boolean(u.is_verified),
+    algo_status: Number(u.algo_status || 0),
     created_at: u.created_at,
   }));
 
@@ -3318,6 +3337,31 @@ async function handleAdminVerifyUser(env, handle, body, corsHeaders) {
     .bind(nextVerified, Date.now(), user.id).run();
 
   return json({ status: 'ok', handle: user.handle, is_verified: Boolean(nextVerified) }, 200, corsHeaders);
+}
+
+async function handleAdminSetPostAlgo(env, postId, body, corsHeaders) {
+  const post = await env.DB.prepare(`SELECT id FROM posts WHERE id = ? LIMIT 1`).bind(postId).first();
+  if (!post) return json({ error: 'Post not found' }, 404, corsHeaders);
+
+  const raw = Number(body && body.algo_status);
+  const algoStatus = raw === 1 ? 1 : raw === -1 ? -1 : 0;
+  await env.DB.prepare(`UPDATE posts SET algo_status = ? WHERE id = ?`).bind(algoStatus, postId).run();
+  return json({ status: 'ok', id: postId, algo_status: algoStatus }, 200, corsHeaders);
+}
+
+async function handleAdminSetUserAlgo(env, handle, body, corsHeaders) {
+  const cleanHandle = String(handle || '').replace(/^@+/, '').trim();
+  if (!cleanHandle) return json({ error: 'Missing handle' }, 400, corsHeaders);
+
+  const user = await env.DB.prepare(`SELECT id, handle FROM users WHERE LOWER(handle) = LOWER(?) LIMIT 1`)
+    .bind(cleanHandle).first();
+  if (!user) return json({ error: 'User not found' }, 404, corsHeaders);
+
+  const raw = Number(body && body.algo_status);
+  const algoStatus = raw === 1 ? 1 : raw === -1 ? -1 : 0;
+  await env.DB.prepare(`UPDATE users SET algo_status = ?, updated_at = ? WHERE id = ?`)
+    .bind(algoStatus, Date.now(), user.id).run();
+  return json({ status: 'ok', handle: user.handle, algo_status: algoStatus }, 200, corsHeaders);
 }
 
 // ============================================================================
