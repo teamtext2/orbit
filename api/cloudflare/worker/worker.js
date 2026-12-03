@@ -340,8 +340,6 @@ async function ensureSchema(env) {
         `CREATE INDEX IF NOT EXISTS idx_chat_receiver_delivered ON chat_messages(receiver_id, is_delivered)`
       ).run();
 
-      await backfillChatStreaksOnce(env);
-
       await env.DB.prepare(
         `INSERT INTO app_settings (key, value) VALUES ('schema_version', ?)
          ON CONFLICT(key) DO UPDATE SET value = excluded.value`
@@ -644,7 +642,7 @@ export default {
            FROM notifications n
            JOIN users u ON u.id = n.actor_id
            LEFT JOIN orbit_user_profiles op ON op.user_id = u.id
-           WHERE n.user_id = ?
+           WHERE n.user_id = ? AND n.type != 'message'
            ORDER BY n.created_at DESC LIMIT 10`
         ).bind(currentUser.id).all();
         return json({ notifications: rows.results || [] }, 200, corsHeaders);
@@ -1656,7 +1654,7 @@ async function handleRealtimeSync(env, currentUser, since, postId, tab, corsHead
          FROM notifications n
          JOIN users u ON u.id = n.actor_id
          LEFT JOIN orbit_user_profiles op ON op.user_id = u.id
-         WHERE n.user_id = ? AND n.created_at > ?
+         WHERE n.user_id = ? AND n.type != 'message' AND n.created_at > ?
          ORDER BY n.created_at DESC LIMIT 20`
       ).bind(currentUser.id, safeSince).all()
     );
@@ -2805,7 +2803,7 @@ async function handleToggleFollow(env, currentUser, handle, body, corsHeaders, c
     return json({ following: false }, 200, corsHeaders);
   }
 
-  const notifyMode = body && ['all', 'highlights', 'none'].includes(body.notify_mode) ? body.notify_mode : 'all';
+  const notifyMode = body && ['all', 'highlights', 'none'].includes(body.notify_mode) ? body.notify_mode : 'highlights';
 
   await env.DB.batch([
     env.DB.prepare(`INSERT INTO follows (follower_id, following_id, notify_mode, created_at) VALUES (?, ?, ?, ?)`)
@@ -3894,22 +3892,11 @@ async function handleSendChatMessage(env, currentUser, body, corsHeaders, ctx) {
   const id = crypto.randomUUID();
   const now = Date.now();
   const storedMediaUrls = validatedMediaUrls.length ? JSON.stringify(validatedMediaUrls) : '';
-  const notifPreview = sharedPostId
-    ? (content ? `sent you a post: "${content.slice(0, 80)}"` : 'sent you a post in chat.')
-    : validatedMediaUrls.length && !content
-    ? `sent you ${validatedMediaUrls.length > 1 ? `${validatedMediaUrls.length} photos` : 'a photo'} in chat.`
-    : `sent you a message: "${content.slice(0, 80)}"`;
 
-  await env.DB.batch([
-    env.DB.prepare(
-      `INSERT INTO chat_messages (id, sender_id, receiver_id, content, shared_post_id, media_urls, reply_to_id, reply_to_preview, reply_to_sender, is_read, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`
-    ).bind(id, currentUser.id, partner.id, content, sharedPostId, storedMediaUrls, replyToId, replyToPreview, replyToSender, now),
-    env.DB.prepare(
-      `INSERT INTO notifications (id, user_id, actor_id, type, post_id, message, created_at)
-       VALUES (?, ?, ?, 'message', ?, ?, ?)`
-    ).bind(crypto.randomUUID(), partner.id, currentUser.id, sharedPostId, notifPreview, now),
-  ]);
+  await env.DB.prepare(
+    `INSERT INTO chat_messages (id, sender_id, receiver_id, content, shared_post_id, media_urls, reply_to_id, reply_to_preview, reply_to_sender, is_read, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`
+  ).bind(id, currentUser.id, partner.id, content, sharedPostId, storedMediaUrls, replyToId, replyToPreview, replyToSender, now).run();
 
   if (ctx && typeof ctx.waitUntil === 'function') {
     const callMatch = content.match(/#call\/([a-zA-Z0-9_-]+)/);
@@ -3973,178 +3960,6 @@ function getOrbitDayKeys(nowMs = Date.now()) {
   const todayKey = new Date(nowMs + offsetMs).toISOString().slice(0, 10);
   const yesterdayKey = new Date(nowMs + offsetMs - 86400000).toISOString().slice(0, 10);
   return { todayKey, yesterdayKey };
-}
-
-function getPrevOrbitDayKey(dayKey) {
-  const ts = Date.parse(`${dayKey}T00:00:00Z`);
-  if (!Number.isFinite(ts)) return '';
-  return new Date(ts - 86400000).toISOString().slice(0, 10);
-}
-
-async function backfillChatStreaksOnce(env) {
-  try {
-    const doneRow = await env.DB.prepare(
-      `SELECT value FROM app_settings WHERE key = 'streak_backfill_v4' LIMIT 1`
-    ).first().catch(() => null);
-    if (doneRow && doneRow.value === '1') return;
-
-    const msgRes = await env.DB.prepare(
-      `SELECT sender_id, receiver_id, created_at
-       FROM chat_messages
-       WHERE COALESCE(deleted_at, 0) = 0
-         AND content NOT LIKE '__ORBIT_STREAK_MILESTONE__:%'
-       ORDER BY created_at ASC`
-    ).all();
-    const rows = msgRes.results || [];
-
-    const pairMap = new Map();
-    const offsetMs = 7 * 3600 * 1000;
-    for (const r of rows) {
-      const sId = Number(r.sender_id);
-      const rId = Number(r.receiver_id);
-      if (!sId || !rId || sId === rId) continue;
-      const minId = Math.min(sId, rId);
-      const maxId = Math.max(sId, rId);
-      const key = `${minId}_${maxId}`;
-      const dayKey = new Date(Number(r.created_at || 0) + offsetMs).toISOString().slice(0, 10);
-      let entry = pairMap.get(key);
-      if (!entry) {
-        entry = { minId, maxId, allDays: new Map(), minLastDay: '', maxLastDay: '', lastTs: 0 };
-        pairMap.set(key, entry);
-      }
-      let dayFlags = entry.allDays.get(dayKey);
-      if (!dayFlags) {
-        dayFlags = { min: false, max: false };
-        entry.allDays.set(dayKey, dayFlags);
-      }
-      if (sId === minId) {
-        dayFlags.min = true;
-        if (dayKey > entry.minLastDay) entry.minLastDay = dayKey;
-      } else {
-        dayFlags.max = true;
-        if (dayKey > entry.maxLastDay) entry.maxLastDay = dayKey;
-      }
-      if (Number(r.created_at || 0) > entry.lastTs) entry.lastTs = Number(r.created_at || 0);
-    }
-
-    const { todayKey, yesterdayKey } = getOrbitDayKeys();
-    const nowMs = Date.now();
-    const streakStmts = [];
-    const milestoneTargets = [];
-    const neededUserIds = new Set();
-
-    for (const entry of pairMap.values()) {
-      const sortedDays = Array.from(entry.allDays.keys()).sort();
-      let streakDays = 0;
-      let lastDayKey = '';
-      if (sortedDays.length) {
-        lastDayKey = sortedDays[sortedDays.length - 1];
-        if (lastDayKey === todayKey || lastDayKey === yesterdayKey) {
-          let run = 1;
-          let hasMin = Boolean(entry.allDays.get(lastDayKey)?.min);
-          let hasMax = Boolean(entry.allDays.get(lastDayKey)?.max);
-          let cursor = lastDayKey;
-          for (let i = sortedDays.length - 2; i >= 0; i--) {
-            const expectedPrev = getPrevOrbitDayKey(cursor);
-            if (sortedDays[i] === expectedPrev) {
-              run += 1;
-              cursor = sortedDays[i];
-              const flags = entry.allDays.get(cursor);
-              if (flags?.min) hasMin = true;
-              if (flags?.max) hasMax = true;
-            } else {
-              break;
-            }
-          }
-          // Count streak once both participants have engaged within the consecutive window
-          streakDays = (hasMin && hasMax) ? run : (run >= 1 ? 1 : 0);
-        }
-      }
-
-      const lastMilestoneSent = streakDays >= 1 ? streakDays : 0;
-
-      streakStmts.push(
-        env.DB.prepare(
-          `INSERT INTO chat_streaks (min_user_id, max_user_id, streak_days, last_day_key, min_last_day, max_last_day, last_milestone_sent, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-           ON CONFLICT(min_user_id, max_user_id) DO UPDATE SET
-             streak_days = MAX(chat_streaks.streak_days, excluded.streak_days),
-             last_day_key = CASE WHEN excluded.last_day_key > chat_streaks.last_day_key THEN excluded.last_day_key ELSE chat_streaks.last_day_key END,
-             min_last_day = CASE WHEN excluded.min_last_day > chat_streaks.min_last_day THEN excluded.min_last_day ELSE chat_streaks.min_last_day END,
-             max_last_day = CASE WHEN excluded.max_last_day > chat_streaks.max_last_day THEN excluded.max_last_day ELSE chat_streaks.max_last_day END,
-             last_milestone_sent = MAX(chat_streaks.last_milestone_sent, excluded.last_milestone_sent),
-             updated_at = excluded.updated_at`
-        ).bind(entry.minId, entry.maxId, streakDays, lastDayKey, entry.minLastDay, entry.maxLastDay, lastMilestoneSent, nowMs)
-      );
-
-      if (lastMilestoneSent >= 1) {
-        neededUserIds.add(entry.minId);
-        neededUserIds.add(entry.maxId);
-        milestoneTargets.push({ minId: entry.minId, maxId: entry.maxId, milestoneDays: lastMilestoneSent, ts: entry.lastTs || nowMs });
-      }
-    }
-
-    for (let i = 0; i < streakStmts.length; i += 45) {
-      await env.DB.batch(streakStmts.slice(i, i + 45));
-    }
-
-    if (milestoneTargets.length && neededUserIds.size) {
-      const idsArr = Array.from(neededUserIds);
-      const userMap = new Map();
-      for (let i = 0; i < idsArr.length; i += 45) {
-        const chunk = idsArr.slice(i, i + 45);
-        const ph = chunk.map(() => '?').join(',');
-        const uRes = await env.DB.prepare(
-          `SELECT u.id, u.handle,
-                  COALESCE(NULLIF(op.display_name, ''), u.name) AS name,
-                  COALESCE(NULLIF(op.avatar_url, ''), u.avatar_url) AS avatar_url
-           FROM users u
-           LEFT JOIN orbit_user_profiles op ON op.user_id = u.id
-           WHERE u.id IN (${ph})`
-        ).bind(...chunk).all();
-        for (const u of uRes.results || []) userMap.set(u.id, u);
-      }
-
-      const cardStmts = [];
-      for (const m of milestoneTargets) {
-        const existingCard = await env.DB.prepare(
-          `SELECT 1 FROM chat_messages
-           WHERE ((sender_id = ? AND receiver_id = ?) OR (sender_id = ? AND receiver_id = ?))
-             AND content LIKE ?
-           LIMIT 1`
-        ).bind(m.minId, m.maxId, m.maxId, m.minId, `__ORBIT_STREAK_MILESTONE__:{"days":${m.milestoneDays},%`).first().catch(() => null);
-        if (existingCard) continue;
-
-        const u1 = userMap.get(m.minId);
-        const u2 = userMap.get(m.maxId);
-        if (!u1 || !u2) continue;
-        const payload = {
-          days: m.milestoneDays,
-          handles: [u1.handle, u2.handle],
-          names: [u1.name || u1.handle, u2.name || u2.handle],
-          avatars: [u1.avatar_url || DEFAULT_AVATAR_URL, u2.avatar_url || DEFAULT_AVATAR_URL],
-          ts: m.ts,
-        };
-        const content = `__ORBIT_STREAK_MILESTONE__:${JSON.stringify(payload)}`;
-        cardStmts.push(
-          env.DB.prepare(
-            `INSERT INTO chat_messages (id, sender_id, receiver_id, content, shared_post_id, media_urls, is_read, created_at)
-             VALUES (?, ?, ?, ?, '', '', 1, ?)`
-          ).bind(crypto.randomUUID(), m.minId, m.maxId, content, m.ts + 1)
-        );
-      }
-      for (let i = 0; i < cardStmts.length; i += 45) {
-        await env.DB.batch(cardStmts.slice(i, i + 45));
-      }
-    }
-
-    await env.DB.prepare(
-      `INSERT INTO app_settings (key, value) VALUES ('streak_backfill_v4', '1')
-       ON CONFLICT(key) DO UPDATE SET value = excluded.value`
-    ).run();
-  } catch {
-    // Allow retry if transient error occurred before marking completed
-  }
 }
 
 function isChatStreakMilestone(days) {

@@ -1354,7 +1354,7 @@
         state.profileUser = data.user;
         if (data.is_following) {
           state.followingHandles.add(data.user.handle);
-          state.followNotifyModes[data.user.handle] = data.follow_notify_mode || 'all';
+          state.followNotifyModes[data.user.handle] = data.follow_notify_mode || 'highlights';
         } else if (state.user && data.user.handle !== state.user.handle) {
           state.followingHandles.delete(data.user.handle);
         }
@@ -4444,7 +4444,7 @@
       ? state.posts.filter((p) => p.reposted_by_me)
       : [];
     const isFollowing = state.followingHandles.has(targetHandle);
-    const notifyMode = state.followNotifyModes[targetHandle] || 'all';
+    const notifyMode = state.followNotifyModes[targetHandle] || 'highlights';
     const notifyBtnMeta =
       notifyMode === 'none'
         ? { icon: ICONS.bellOff, label: 'Muted', cls: 'is-none' }
