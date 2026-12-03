@@ -4896,7 +4896,13 @@ body.is-call-view .floating-compose-fab {
   resize: none;
   outline: none;
   overflow-y: auto;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
   transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.chat-composer-bar textarea::-webkit-scrollbar {
+  display: none;
 }
 
 .chat-composer-bar textarea:focus {

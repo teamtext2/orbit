@@ -81,6 +81,7 @@
     followingList: [],
     followLoading: false,
     chatThreads: [],
+    chatListTab: 'inbox',
     chatActiveHandle: null,
     chatActivePartner: null,
     chatMessages: [],
@@ -2980,6 +2981,39 @@
     }
   }
 
+  async function toggleChatThreadPref(handle, action) {
+    if (!handle || !requireAuth()) return;
+    try {
+      const res = await apiFetch(`/api/chat/threads/${encodeURIComponent(handle)}/${action}`, {
+        method: 'POST',
+        silent: true,
+      });
+      state.chatThreads = state.chatThreads
+        .map((t) =>
+          t.user && t.user.handle.toLowerCase() === handle.toLowerCase()
+            ? { ...t, is_pinned: Boolean(res.is_pinned), is_archived: Boolean(res.is_archived) }
+            : t
+        )
+        .sort(
+          (a, b) =>
+            (b.is_pinned ? 1 : 0) - (a.is_pinned ? 1 : 0) ||
+            Number(b.last_message?.created_at || 0) - Number(a.last_message?.created_at || 0)
+        );
+      state.chatUnreadCount = state.chatThreads
+        .filter((t) => !t.is_archived)
+        .reduce((sum, t) => sum + (t.unread_count || 0), 0);
+      updateChatBadges();
+      if (state.view === 'chat' && !state.chatActiveHandle) renderChatView();
+      if (action === 'pin') {
+        showToast(res.is_pinned ? 'Đã ghim đoạn chat.' : 'Đã bỏ ghim đoạn chat.');
+      } else if (action === 'archive') {
+        showToast(res.is_archived ? 'Đã chuyển vào Lưu trữ.' : 'Đã bỏ lưu trữ đoạn chat.');
+      }
+    } catch (err) {
+      showToast(err.message || 'Không thể cập nhật đoạn chat.');
+    }
+  }
+
   function getChatMessagePreview(m) {
     if (!m || m.is_deleted) return 'Tin nhắn đã bị xóa';
     if (m.content) return String(m.content).replace(/\s+/g, ' ').trim().slice(0, 120);
@@ -3739,11 +3773,17 @@
 
     // Inbox / Thread List + Search people
     const q = (state.chatUserSearchQuery || '').trim();
-    const threads = state.chatThreads || [];
-    const threadHandles = new Set(threads.map((t) => t.user.handle.toLowerCase()));
-    const suggestions = (state.chatPickerUsers || [])
-      .filter((u) => (q ? true : !threadHandles.has(u.handle.toLowerCase())))
-      .slice(0, q ? 6 : 5);
+    const allThreads = state.chatThreads || [];
+    const archivedThreads = allThreads.filter((t) => Boolean(t.is_archived));
+    const inboxThreads = allThreads.filter((t) => !t.is_archived);
+    const isArchivedTab = state.chatListTab === 'archived';
+    const threads = isArchivedTab ? archivedThreads : inboxThreads;
+    const threadHandles = new Set(allThreads.map((t) => t.user.handle.toLowerCase()));
+    const suggestions = !isArchivedTab
+      ? (state.chatPickerUsers || [])
+          .filter((u) => (q ? true : !threadHandles.has(u.handle.toLowerCase())))
+          .slice(0, q ? 6 : 5)
+      : [];
 
     el.innerHTML = `
       <header class="view-topbar">
@@ -3754,9 +3794,17 @@
       <div class="chat-search-bar">
         <input type="search" id="chatUserSearchInput" value="${escapeHtml(q)}" placeholder="Search people to message..." autocomplete="off" />
       </div>
+      ${
+        !q
+          ? `<div class="feed-tabs">
+              <button type="button" class="tab-btn ${!isArchivedTab ? 'is-active' : ''}" data-chat-list-tab="inbox">Tin nhắn</button>
+              <button type="button" class="tab-btn ${isArchivedTab ? 'is-active' : ''}" data-chat-list-tab="archived">Lưu trữ${archivedThreads.length ? ` (${archivedThreads.length})` : ''}</button>
+            </div>`
+          : ''
+      }
       <div class="chat-thread-list">
         ${
-          !q && state.chatLoading && !threads.length
+          !q && state.chatLoading && !allThreads.length
             ? `<div class="empty-state"><p>Loading conversations...</p></div>`
             : !q && threads.length
             ? threads
@@ -3772,7 +3820,7 @@
                     ${renderAvatar(t.user, 'avatar-md')}
                     <div class="chat-thread-meta">
                       <div class="chat-thread-top">
-                        <span class="chat-thread-name">${escapeHtml(t.user.name || t.user.handle)}${renderVerifiedBadge(t.user)}</span>
+                        <span class="chat-thread-name">${escapeHtml(t.user.name || t.user.handle)}${renderVerifiedBadge(t.user)}${t.is_pinned ? ' <span title="Đã ghim" style="font-size:12px;">📌</span>' : ''}</span>
                         <span class="chat-thread-time">${lm.created_at ? formatRelativeTime(lm.created_at) : ''}</span>
                       </div>
                       <div class="chat-thread-bottom">
@@ -3784,7 +3832,9 @@
                 })
                 .join('')
             : !q
-            ? `<div class="empty-state"><h3>No messages yet</h3><p>Pick someone below or tap Share → Send in Chat on any post.</p></div>`
+            ? isArchivedTab
+              ? `<div class="empty-state"><h3>Chưa có đoạn chat lưu trữ</h3><p>Ấn giữ vào một đoạn chat để chuyển vào Lưu trữ.</p></div>`
+              : `<div class="empty-state"><h3>No messages yet</h3><p>Pick someone below or tap Share → Send in Chat on any post.</p></div>`
             : ''
         }
         ${
@@ -3840,32 +3890,80 @@
       };
     }
 
-    // Long-press or right-click a conversation on the main chat list to delete it
+    el.querySelectorAll('[data-chat-list-tab]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const nextTab = btn.getAttribute('data-chat-list-tab') === 'archived' ? 'archived' : 'inbox';
+        if (state.chatListTab === nextTab) return;
+        state.chatListTab = nextTab;
+        renderChatView();
+      });
+    });
+
+    // Long-press or right-click a conversation on the main chat list to pin, archive, or delete (D1 + R2)
     const threadItems = el.querySelectorAll('.chat-thread-item[data-chat-thread-handle]');
-    const openThreadDeleteSheet = (handle, displayName) => {
-      document.getElementById('orbitChatActionBackdrop')?.remove();
+    const openThreadContextMenu = (handle, displayName, anchorPos = null) => {
+      closeChatMessageMenu();
+      const threadObj = (state.chatThreads || []).find(
+        (t) => t.user && t.user.handle.toLowerCase() === String(handle).toLowerCase()
+      );
+      const isPinned = Boolean(threadObj && threadObj.is_pinned);
+      const isArchived = Boolean(threadObj && threadObj.is_archived);
+
       const backdrop = document.createElement('div');
-      backdrop.id = 'orbitChatActionBackdrop';
-      backdrop.className = 'chat-action-backdrop';
+      backdrop.id = 'orbitChatMsgPopupBackdrop';
+      backdrop.className = 'chat-msg-popup-backdrop';
       backdrop.innerHTML = `
-        <div class="chat-action-sheet" role="dialog" aria-label="Tùy chọn đoạn chat">
-          <div style="padding:8px 12px 6px; font-size:13px; font-weight:700; color:var(--text-muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
-            ${escapeHtml(displayName || `@${handle}`)}
+        <div class="chat-msg-context-popup" role="dialog" aria-label="Tùy chọn đoạn chat">
+          <div class="chat-msg-context-card">
+            <div style="padding:7px 10px 6px; font-size:12.5px; font-weight:700; color:var(--text-muted); border-bottom:1px solid var(--border); margin-bottom:4px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
+              ${escapeHtml(displayName || `@${handle}`)}
+            </div>
+            <button type="button" data-thread-sheet-pin>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>
+              <span>${isPinned ? 'Bỏ ghim đoạn chat' : 'Ghim đoạn chat'}</span>
+            </button>
+            <button type="button" data-thread-sheet-archive>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="21 8 21 21 3 21 3 8"/><rect x="1" y="3" width="22" height="5"/><line x1="10" y1="12" x2="14" y2="12"/></svg>
+              <span>${isArchived ? 'Bỏ lưu trữ' : 'Lưu trữ'}</span>
+            </button>
+            <button type="button" class="danger" data-thread-sheet-delete>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
+              <span>Xóa đoạn chat</span>
+            </button>
           </div>
-          <button type="button" class="danger" data-thread-sheet-delete>
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
-            <span>Xóa đoạn chat</span>
-          </button>
         </div>
       `;
+      document.body.appendChild(backdrop);
+
+      const popup = backdrop.querySelector('.chat-msg-context-popup');
+      if (popup) {
+        const popW = popup.offsetWidth || 232;
+        const popH = popup.offsetHeight || 175;
+        const ax = anchorPos && Number.isFinite(anchorPos.x) ? anchorPos.x : window.innerWidth / 2;
+        const ay = anchorPos && Number.isFinite(anchorPos.y) ? anchorPos.y : window.innerHeight / 2;
+        const left = Math.max(10, Math.min(window.innerWidth - popW - 10, ax - popW / 2));
+        const openAbove = ay + popH + 14 > window.innerHeight && ay - popH - 14 >= 12;
+        const top = openAbove ? ay - popH - 10 : Math.max(12, Math.min(window.innerHeight - popH - 12, ay + 10));
+        popup.style.left = `${Math.round(left)}px`;
+        popup.style.top = `${Math.round(top)}px`;
+        popup.style.transformOrigin = `center ${openAbove ? 'bottom' : 'top'}`;
+      }
+
       backdrop.addEventListener('click', (ev) => {
-        if (ev.target === backdrop) backdrop.remove();
+        if (ev.target === backdrop) closeChatMessageMenu();
+      });
+      backdrop.querySelector('[data-thread-sheet-pin]')?.addEventListener('click', () => {
+        closeChatMessageMenu();
+        toggleChatThreadPref(handle, 'pin');
+      });
+      backdrop.querySelector('[data-thread-sheet-archive]')?.addEventListener('click', () => {
+        closeChatMessageMenu();
+        toggleChatThreadPref(handle, 'archive');
       });
       backdrop.querySelector('[data-thread-sheet-delete]')?.addEventListener('click', () => {
-        backdrop.remove();
+        closeChatMessageMenu();
         deleteChatThread(handle);
       });
-      document.body.appendChild(backdrop);
     };
 
     threadItems.forEach((item) => {
@@ -3875,12 +3973,14 @@
       let held = false;
       item.addEventListener('pointerdown', (ev) => {
         if (ev.button !== 0 && ev.pointerType === 'mouse') return;
+        const px = ev.clientX;
+        const py = ev.clientY;
         held = false;
         clearTimeout(holdTimer);
         holdTimer = setTimeout(() => {
           held = true;
-          openThreadDeleteSheet(handle, displayName);
-        }, 480);
+          openThreadContextMenu(handle, displayName, { x: px, y: py });
+        }, 460);
       });
       const cancelHold = () => clearTimeout(holdTimer);
       item.addEventListener('pointerup', cancelHold);
@@ -3895,7 +3995,7 @@
       }, true);
       item.addEventListener('contextmenu', (ev) => {
         ev.preventDefault();
-        openThreadDeleteSheet(handle, displayName);
+        openThreadContextMenu(handle, displayName, { x: ev.clientX, y: ev.clientY });
       });
     });
   }

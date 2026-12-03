@@ -12,7 +12,7 @@
 import { handleCallSignalRoute } from './call.js';
 
 let schemaReadyPromise = null;
-const SCHEMA_VERSION = '20261203-algo-v9';
+const SCHEMA_VERSION = '20261203-chat-prefs-v10';
 const DEFAULT_AVATAR_URL = 'https://orbit.spac2.com/media/default-avatar.svg';
 
 async function ensureSchema(env) {
@@ -272,6 +272,18 @@ async function ensureSchema(env) {
           created_at INTEGER NOT NULL
         )`,
         `CREATE INDEX IF NOT EXISTS idx_call_signals_room ON call_signals(room_id, created_at ASC)`,
+
+        // 18. Per-user Chat Thread Preferences (Pin & Archive)
+        `CREATE TABLE IF NOT EXISTS chat_thread_prefs (
+          user_id INTEGER NOT NULL,
+          partner_id INTEGER NOT NULL,
+          is_pinned INTEGER NOT NULL DEFAULT 0,
+          is_archived INTEGER NOT NULL DEFAULT 0,
+          updated_at INTEGER NOT NULL,
+          PRIMARY KEY (user_id, partner_id),
+          FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+          FOREIGN KEY (partner_id) REFERENCES users(id) ON DELETE CASCADE
+        )`,
       ];
 
       await env.DB.batch(statements.map((sql) => env.DB.prepare(sql)));
@@ -496,6 +508,17 @@ export default {
       if (url.pathname === '/api/chat/threads' && request.method === 'GET') {
         if (!currentUser) return json({ error: 'Unauthorized' }, 401, corsHeaders);
         return await handleGetChatThreads(env, currentUser, corsHeaders, ctx);
+      }
+      const chatThreadActionMatch = url.pathname.match(/^\/api\/chat\/threads\/([^/]+)\/(pin|archive)$/);
+      if (chatThreadActionMatch && request.method === 'POST') {
+        if (!currentUser) return json({ error: 'Unauthorized' }, 401, corsHeaders);
+        return await handleToggleChatThreadPref(
+          env,
+          currentUser,
+          decodeURIComponent(chatThreadActionMatch[1]),
+          chatThreadActionMatch[2],
+          corsHeaders
+        );
       }
       const chatThreadMatch = url.pathname.match(/^\/api\/chat\/threads\/([^/]+)$/);
       if (chatThreadMatch && request.method === 'DELETE') {
@@ -3553,21 +3576,34 @@ async function handleGetChatThreads(env, currentUser, corsHeaders, ctx) {
   }
 
   const placeholders = partnerIds.map(() => '?').join(',');
-  const usersRes = await env.DB.prepare(
-    `SELECT u.id, u.handle, u.is_verified,
-            COALESCE(NULLIF(op.display_name, ''), u.name) AS name,
-            COALESCE(NULLIF(op.avatar_url, ''), u.avatar_url) AS avatar_url
-     FROM users u
-     LEFT JOIN orbit_user_profiles op ON op.user_id = u.id
-     WHERE u.id IN (${placeholders})
-       AND u.id NOT IN (SELECT blocked_id FROM blocks WHERE blocker_id = ?)`
-  ).bind(...partnerIds, currentUser.id).all();
+  const [usersRes, prefsRes] = await Promise.all([
+    env.DB.prepare(
+      `SELECT u.id, u.handle, u.is_verified,
+              COALESCE(NULLIF(op.display_name, ''), u.name) AS name,
+              COALESCE(NULLIF(op.avatar_url, ''), u.avatar_url) AS avatar_url
+       FROM users u
+       LEFT JOIN orbit_user_profiles op ON op.user_id = u.id
+       WHERE u.id IN (${placeholders})
+         AND u.id NOT IN (SELECT blocked_id FROM blocks WHERE blocker_id = ?)`
+    ).bind(...partnerIds, currentUser.id).all(),
+    env.DB.prepare(
+      `SELECT partner_id, is_pinned, is_archived FROM chat_thread_prefs WHERE user_id = ?`
+    ).bind(currentUser.id).all().catch(() => ({ results: [] })),
+  ]);
 
+  const prefMap = new Map((prefsRes.results || []).map((p) => [p.partner_id, p]));
   const userById = new Map((usersRes.results || []).map((u) => [u.id, u]));
   const threads = [];
+  let inboxUnread = 0;
+  let archivedCount = 0;
   for (const [pid, meta] of partnerMap.entries()) {
     const u = userById.get(pid);
     if (!u) continue;
+    const pref = prefMap.get(pid);
+    const isPinned = Boolean(pref && pref.is_pinned);
+    const isArchived = Boolean(pref && pref.is_archived);
+    if (isArchived) archivedCount += 1;
+    else inboxUnread += meta.unread_count;
     threads.push({
       user: {
         handle: u.handle,
@@ -3577,10 +3613,18 @@ async function handleGetChatThreads(env, currentUser, corsHeaders, ctx) {
       },
       last_message: meta.last_message,
       unread_count: meta.unread_count,
+      is_pinned: isPinned,
+      is_archived: isArchived,
     });
   }
 
-  return json({ threads, total_unread: totalUnread }, 200, corsHeaders);
+  threads.sort(
+    (a, b) =>
+      (b.is_pinned ? 1 : 0) - (a.is_pinned ? 1 : 0) ||
+      Number(b.last_message?.created_at || 0) - Number(a.last_message?.created_at || 0)
+  );
+
+  return json({ threads, total_unread: inboxUnread, archived_count: archivedCount }, 200, corsHeaders);
 }
 
 async function handleGetChatUsers(env, currentUser, q, corsHeaders) {
@@ -3948,6 +3992,48 @@ async function handleDeleteChatMessage(env, currentUser, messageId, corsHeaders)
   return json({ deleted: true, soft_deleted: true, id: messageId }, 200, corsHeaders);
 }
 
+async function handleToggleChatThreadPref(env, currentUser, targetHandle, action, corsHeaders) {
+  const cleanHandle = String(targetHandle || '').replace(/^@+/, '').trim();
+  if (!cleanHandle) return json({ error: 'Missing user handle' }, 400, corsHeaders);
+
+  const partner = await env.DB.prepare(
+    `SELECT id, handle FROM users WHERE LOWER(handle) = LOWER(?) LIMIT 1`
+  ).bind(cleanHandle).first();
+  if (!partner) return json({ error: 'User not found' }, 404, corsHeaders);
+
+  const existing = await env.DB.prepare(
+    `SELECT is_pinned, is_archived FROM chat_thread_prefs WHERE user_id = ? AND partner_id = ? LIMIT 1`
+  ).bind(currentUser.id, partner.id).first();
+
+  let nextPinned = existing ? Number(existing.is_pinned || 0) : 0;
+  let nextArchived = existing ? Number(existing.is_archived || 0) : 0;
+  if (action === 'pin') {
+    nextPinned = nextPinned ? 0 : 1;
+  } else if (action === 'archive') {
+    nextArchived = nextArchived ? 0 : 1;
+    if (nextArchived) nextPinned = 0;
+  }
+
+  await env.DB.prepare(
+    `INSERT INTO chat_thread_prefs (user_id, partner_id, is_pinned, is_archived, updated_at)
+     VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT(user_id, partner_id) DO UPDATE SET
+       is_pinned = excluded.is_pinned,
+       is_archived = excluded.is_archived,
+       updated_at = excluded.updated_at`
+  ).bind(currentUser.id, partner.id, nextPinned, nextArchived, Date.now()).run();
+
+  return json(
+    {
+      handle: partner.handle,
+      is_pinned: Boolean(nextPinned),
+      is_archived: Boolean(nextArchived),
+    },
+    200,
+    corsHeaders
+  );
+}
+
 async function handleDeleteChatThread(env, currentUser, targetHandle, corsHeaders) {
   const cleanHandle = String(targetHandle || '').replace(/^@+/, '').trim();
   if (!cleanHandle) return json({ error: 'Missing user handle' }, 400, corsHeaders);
@@ -3963,31 +4049,43 @@ async function handleDeleteChatThread(env, currentUser, targetHandle, corsHeader
        AND media_urls != ''`
   ).bind(currentUser.id, partner.id, partner.id, currentUser.id).all();
 
-  const keys = [];
+  const keys = new Set();
   for (const r of mediaRows.results || []) {
     for (const u of parseMediaUrls(r.media_urls)) {
       if (u.startsWith('/api/chat/media/')) {
         const k = u.slice('/api/chat/media/'.length);
-        if (k.startsWith('chat-encrypted/')) keys.push(k);
+        if (k.startsWith('chat-encrypted/')) keys.add(k);
       }
     }
   }
 
-  await env.DB.prepare(
-    `DELETE FROM chat_messages
-     WHERE (sender_id = ? AND receiver_id = ?) OR (sender_id = ? AND receiver_id = ?)`
-  ).bind(currentUser.id, partner.id, partner.id, currentUser.id).run();
+  await env.DB.batch([
+    env.DB.prepare(
+      `DELETE FROM chat_messages
+       WHERE (sender_id = ? AND receiver_id = ?) OR (sender_id = ? AND receiver_id = ?)`
+    ).bind(currentUser.id, partner.id, partner.id, currentUser.id),
+    env.DB.prepare(
+      `DELETE FROM chat_thread_prefs
+       WHERE (user_id = ? AND partner_id = ?) OR (user_id = ? AND partner_id = ?)`
+    ).bind(currentUser.id, partner.id, partner.id, currentUser.id),
+  ]);
 
   if (env.MEDIA_BUCKET) {
-    if (keys.length) {
-      await Promise.allSettled(keys.map((k) => env.MEDIA_BUCKET.delete(k)));
+    if (keys.size) {
+      await Promise.allSettled(Array.from(keys).map((k) => env.MEDIA_BUCKET.delete(k)));
     }
     const minId = Math.min(currentUser.id, partner.id);
     const maxId = Math.max(currentUser.id, partner.id);
+    const prefix = `chat-encrypted/${minId}_${maxId}/`;
     try {
-      const listed = await env.MEDIA_BUCKET.list({ prefix: `chat-encrypted/${minId}_${maxId}/`, limit: 500 });
-      if (listed && listed.objects && listed.objects.length) {
-        await Promise.allSettled(listed.objects.map((o) => env.MEDIA_BUCKET.delete(o.key)));
+      let cursor = undefined;
+      for (let page = 0; page < 20; page++) {
+        const listed = await env.MEDIA_BUCKET.list({ prefix, limit: 500, cursor });
+        if (listed && listed.objects && listed.objects.length) {
+          await Promise.allSettled(listed.objects.map((o) => env.MEDIA_BUCKET.delete(o.key)));
+        }
+        if (!listed || !listed.truncated || !listed.cursor) break;
+        cursor = listed.cursor;
       }
     } catch {
       // Ignore R2 list errors
