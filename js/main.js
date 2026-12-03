@@ -3033,32 +3033,46 @@
 
   function getChatStreakTier(days) {
     const d = Number(days || 0);
-    if (d >= 50) return { level: 5, cls: 'tier-5', icon: '👑', c1: '#f59e0b', c2: '#ec4899', c3: '#8b5cf6' };
-    if (d >= 20) return { level: 4, cls: 'tier-4', icon: '💎', c1: '#10b981', c2: '#06b6d4', c3: '#3b82f6' };
-    if (d >= 10) return { level: 3, cls: 'tier-3', icon: '⚡', c1: '#7c3aed', c2: '#3b82f6', c3: '#06b6d4' };
-    if (d >= 5) return { level: 2, cls: 'tier-2', icon: '✨', c1: '#ff4d6d', c2: '#fc8424', c3: '#ffbe0b' };
-    return { level: 1, cls: 'tier-1', icon: '🔥', c1: '#fc8424', c2: '#ff5e3a', c3: '#ffb347' };
+    if (d >= 50) return { level: 5, cls: 'tier-5', c1: '#f59e0b', c2: '#ec4899', c3: '#8b5cf6' };
+    if (d >= 20) return { level: 4, cls: 'tier-4', c1: '#10b981', c2: '#06b6d4', c3: '#3b82f6' };
+    if (d >= 10) return { level: 3, cls: 'tier-3', c1: '#8b5cf6', c2: '#3b82f6', c3: '#38bdf8' };
+    if (d >= 5) return { level: 2, cls: 'tier-2', c1: '#fb7185', c2: '#fc8424', c3: '#fbbf24' };
+    return { level: 1, cls: 'tier-1', c1: '#fc8424', c2: '#fb923c', c3: '#fdba74' };
+  }
+
+  function getStreakFlameSvg(tier, size = 12) {
+    const gid = `orbitFlameG${tier.level}`;
+    return `<svg viewBox="0 0 24 24" width="${size}" height="${size}" aria-hidden="true" style="display:block;flex-shrink:0;">
+      <defs>
+        <linearGradient id="${gid}" x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stop-color="${tier.c1}" stop-opacity="0.92"/>
+          <stop offset="100%" stop-color="${tier.c2}" stop-opacity="0.82"/>
+        </linearGradient>
+      </defs>
+      <path d="M12.6 2.6c.4 2.7-1.1 4.6-2.8 6.2-1.6 1.5-3.2 3.1-3.2 5.6 0 3.2 2.4 5.8 5.4 5.8s5.4-2.5 5.4-5.7c0-2.5-1.3-4.6-2.8-6.2-.2 1.4-.9 2.3-1.8 2.8.5-2.6.6-5.4-.2-8.5Z" fill="url(#${gid})"/>
+      <path d="M12 11.8c-1.4 1.2-2.2 2.4-2.2 3.8 0 1.4 1 2.5 2.2 2.5s2.2-1.1 2.2-2.5c0-1.3-.7-2.4-2.2-3.8Z" fill="#ffffff" fill-opacity="0.58"/>
+    </svg>`;
   }
 
   function renderStreakAvatar(user, streak, sizeClass = 'avatar-md') {
     const days = Number(streak?.days || 0);
-    if (days < 2) return renderAvatar(user, sizeClass);
+    if (days < 1) return renderAvatar(user, sizeClass);
     const tier = getChatStreakTier(days);
     return `
       <div class="streak-ring-wrap ${tier.cls}" title="Chuỗi ${days} ngày nhắn tin liên tiếp">
         ${renderAvatar(user, sizeClass)}
-        <span class="streak-ring-icon" aria-hidden="true">${tier.icon}</span>
+        <span class="streak-ring-icon" aria-hidden="true">${getStreakFlameSvg(tier, 11)}</span>
       </div>
     `;
   }
 
   function renderStreakBadge(streak, clickable = false) {
     const days = Number(streak?.days || 0);
-    if (days < 2) return '';
+    if (days < 1) return '';
     const tier = getChatStreakTier(days);
     const tag = clickable ? 'button type="button" id="chatHeaderStreakBtn"' : 'span';
     const closeTag = clickable ? '</button>' : '</span>';
-    return `<${tag} class="streak-pill ${tier.cls}" title="Chuỗi ${days} ngày liên tiếp">${tier.icon} ${days}${closeTag}`;
+    return `<${tag} class="streak-pill ${tier.cls}" title="Chuỗi ${days} ngày liên tiếp">${getStreakFlameSvg(tier, 12)}<span>${days}</span>${closeTag}`;
   }
 
   function parseStreakMilestoneMessage(m) {
@@ -3098,54 +3112,87 @@
     canvas.height = 1080;
     const ctx = canvas.getContext('2d');
 
+    // Bright pearl-white background with soft ambient light orbs
     const bgGrad = ctx.createLinearGradient(0, 0, 1080, 1080);
-    bgGrad.addColorStop(0, '#0f131d');
-    bgGrad.addColorStop(0.55, '#191f30');
-    bgGrad.addColorStop(1, '#101420');
+    bgGrad.addColorStop(0, '#ffffff');
+    bgGrad.addColorStop(0.5, '#f6f8fc');
+    bgGrad.addColorStop(1, '#fff8f2');
     ctx.fillStyle = bgGrad;
     ctx.fillRect(0, 0, 1080, 1080);
 
-    const glow = ctx.createRadialGradient(540, 380, 40, 540, 380, 500);
-    glow.addColorStop(0, `${tier.c1}66`);
-    glow.addColorStop(0.5, `${tier.c2}28`);
-    glow.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = glow;
-    ctx.fillRect(0, 0, 1080, 1080);
+    const drawOrb = (ox, oy, rad, hex, alpha) => {
+      const g = ctx.createRadialGradient(ox, oy, 20, ox, oy, rad);
+      g.addColorStop(0, `${hex}${Math.round(alpha * 255).toString(16).padStart(2, '0')}`);
+      g.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, 1080, 1080);
+    };
+    drawOrb(220, 220, 460, tier.c1, 0.24);
+    drawOrb(860, 280, 420, tier.c2, 0.20);
+    drawOrb(540, 860, 480, tier.c3, 0.18);
 
-    // Subtle decorative sparkles
-    ctx.fillStyle = 'rgba(255,255,255,0.16)';
-    for (let i = 0; i < 24; i++) {
-      const rx = ((i * 197 + days * 31) % 960) + 60;
-      const ry = ((i * 263 + days * 17) % 920) + 80;
-      const rr = (i % 3) + 2;
-      ctx.beginPath();
-      ctx.arc(rx, ry, rr, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    // Header pill
-    ctx.fillStyle = 'rgba(255,255,255,0.1)';
+    // Subtle frosted glassmorphism main card
+    ctx.save();
+    ctx.shadowColor = 'rgba(15, 23, 42, 0.08)';
+    ctx.shadowBlur = 56;
+    ctx.shadowOffsetY = 20;
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.76)';
     ctx.beginPath();
-    ctx.roundRect(330, 88, 420, 58, 29);
+    ctx.roundRect(84, 84, 912, 912, 64);
     ctx.fill();
-    ctx.fillStyle = '#ffffff';
-    ctx.font = '700 28px Inter, system-ui, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText('SPAC2 ORBIT · STREAK', 540, 127);
+    ctx.restore();
 
-    // Dual avatars with glowing ring
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.96)';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.roundRect(84, 84, 912, 912, 64);
+    ctx.stroke();
+
+    // Inner glass specular highlight
+    const sheen = ctx.createLinearGradient(84, 84, 996, 520);
+    sheen.addColorStop(0, 'rgba(255, 255, 255, 0.65)');
+    sheen.addColorStop(1, 'rgba(255, 255, 255, 0)');
+    ctx.fillStyle = sheen;
+    ctx.beginPath();
+    ctx.roundRect(84, 84, 912, 460, [64, 64, 0, 0]);
+    ctx.fill();
+
+    // Soft glass pill header
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+    ctx.strokeStyle = 'rgba(15, 20, 25, 0.06)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(350, 146, 380, 52, 26);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#475569';
+    ctx.font = '700 22px Inter, system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('SPAC2 ORBIT · STREAK', 540, 180);
+
+    // Dual avatars with soft glowing ring & white halo
     const [img1, img2] = await Promise.all([
       loadCanvasImageSafe(sanitizeSafeUrl(avatars[0], { allowDataImage: true })),
       loadCanvasImageSafe(sanitizeSafeUrl(avatars[1], { allowDataImage: true })),
     ]);
     const drawAvatarCircle = (img, cx, cy, r, fallbackLabel) => {
+      ctx.save();
+      ctx.shadowColor = `${tier.c1}44`;
+      ctx.shadowBlur = 28;
       const ringGrad = ctx.createLinearGradient(cx - r, cy - r, cx + r, cy + r);
       ringGrad.addColorStop(0, tier.c1);
       ringGrad.addColorStop(0.5, tier.c2);
       ringGrad.addColorStop(1, tier.c3);
       ctx.fillStyle = ringGrad;
       ctx.beginPath();
-      ctx.arc(cx, cy, r + 10, 0, Math.PI * 2);
+      ctx.arc(cx, cy, r + 9, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(cx, cy, r + 4, 0, Math.PI * 2);
       ctx.fill();
 
       ctx.save();
@@ -3155,43 +3202,76 @@
       if (img) {
         ctx.drawImage(img, cx - r, cy - r, r * 2, r * 2);
       } else {
-        ctx.fillStyle = '#252d42';
+        ctx.fillStyle = '#f1f5f9';
         ctx.fillRect(cx - r, cy - r, r * 2, r * 2);
-        ctx.fillStyle = '#ffffff';
-        ctx.font = '800 68px Inter, system-ui, sans-serif';
+        ctx.fillStyle = '#334155';
+        ctx.font = '800 66px Inter, system-ui, sans-serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.fillText(String(fallbackLabel || '?').slice(0, 1).toUpperCase(), cx, cy + 4);
       }
       ctx.restore();
     };
-    drawAvatarCircle(img1, 415, 340, 125, names[0]);
-    drawAvatarCircle(img2, 665, 340, 125, names[1]);
+    drawAvatarCircle(img1, 430, 355, 114, names[0]);
+    drawAvatarCircle(img2, 650, 355, 114, names[1]);
 
-    // Big Milestone Number
-    const numGrad = ctx.createLinearGradient(340, 540, 740, 680);
+    // Soft translucent vector flame emblem centered between/below avatars
+    const drawSoftFlame = (fx, fy, scale) => {
+      ctx.save();
+      ctx.translate(fx, fy);
+      ctx.scale(scale, scale);
+      const fg = ctx.createLinearGradient(-12, -20, 14, 20);
+      fg.addColorStop(0, tier.c1);
+      fg.addColorStop(1, tier.c2);
+      ctx.globalAlpha = 0.88;
+      ctx.fillStyle = fg;
+      ctx.beginPath();
+      ctx.moveTo(1.5, -18);
+      ctx.bezierCurveTo(3, -10, -2, -6, -7, -2);
+      ctx.bezierCurveTo(-13, 3, -14, 13, -6, 17);
+      ctx.bezierCurveTo(-1, 19.5, 6, 19.5, 10, 16);
+      ctx.bezierCurveTo(16, 10, 14, 0, 7, -6);
+      ctx.bezierCurveTo(6.5, -2, 4, 0, 2, 1);
+      ctx.bezierCurveTo(4, -6, 4, -12, 1.5, -18);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.globalAlpha = 0.62;
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.moveTo(0, 2);
+      ctx.bezierCurveTo(-5, 6, -5, 14, 0, 15.5);
+      ctx.bezierCurveTo(5, 14, 5, 6, 0, 2);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    };
+    drawSoftFlame(420, 615, 2.35);
+
+    // Crisp gradient milestone number
+    const numGrad = ctx.createLinearGradient(460, 540, 680, 670);
     numGrad.addColorStop(0, tier.c1);
-    numGrad.addColorStop(0.5, tier.c2);
-    numGrad.addColorStop(1, tier.c3);
+    numGrad.addColorStop(1, tier.c2);
     ctx.fillStyle = numGrad;
-    ctx.font = '900 132px Inter, system-ui, sans-serif';
-    ctx.textAlign = 'center';
+    ctx.font = '900 138px Inter, system-ui, sans-serif';
+    ctx.textAlign = 'left';
     ctx.textBaseline = 'alphabetic';
-    ctx.fillText(`${tier.icon} ${days}`, 540, 645);
+    ctx.fillText(String(days), 480, 658);
 
-    ctx.fillStyle = '#ffffff';
-    ctx.font = '800 44px Inter, system-ui, sans-serif';
-    ctx.fillText('NGÀY NHẮN TIN LIÊN TIẾP', 540, 720);
+    ctx.fillStyle = '#0f172a';
+    ctx.font = '800 40px Inter, system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('NGÀY NHẮN TIN LIÊN TIẾP', 540, 742);
 
-    ctx.fillStyle = 'rgba(255,255,255,0.82)';
-    ctx.font = '600 32px Inter, system-ui, sans-serif';
-    const pairLine = `@${handles[0] || ''}  ×  @${handles[1] || ''}`;
-    ctx.fillText(pairLine.slice(0, 44), 540, 800);
+    ctx.fillStyle = '#475569';
+    ctx.font = '600 30px Inter, system-ui, sans-serif';
+    const pairLine = `@${handles[0] || ''}  ·  @${handles[1] || ''}`;
+    ctx.fillText(pairLine.slice(0, 44), 540, 812);
 
     const dateStr = new Date(Number(meta.ts || Date.now())).toLocaleDateString('vi-VN');
-    ctx.fillStyle = 'rgba(255,255,255,0.5)';
-    ctx.font = '500 26px Inter, system-ui, sans-serif';
-    ctx.fillText(`Đạt mốc vào ${dateStr} · orbit.spac2.com`, 540, 960);
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = '500 24px Inter, system-ui, sans-serif';
+    ctx.fillText(`${dateStr}  ·  orbit.spac2.com`, 540, 916);
 
     const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png', 0.95));
     if (!blob) return null;
@@ -3541,7 +3621,7 @@
               <div class="chat-streak-milestone-card" data-streak-open="${escapeHtml(m.id)}">
                 <img ${cardSrc} alt="Chuỗi ${milestoneMeta.days} ngày" />
                 <div class="chat-streak-milestone-footer">
-                  <span>🔥 Cột mốc ${milestoneMeta.days} ngày</span>
+                  <span style="display:inline-flex;align-items:center;gap:5px;">${getStreakFlameSvg(getChatStreakTier(milestoneMeta.days), 14)} Cột mốc ${milestoneMeta.days} ngày</span>
                   <button type="button" class="chat-streak-share-btn" data-streak-post="${escapeHtml(m.id)}">Đăng bài khoe</button>
                 </div>
               </div>
@@ -3888,7 +3968,7 @@
           document.getElementById('chatHeaderStreakBtn')?.addEventListener('click', (e) => {
             e.stopPropagation();
             const st = state.chatActiveStreak;
-            if (!st || st.days < 2) return;
+            if (!st || st.days < 1) return;
             showToast(
               st.today_done
                 ? `🔥 Chuỗi ${st.days} ngày liên tiếp · Hôm nay cả 2 đã nhắn!`
