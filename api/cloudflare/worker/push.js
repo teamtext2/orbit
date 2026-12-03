@@ -174,7 +174,16 @@ export async function sendPushToUsers(env, userIds, payloadObj) {
   if (!subs.length) return;
 
   const vapid = await getOrCreateVapidKeys(env);
-  const payloadStr = JSON.stringify(payloadObj);
+  const rawIcon = typeof payloadObj?.icon === 'string' ? payloadObj.icon.trim() : '';
+  const safeIcon =
+    rawIcon &&
+    (/^(https?:\/\/|\/[^/])/i.test(rawIcon)) &&
+    !/\.svg(?:$|\?)/i.test(rawIcon)
+      ? rawIcon
+      : '';
+  const normalizedPayload = safeIcon ? { ...payloadObj, icon: safeIcon } : { ...payloadObj };
+  if (!safeIcon) delete normalizedPayload.icon;
+  const payloadStr = JSON.stringify(normalizedPayload);
 
   await Promise.allSettled(
     subs.map(async (sub) => {
