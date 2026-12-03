@@ -4961,10 +4961,11 @@ body.is-call-view .floating-compose-fab {
 .streak-pill {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
-  padding: 2px 8px;
+  gap: 2px;
+  padding: 1px 6px;
   border-radius: 999px;
-  font-size: 11.5px;
+  font-size: 10.5px;
+  line-height: 1.2;
   font-weight: 700;
   color: #c25708;
   background: rgba(255, 243, 232, 0.88);

@@ -3072,7 +3072,7 @@
     const tier = getChatStreakTier(days);
     const tag = clickable ? 'button type="button" id="chatHeaderStreakBtn"' : 'span';
     const closeTag = clickable ? '</button>' : '</span>';
-    return `<${tag} class="streak-pill ${tier.cls}" title="Chuỗi ${days} ngày liên tiếp">${getStreakFlameSvg(tier, 12)}<span>${days}</span>${closeTag}`;
+    return `<${tag} class="streak-pill ${tier.cls}" title="Chuỗi ${days} ngày liên tiếp">${getStreakFlameSvg(tier, 10)}<span>${days}</span>${closeTag}`;
   }
 
   function parseStreakMilestoneMessage(m) {
