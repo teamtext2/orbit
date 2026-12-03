@@ -12,7 +12,7 @@
 import { handleCallSignalRoute } from './call.js';
 
 let schemaReadyPromise = null;
-const SCHEMA_VERSION = '20261203-chat-prefs-v10';
+const SCHEMA_VERSION = '20261203-streaks-v11';
 const DEFAULT_AVATAR_URL = 'https://orbit.spac2.com/media/default-avatar.svg';
 
 async function ensureSchema(env) {
@@ -283,6 +283,21 @@ async function ensureSchema(env) {
           PRIMARY KEY (user_id, partner_id),
           FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
           FOREIGN KEY (partner_id) REFERENCES users(id) ON DELETE CASCADE
+        )`,
+
+        // 19. 2-way Daily Chat Streaks & Milestones
+        `CREATE TABLE IF NOT EXISTS chat_streaks (
+          min_user_id INTEGER NOT NULL,
+          max_user_id INTEGER NOT NULL,
+          streak_days INTEGER NOT NULL DEFAULT 0,
+          last_day_key TEXT NOT NULL DEFAULT '',
+          min_last_day TEXT NOT NULL DEFAULT '',
+          max_last_day TEXT NOT NULL DEFAULT '',
+          last_milestone_sent INTEGER NOT NULL DEFAULT 0,
+          updated_at INTEGER NOT NULL,
+          PRIMARY KEY (min_user_id, max_user_id),
+          FOREIGN KEY (min_user_id) REFERENCES users(id) ON DELETE CASCADE,
+          FOREIGN KEY (max_user_id) REFERENCES users(id) ON DELETE CASCADE
         )`,
       ];
 
@@ -3576,7 +3591,7 @@ async function handleGetChatThreads(env, currentUser, corsHeaders, ctx) {
   }
 
   const placeholders = partnerIds.map(() => '?').join(',');
-  const [usersRes, prefsRes] = await Promise.all([
+  const [usersRes, prefsRes, streaksRes] = await Promise.all([
     env.DB.prepare(
       `SELECT u.id, u.handle, u.is_verified,
               COALESCE(NULLIF(op.display_name, ''), u.name) AS name,
@@ -3589,8 +3604,17 @@ async function handleGetChatThreads(env, currentUser, corsHeaders, ctx) {
     env.DB.prepare(
       `SELECT partner_id, is_pinned, is_archived FROM chat_thread_prefs WHERE user_id = ?`
     ).bind(currentUser.id).all().catch(() => ({ results: [] })),
+    env.DB.prepare(
+      `SELECT * FROM chat_streaks WHERE min_user_id = ? OR max_user_id = ?`
+    ).bind(currentUser.id, currentUser.id).all().catch(() => ({ results: [] })),
   ]);
 
+  const { todayKey, yesterdayKey } = getOrbitDayKeys();
+  const streakMap = new Map();
+  for (const s of streaksRes.results || []) {
+    const pid = s.min_user_id === currentUser.id ? s.max_user_id : s.min_user_id;
+    streakMap.set(pid, formatStreakInfo(s, todayKey, yesterdayKey));
+  }
   const prefMap = new Map((prefsRes.results || []).map((p) => [p.partner_id, p]));
   const userById = new Map((usersRes.results || []).map((u) => [u.id, u]));
   const threads = [];
@@ -3615,6 +3639,7 @@ async function handleGetChatThreads(env, currentUser, corsHeaders, ctx) {
       unread_count: meta.unread_count,
       is_pinned: isPinned,
       is_archived: isArchived,
+      streak: streakMap.get(pid) || { days: 0, active: false, today_done: false },
     });
   }
 
@@ -3757,6 +3782,14 @@ async function handleGetChatMessages(env, currentUser, targetHandle, limit = 20,
     currentUser.id
   );
 
+  const minPairId = Math.min(currentUser.id, partner.id);
+  const maxPairId = Math.max(currentUser.id, partner.id);
+  const streakRow = await env.DB.prepare(
+    `SELECT * FROM chat_streaks WHERE min_user_id = ? AND max_user_id = ? LIMIT 1`
+  ).bind(minPairId, maxPairId).first().catch(() => null);
+  const { todayKey, yesterdayKey } = getOrbitDayKeys();
+  const streak = formatStreakInfo(streakRow, todayKey, yesterdayKey);
+
   return json(
     {
       partner: {
@@ -3767,6 +3800,7 @@ async function handleGetChatMessages(env, currentUser, targetHandle, limit = 20,
       },
       messages,
       has_more: hasMore,
+      streak,
     },
     200,
     corsHeaders
@@ -3884,7 +3918,127 @@ async function handleSendChatMessage(env, currentUser, body, corsHeaders, ctx) {
     await attachSharedPostsToMessages(env, [message], currentUser.id);
   }
 
-  return json({ message, partner_handle: partner.handle }, 201, corsHeaders);
+  const streakResult = await updateChatStreakOnMessage(env, currentUser, partner, now + 1);
+
+  return json(
+    {
+      message,
+      partner_handle: partner.handle,
+      streak: streakResult.streak,
+      milestone_message: streakResult.milestoneMessage,
+    },
+    201,
+    corsHeaders
+  );
+}
+
+function getOrbitDayKeys(nowMs = Date.now()) {
+  const offsetMs = 7 * 3600 * 1000;
+  const todayKey = new Date(nowMs + offsetMs).toISOString().slice(0, 10);
+  const yesterdayKey = new Date(nowMs + offsetMs - 86400000).toISOString().slice(0, 10);
+  return { todayKey, yesterdayKey };
+}
+
+function isChatStreakMilestone(days) {
+  return days === 2 || days === 5 || (days >= 10 && days % 10 === 0);
+}
+
+function formatStreakInfo(row, todayKey, yesterdayKey) {
+  if (!row) return { days: 0, active: false, today_done: false };
+  const isAlive = row.last_day_key === todayKey || row.last_day_key === yesterdayKey;
+  const days = isAlive ? Number(row.streak_days || 0) : 0;
+  return {
+    days,
+    active: days >= 2,
+    today_done: row.last_day_key === todayKey,
+  };
+}
+
+async function updateChatStreakOnMessage(env, currentUser, partner, nowMs) {
+  const minId = Math.min(currentUser.id, partner.id);
+  const maxId = Math.max(currentUser.id, partner.id);
+  const isMin = currentUser.id === minId;
+  const { todayKey, yesterdayKey } = getOrbitDayKeys(nowMs);
+
+  const existing = await env.DB.prepare(
+    `SELECT * FROM chat_streaks WHERE min_user_id = ? AND max_user_id = ? LIMIT 1`
+  ).bind(minId, maxId).first().catch(() => null);
+
+  let streakDays = existing ? Number(existing.streak_days || 0) : 0;
+  let lastDayKey = existing ? String(existing.last_day_key || '') : '';
+  let minLastDay = existing ? String(existing.min_last_day || '') : '';
+  let maxLastDay = existing ? String(existing.max_last_day || '') : '';
+  let lastMilestoneSent = existing ? Number(existing.last_milestone_sent || 0) : 0;
+
+  if (isMin) minLastDay = todayKey;
+  else maxLastDay = todayKey;
+
+  if (minLastDay === todayKey && maxLastDay === todayKey) {
+    if (lastDayKey !== todayKey) {
+      streakDays = lastDayKey === yesterdayKey ? streakDays + 1 : 1;
+      if (streakDays === 1) lastMilestoneSent = 0;
+      lastDayKey = todayKey;
+    }
+  } else if (lastDayKey !== todayKey && lastDayKey !== yesterdayKey) {
+    streakDays = 0;
+    lastMilestoneSent = 0;
+  }
+
+  let milestoneMessage = null;
+  if (isChatStreakMilestone(streakDays) && streakDays > lastMilestoneSent) {
+    lastMilestoneSent = streakDays;
+    const markerPayload = {
+      days: streakDays,
+      handles: [currentUser.handle, partner.handle],
+      names: [currentUser.name || currentUser.handle, partner.name || partner.handle],
+      avatars: [currentUser.avatar_url || DEFAULT_AVATAR_URL, partner.avatar_url || DEFAULT_AVATAR_URL],
+      ts: nowMs,
+    };
+    const markerContent = `__ORBIT_STREAK_MILESTONE__:${JSON.stringify(markerPayload)}`;
+    const mId = crypto.randomUUID();
+    await env.DB.prepare(
+      `INSERT INTO chat_messages (id, sender_id, receiver_id, content, shared_post_id, media_urls, is_read, created_at)
+       VALUES (?, ?, ?, ?, '', '', 0, ?)`
+    ).bind(mId, currentUser.id, partner.id, markerContent, nowMs).run().catch(() => null);
+
+    milestoneMessage = {
+      id: mId,
+      content: markerContent,
+      shared_post_id: '',
+      shared_post: null,
+      media_urls: [],
+      is_delivered: false,
+      is_read: false,
+      is_pinned: false,
+      is_deleted: false,
+      reply_to_id: '',
+      reply_to_preview: '',
+      reply_to_sender: '',
+      likes_count: 0,
+      liked_by_me: false,
+      my_reaction: '',
+      reactions: [],
+      is_mine: true,
+      created_at: nowMs,
+    };
+  }
+
+  await env.DB.prepare(
+    `INSERT INTO chat_streaks (min_user_id, max_user_id, streak_days, last_day_key, min_last_day, max_last_day, last_milestone_sent, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(min_user_id, max_user_id) DO UPDATE SET
+       streak_days = excluded.streak_days,
+       last_day_key = excluded.last_day_key,
+       min_last_day = excluded.min_last_day,
+       max_last_day = excluded.max_last_day,
+       last_milestone_sent = excluded.last_milestone_sent,
+       updated_at = excluded.updated_at`
+  ).bind(minId, maxId, streakDays, lastDayKey, minLastDay, maxLastDay, lastMilestoneSent, nowMs).run().catch(() => null);
+
+  return {
+    streak: formatStreakInfo({ streak_days: streakDays, last_day_key: lastDayKey }, todayKey, yesterdayKey),
+    milestoneMessage,
+  };
 }
 
 const CHAT_REACTION_EMOJIS = ['❤️', '😂', '😮', '😢', '😡', '👍'];
@@ -4068,6 +4222,9 @@ async function handleDeleteChatThread(env, currentUser, targetHandle, corsHeader
       `DELETE FROM chat_thread_prefs
        WHERE (user_id = ? AND partner_id = ?) OR (user_id = ? AND partner_id = ?)`
     ).bind(currentUser.id, partner.id, partner.id, currentUser.id),
+    env.DB.prepare(
+      `DELETE FROM chat_streaks WHERE min_user_id = ? AND max_user_id = ?`
+    ).bind(Math.min(currentUser.id, partner.id), Math.max(currentUser.id, partner.id)),
   ]);
 
   if (env.MEDIA_BUCKET) {

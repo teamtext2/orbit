@@ -4905,6 +4905,145 @@ body.is-call-view .floating-compose-fab {
   display: none;
 }
 
+/* Chat Streak Rings, Tier Badges & Milestone Cards */
+.streak-ring-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2.5px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: conic-gradient(from 0deg, #fc8424, #ffb347, #ff5e3a, #fc8424);
+  box-shadow: 0 0 12px rgba(252, 132, 36, 0.35);
+}
+
+.streak-ring-wrap.tier-2 {
+  background: conic-gradient(from 0deg, #ff4d6d, #fc8424, #ffbe0b, #ff4d6d);
+  box-shadow: 0 0 14px rgba(255, 77, 109, 0.38);
+}
+
+.streak-ring-wrap.tier-3 {
+  background: conic-gradient(from 0deg, #7c3aed, #3b82f6, #06b6d4, #7c3aed);
+  box-shadow: 0 0 15px rgba(124, 58, 237, 0.42);
+}
+
+.streak-ring-wrap.tier-4 {
+  background: conic-gradient(from 0deg, #10b981, #06b6d4, #3b82f6, #10b981);
+  box-shadow: 0 0 16px rgba(16, 185, 129, 0.42);
+}
+
+.streak-ring-wrap.tier-5 {
+  background: conic-gradient(from 0deg, #f59e0b, #ec4899, #8b5cf6, #06b6d4, #f59e0b);
+  box-shadow: 0 0 18px rgba(245, 158, 11, 0.5);
+}
+
+.streak-ring-wrap > .avatar {
+  border: 2px solid var(--bg);
+}
+
+.streak-ring-icon {
+  position: absolute;
+  right: -3px;
+  bottom: -3px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--bg);
+  border: 1.5px solid var(--border);
+  display: grid;
+  place-items: center;
+  font-size: 10.5px;
+  line-height: 1;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.16);
+}
+
+.streak-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 800;
+  color: #fff;
+  background: linear-gradient(135deg, #fc8424, #ff5e3a);
+  box-shadow: 0 2px 8px rgba(252, 132, 36, 0.28);
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.streak-pill.tier-2 {
+  background: linear-gradient(135deg, #ff4d6d, #fc8424);
+  box-shadow: 0 2px 8px rgba(255, 77, 109, 0.3);
+}
+
+.streak-pill.tier-3 {
+  background: linear-gradient(135deg, #7c3aed, #3b82f6);
+  box-shadow: 0 2px 8px rgba(124, 58, 237, 0.3);
+}
+
+.streak-pill.tier-4 {
+  background: linear-gradient(135deg, #10b981, #06b6d4);
+  box-shadow: 0 2px 8px rgba(16, 185, 129, 0.3);
+}
+
+.streak-pill.tier-5 {
+  background: linear-gradient(135deg, #f59e0b, #ec4899, #8b5cf6);
+  box-shadow: 0 2px 10px rgba(245, 158, 11, 0.38);
+}
+
+.chat-streak-milestone-row {
+  align-self: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  margin: 8px auto;
+  max-width: min(300px, 84%);
+}
+
+.chat-streak-milestone-card {
+  position: relative;
+  width: 260px;
+  max-width: 100%;
+  border-radius: 22px;
+  overflow: hidden;
+  border: 1.5px solid rgba(252, 132, 36, 0.35);
+  box-shadow: 0 12px 32px rgba(15, 20, 25, 0.16);
+  background: #141824;
+  cursor: pointer;
+}
+
+.chat-streak-milestone-card img {
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  object-fit: cover;
+  display: block;
+}
+
+.chat-streak-milestone-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  background: var(--surface);
+  border-top: 1px solid var(--border);
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.chat-streak-share-btn {
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 11.5px;
+  font-weight: 700;
+}
+
 .chat-composer-bar textarea:focus {
   border-color: var(--accent);
   background: var(--bg);

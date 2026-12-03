@@ -84,6 +84,7 @@
     chatListTab: 'inbox',
     chatActiveHandle: null,
     chatActivePartner: null,
+    chatActiveStreak: null,
     chatMessages: [],
     chatPendingImages: [],
     chatReplyingTo: null,
@@ -2731,12 +2732,14 @@
     state.chatLoadingMore = false;
     state.chatHasMore = false;
     state.chatMessages = [];
+    state.chatActiveStreak = null;
     state.chatActivePartner = { handle, name: handle, avatar_url: '' };
     if (state.view === 'chat') renderChatView();
     try {
       const data = await apiFetch(`/api/chat/messages/${encodeURIComponent(handle)}?limit=20`);
       state.workerOnline = true;
       if (data.partner) state.chatActivePartner = data.partner;
+      if (data.streak) state.chatActiveStreak = data.streak;
       state.chatMessages = Array.isArray(data.messages) ? data.messages : [];
       state.chatHasMore = Boolean(data.has_more);
       // Recalculate unread count after marking this thread read
@@ -2865,6 +2868,17 @@
       });
       if (res && res.message) {
         state.chatMessages = state.chatMessages.map((m) => (m.id === optimisticMsg.id ? res.message : m));
+        if (res.milestone_message) {
+          state.chatMessages = [...state.chatMessages, res.milestone_message];
+        }
+        if (res.streak) {
+          state.chatActiveStreak = res.streak;
+          state.chatThreads = state.chatThreads.map((t) =>
+            t.user && t.user.handle.toLowerCase() === toHandle.toLowerCase()
+              ? { ...t, streak: res.streak }
+              : t
+          );
+        }
       }
     } catch (err) {
       state.chatMessages = state.chatMessages.filter((m) => m.id !== optimisticMsg.id);
@@ -3014,8 +3028,197 @@
     }
   }
 
+  const STREAK_CARD_PREFIX = '__ORBIT_STREAK_MILESTONE__:';
+  const streakCardBlobCache = new Map();
+
+  function getChatStreakTier(days) {
+    const d = Number(days || 0);
+    if (d >= 50) return { level: 5, cls: 'tier-5', icon: '👑', c1: '#f59e0b', c2: '#ec4899', c3: '#8b5cf6' };
+    if (d >= 20) return { level: 4, cls: 'tier-4', icon: '💎', c1: '#10b981', c2: '#06b6d4', c3: '#3b82f6' };
+    if (d >= 10) return { level: 3, cls: 'tier-3', icon: '⚡', c1: '#7c3aed', c2: '#3b82f6', c3: '#06b6d4' };
+    if (d >= 5) return { level: 2, cls: 'tier-2', icon: '✨', c1: '#ff4d6d', c2: '#fc8424', c3: '#ffbe0b' };
+    return { level: 1, cls: 'tier-1', icon: '🔥', c1: '#fc8424', c2: '#ff5e3a', c3: '#ffb347' };
+  }
+
+  function renderStreakAvatar(user, streak, sizeClass = 'avatar-md') {
+    const days = Number(streak?.days || 0);
+    if (days < 2) return renderAvatar(user, sizeClass);
+    const tier = getChatStreakTier(days);
+    return `
+      <div class="streak-ring-wrap ${tier.cls}" title="Chuỗi ${days} ngày nhắn tin liên tiếp">
+        ${renderAvatar(user, sizeClass)}
+        <span class="streak-ring-icon" aria-hidden="true">${tier.icon}</span>
+      </div>
+    `;
+  }
+
+  function renderStreakBadge(streak, clickable = false) {
+    const days = Number(streak?.days || 0);
+    if (days < 2) return '';
+    const tier = getChatStreakTier(days);
+    const tag = clickable ? 'button type="button" id="chatHeaderStreakBtn"' : 'span';
+    const closeTag = clickable ? '</button>' : '</span>';
+    return `<${tag} class="streak-pill ${tier.cls}" title="Chuỗi ${days} ngày liên tiếp">${tier.icon} ${days}${closeTag}`;
+  }
+
+  function parseStreakMilestoneMessage(m) {
+    if (!m || typeof m.content !== 'string' || !m.content.startsWith(STREAK_CARD_PREFIX)) return null;
+    try {
+      return JSON.parse(m.content.slice(STREAK_CARD_PREFIX.length));
+    } catch {
+      return null;
+    }
+  }
+
+  function loadCanvasImageSafe(url) {
+    return new Promise((resolve) => {
+      if (!url) return resolve(null);
+      const img = new Image();
+      img.crossOrigin = 'anonymous';
+      img.onload = () => resolve(img);
+      img.onerror = () => resolve(null);
+      img.src = url;
+    });
+  }
+
+  async function ensureStreakMilestoneCardEntry(msg) {
+    const meta = parseStreakMilestoneMessage(msg);
+    if (!meta) return null;
+    const cached = streakCardBlobCache.get(msg.id);
+    if (cached) return cached;
+
+    const days = Number(meta.days || 2);
+    const tier = getChatStreakTier(days);
+    const names = Array.isArray(meta.names) ? meta.names : ['User 1', 'User 2'];
+    const handles = Array.isArray(meta.handles) ? meta.handles : ['user1', 'user2'];
+    const avatars = Array.isArray(meta.avatars) ? meta.avatars : ['', ''];
+
+    const canvas = document.createElement('canvas');
+    canvas.width = 1080;
+    canvas.height = 1080;
+    const ctx = canvas.getContext('2d');
+
+    const bgGrad = ctx.createLinearGradient(0, 0, 1080, 1080);
+    bgGrad.addColorStop(0, '#0f131d');
+    bgGrad.addColorStop(0.55, '#191f30');
+    bgGrad.addColorStop(1, '#101420');
+    ctx.fillStyle = bgGrad;
+    ctx.fillRect(0, 0, 1080, 1080);
+
+    const glow = ctx.createRadialGradient(540, 380, 40, 540, 380, 500);
+    glow.addColorStop(0, `${tier.c1}66`);
+    glow.addColorStop(0.5, `${tier.c2}28`);
+    glow.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = glow;
+    ctx.fillRect(0, 0, 1080, 1080);
+
+    // Subtle decorative sparkles
+    ctx.fillStyle = 'rgba(255,255,255,0.16)';
+    for (let i = 0; i < 24; i++) {
+      const rx = ((i * 197 + days * 31) % 960) + 60;
+      const ry = ((i * 263 + days * 17) % 920) + 80;
+      const rr = (i % 3) + 2;
+      ctx.beginPath();
+      ctx.arc(rx, ry, rr, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Header pill
+    ctx.fillStyle = 'rgba(255,255,255,0.1)';
+    ctx.beginPath();
+    ctx.roundRect(330, 88, 420, 58, 29);
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '700 28px Inter, system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('SPAC2 ORBIT · STREAK', 540, 127);
+
+    // Dual avatars with glowing ring
+    const [img1, img2] = await Promise.all([
+      loadCanvasImageSafe(sanitizeSafeUrl(avatars[0], { allowDataImage: true })),
+      loadCanvasImageSafe(sanitizeSafeUrl(avatars[1], { allowDataImage: true })),
+    ]);
+    const drawAvatarCircle = (img, cx, cy, r, fallbackLabel) => {
+      const ringGrad = ctx.createLinearGradient(cx - r, cy - r, cx + r, cy + r);
+      ringGrad.addColorStop(0, tier.c1);
+      ringGrad.addColorStop(0.5, tier.c2);
+      ringGrad.addColorStop(1, tier.c3);
+      ctx.fillStyle = ringGrad;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r + 10, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.clip();
+      if (img) {
+        ctx.drawImage(img, cx - r, cy - r, r * 2, r * 2);
+      } else {
+        ctx.fillStyle = '#252d42';
+        ctx.fillRect(cx - r, cy - r, r * 2, r * 2);
+        ctx.fillStyle = '#ffffff';
+        ctx.font = '800 68px Inter, system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(String(fallbackLabel || '?').slice(0, 1).toUpperCase(), cx, cy + 4);
+      }
+      ctx.restore();
+    };
+    drawAvatarCircle(img1, 415, 340, 125, names[0]);
+    drawAvatarCircle(img2, 665, 340, 125, names[1]);
+
+    // Big Milestone Number
+    const numGrad = ctx.createLinearGradient(340, 540, 740, 680);
+    numGrad.addColorStop(0, tier.c1);
+    numGrad.addColorStop(0.5, tier.c2);
+    numGrad.addColorStop(1, tier.c3);
+    ctx.fillStyle = numGrad;
+    ctx.font = '900 132px Inter, system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillText(`${tier.icon} ${days}`, 540, 645);
+
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '800 44px Inter, system-ui, sans-serif';
+    ctx.fillText('NGÀY NHẮN TIN LIÊN TIẾP', 540, 720);
+
+    ctx.fillStyle = 'rgba(255,255,255,0.82)';
+    ctx.font = '600 32px Inter, system-ui, sans-serif';
+    const pairLine = `@${handles[0] || ''}  ×  @${handles[1] || ''}`;
+    ctx.fillText(pairLine.slice(0, 44), 540, 800);
+
+    const dateStr = new Date(Number(meta.ts || Date.now())).toLocaleDateString('vi-VN');
+    ctx.fillStyle = 'rgba(255,255,255,0.5)';
+    ctx.font = '500 26px Inter, system-ui, sans-serif';
+    ctx.fillText(`Đạt mốc vào ${dateStr} · orbit.spac2.com`, 540, 960);
+
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png', 0.95));
+    if (!blob) return null;
+    const url = URL.createObjectURL(blob);
+    const entry = { blob, url, meta };
+    streakCardBlobCache.set(msg.id, entry);
+    return entry;
+  }
+
+  function hydrateStreakMilestoneCards(container) {
+    if (!container) return;
+    container.querySelectorAll('img[data-streak-card-id]').forEach(async (img) => {
+      const mid = img.getAttribute('data-streak-card-id');
+      const msg = state.chatMessages.find((m) => m.id === mid);
+      if (!msg) return;
+      const entry = await ensureStreakMilestoneCardEntry(msg);
+      if (entry && document.body.contains(img)) {
+        img.src = entry.url;
+        img.removeAttribute('data-streak-card-id');
+      }
+    });
+  }
+
   function getChatMessagePreview(m) {
     if (!m || m.is_deleted) return 'Tin nhắn đã bị xóa';
+    const milestone = parseStreakMilestoneMessage(m);
+    if (milestone) return `🔥 Đạt cột mốc chuỗi ${milestone.days} ngày nhắn tin!`;
     if (m.content) return String(m.content).replace(/\s+/g, ' ').trim().slice(0, 120);
     if (Array.isArray(m.media_urls) && m.media_urls.length) {
       return m.media_urls.length > 1 ? `[${m.media_urls.length} ảnh]` : '[Hình ảnh]';
@@ -3243,6 +3446,25 @@
 
   async function createPostFromChatMessage(m) {
     if (!m) return;
+    const milestone = parseStreakMilestoneMessage(m);
+    if (milestone) {
+      openComposeModal(null, null);
+      const handles = Array.isArray(milestone.handles) ? milestone.handles.filter(Boolean) : [];
+      const mentionText = handles.map((h) => `@${h}`).join(' ');
+      const textarea = document.getElementById('composeTextarea');
+      if (textarea) {
+        textarea.value = `🔥 Tụi mình vừa đạt chuỗi ${milestone.days} ngày nhắn tin liên tiếp trên Orbit! ${mentionText} ✨`.trim();
+        updateComposeCounter();
+      }
+      const entry = await ensureStreakMilestoneCardEntry(m);
+      if (entry && entry.blob) {
+        const file = new File([entry.blob], `orbit-streak-${milestone.days}d.png`, { type: 'image/png' });
+        state.modalMediaItems = [{ file, originalFile: file, previewUrl: URL.createObjectURL(file), type: 'image' }];
+        updateComposeModalMedia();
+        updateComposeCounter();
+      }
+      return;
+    }
     openComposeModal(null, m.shared_post || null);
     const textarea = document.getElementById('composeTextarea');
     if (textarea && m.content) {
@@ -3307,6 +3529,23 @@
                 ? ` · <span class="chat-msg-status">✓ Đã gửi</span>`
                 : ` <span class="chat-msg-status" title="Đã gửi">✓</span>`;
             }
+          }
+          const milestoneMeta = !m.is_deleted ? parseStreakMilestoneMessage(m) : null;
+          if (milestoneMeta) {
+            const cachedCard = streakCardBlobCache.get(m.id);
+            const cardSrc = cachedCard
+              ? `src="${escapeHtml(cachedCard.url)}"`
+              : `data-streak-card-id="${escapeHtml(m.id)}" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"`;
+            return `
+            <div class="chat-streak-milestone-row" data-chat-msg-id="${escapeHtml(m.id)}">
+              <div class="chat-streak-milestone-card" data-streak-open="${escapeHtml(m.id)}">
+                <img ${cardSrc} alt="Chuỗi ${milestoneMeta.days} ngày" />
+                <div class="chat-streak-milestone-footer">
+                  <span>🔥 Cột mốc ${milestoneMeta.days} ngày</span>
+                  <button type="button" class="chat-streak-share-btn" data-streak-post="${escapeHtml(m.id)}">Đăng bài khoe</button>
+                </div>
+              </div>
+            </div>`;
           }
           const callLinkMatch = m.content ? String(m.content).match(/#call\/([a-zA-Z0-9_-]+)/) : null;
           const callRoomId = callLinkMatch ? callLinkMatch[1] : '';
@@ -3429,6 +3668,50 @@
   function bindChatMessagesEvents(chatListEl) {
     if (!chatListEl) return;
     hydrateChatEncryptedImages(chatListEl);
+    hydrateStreakMilestoneCards(chatListEl);
+    chatListEl.querySelectorAll('[data-streak-post]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const mid = btn.getAttribute('data-streak-post');
+        const msg = state.chatMessages.find((x) => x.id === mid);
+        if (msg) createPostFromChatMessage(msg);
+      });
+    });
+    chatListEl.querySelectorAll('[data-streak-open]').forEach((card) => {
+      const mid = card.getAttribute('data-streak-open');
+      const msg = state.chatMessages.find((x) => x.id === mid);
+      let holdTimer = null;
+      let held = false;
+      card.addEventListener('pointerdown', (e) => {
+        if (e.target.closest('button')) return;
+        const px = e.clientX;
+        const py = e.clientY;
+        held = false;
+        clearTimeout(holdTimer);
+        holdTimer = setTimeout(() => {
+          held = true;
+          if (msg) openChatMessageMenu(msg, { x: px, y: py });
+        }, 430);
+      });
+      const cancel = () => clearTimeout(holdTimer);
+      card.addEventListener('pointerup', cancel);
+      card.addEventListener('pointercancel', cancel);
+      card.addEventListener('pointermove', cancel);
+      card.addEventListener('contextmenu', (e) => {
+        e.preventDefault();
+        if (msg) openChatMessageMenu(msg, { x: e.clientX, y: e.clientY });
+      });
+      card.addEventListener('click', async (e) => {
+        if (e.target.closest('button')) return;
+        if (held) {
+          held = false;
+          return;
+        }
+        if (!msg) return;
+        const entry = await ensureStreakMilestoneCardEntry(msg);
+        if (entry && entry.url) openGalleryLightbox([entry.url], 0);
+      });
+    });
     chatListEl.querySelectorAll('[data-chat-gallery]').forEach((cell) => {
       cell.addEventListener('click', async (e) => {
         e.stopPropagation();
@@ -3596,12 +3879,22 @@
         const headerUser = el.querySelector('.chat-room-header-user');
         if (headerUser && p.name) {
           headerUser.innerHTML = `
-            ${renderAvatar(p, 'avatar-sm')}
+            ${renderStreakAvatar(p, state.chatActiveStreak, 'avatar-sm')}
             <div class="chat-room-header-meta">
-              <strong>${escapeHtml(p.name || p.handle)}${renderVerifiedBadge(p)}</strong>
+              <strong>${escapeHtml(p.name || p.handle)}${renderVerifiedBadge(p)} ${renderStreakBadge(state.chatActiveStreak, true)}</strong>
               <span>@${escapeHtml(p.handle)}</span>
             </div>
           `;
+          document.getElementById('chatHeaderStreakBtn')?.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const st = state.chatActiveStreak;
+            if (!st || st.days < 2) return;
+            showToast(
+              st.today_done
+                ? `🔥 Chuỗi ${st.days} ngày liên tiếp · Hôm nay cả 2 đã nhắn!`
+                : `🔥 Chuỗi ${st.days} ngày liên tiếp · Nhắn thêm hôm nay để giữ chuỗi!`
+            );
+          });
         }
         if (wasNearBottom) {
           existingList.scrollTop = existingList.scrollHeight;
@@ -3618,9 +3911,9 @@
               <div class="topbar-title-group">
                 <button type="button" class="icon-btn" id="chatBackToThreadsBtn" aria-label="Back to messages">${ICONS.back}</button>
                 <div class="chat-room-header-user" data-open-profile="${escapeHtml(p.handle)}">
-                  ${renderAvatar(p, 'avatar-sm')}
+                  ${renderStreakAvatar(p, state.chatActiveStreak, 'avatar-sm')}
                   <div class="chat-room-header-meta">
-                    <strong>${escapeHtml(p.name || p.handle)}${renderVerifiedBadge(p)}</strong>
+                    <strong>${escapeHtml(p.name || p.handle)}${renderVerifiedBadge(p)} ${renderStreakBadge(state.chatActiveStreak, true)}</strong>
                     <span>@${escapeHtml(p.handle)}</span>
                   </div>
                 </div>
@@ -3817,10 +4110,10 @@
                     : (lm.is_mine ? `You: ${lm.content}` : lm.content || '');
                   return `
                   <button type="button" class="chat-thread-item ${t.unread_count > 0 ? 'is-unread' : ''}" data-open-chat="${escapeHtml(t.user.handle)}" data-chat-thread-handle="${escapeHtml(t.user.handle)}" data-chat-thread-name="${escapeHtml(t.user.name || t.user.handle)}">
-                    ${renderAvatar(t.user, 'avatar-md')}
+                    ${renderStreakAvatar(t.user, t.streak, 'avatar-md')}
                     <div class="chat-thread-meta">
                       <div class="chat-thread-top">
-                        <span class="chat-thread-name">${escapeHtml(t.user.name || t.user.handle)}${renderVerifiedBadge(t.user)}${t.is_pinned ? ' <span title="Đã ghim" style="font-size:12px;">📌</span>' : ''}</span>
+                        <span class="chat-thread-name">${escapeHtml(t.user.name || t.user.handle)}${renderVerifiedBadge(t.user)} ${renderStreakBadge(t.streak)}${t.is_pinned ? ' <span title="Đã ghim" style="font-size:12px;">📌</span>' : ''}</span>
                         <span class="chat-thread-time">${lm.created_at ? formatRelativeTime(lm.created_at) : ''}</span>
                       </div>
                       <div class="chat-thread-bottom">
