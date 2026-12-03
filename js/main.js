@@ -7375,6 +7375,14 @@
         }
       }
     });
+
+    // Prevent pinch-to-zoom on iOS Safari outside the photo lightbox
+    ['gesturestart', 'gesturechange', 'gestureend'].forEach((evt) => {
+      document.addEventListener(evt, (e) => {
+        if (e.target && e.target.closest('#orbitLightbox')) return;
+        e.preventDefault();
+      }, { passive: false });
+    });
     window.addEventListener('online', () => {
       if (!state.workerOnline && !syncInFlight) {
         state.feedLoading = true;
