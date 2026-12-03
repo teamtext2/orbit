@@ -4197,7 +4197,10 @@
             ? threads
                 .map((t) => {
                   const lm = t.last_message || {};
-                  const preview = lm.shared_post_id && !lm.content
+                  const lmMilestone = parseStreakMilestoneMessage(lm);
+                  const preview = lmMilestone
+                    ? `Đạt cột mốc chuỗi ${lmMilestone.days} ngày!`
+                    : lm.shared_post_id && !lm.content
                     ? (lm.is_mine ? 'You shared a post' : 'Sent a post')
                     : lm.media_count && !lm.content
                     ? (lm.is_mine ? `You sent ${lm.media_count} photo(s)` : `Sent ${lm.media_count} photo(s)`)
