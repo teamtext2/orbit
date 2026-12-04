@@ -6701,8 +6701,171 @@
     });
   }
 
+  // --- Compose Draft & Mobile Keyboard Viewport ---
+  const COMPOSE_DRAFT_KEY = 'orbit_compose_draft_v1';
+  let composeDraftTimer = null;
+
+  function openComposeDraftDb() {
+    return new Promise((resolve, reject) => {
+      if (typeof indexedDB === 'undefined') return reject(new Error('No IndexedDB'));
+      const req = indexedDB.open('orbit_compose_draft_db', 1);
+      req.onupgradeneeded = () => {
+        if (!req.result.objectStoreNames.contains('drafts')) {
+          req.result.createObjectStore('drafts');
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+  }
+
+  async function saveDraftMediaToIdb(items) {
+    try {
+      const db = await openComposeDraftDb();
+      const serializable = (items || []).map((it) => ({
+        type: it.type,
+        platform: it.platform || '',
+        originalUrl: it.originalUrl || '',
+        file: it.file || null,
+        originalFile: it.originalFile || null,
+      }));
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction('drafts', 'readwrite');
+        tx.objectStore('drafts').put(serializable, 'current');
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+      db.close();
+    } catch {
+      // Ignore IndexedDB quota/privacy mode errors
+    }
+  }
+
+  async function loadDraftMediaFromIdb() {
+    try {
+      const db = await openComposeDraftDb();
+      const items = await new Promise((resolve) => {
+        const tx = db.transaction('drafts', 'readonly');
+        const req = tx.objectStore('drafts').get('current');
+        req.onsuccess = () => resolve(Array.isArray(req.result) ? req.result : []);
+        req.onerror = () => resolve([]);
+      });
+      db.close();
+      return items
+        .map((it) => {
+          if (it.type === 'video_embed') {
+            return {
+              type: 'video_embed',
+              platform: it.platform || '',
+              originalUrl: it.originalUrl || '',
+              previewUrl: it.originalUrl || '',
+            };
+          }
+          if (it.file instanceof Blob) {
+            return {
+              type: it.type || 'image',
+              file: it.file,
+              originalFile: it.originalFile instanceof Blob ? it.originalFile : it.file,
+              previewUrl: URL.createObjectURL(it.file),
+            };
+          }
+          return null;
+        })
+        .filter(Boolean);
+    } catch {
+      return [];
+    }
+  }
+
+  async function clearComposeDraft() {
+    clearTimeout(composeDraftTimer);
+    try {
+      localStorage.removeItem(COMPOSE_DRAFT_KEY);
+    } catch {}
+    try {
+      const db = await openComposeDraftDb();
+      await new Promise((resolve) => {
+        const tx = db.transaction('drafts', 'readwrite');
+        tx.objectStore('drafts').delete('current');
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+      });
+      db.close();
+    } catch {}
+    updateDiscardDraftBtn(false);
+  }
+
+  function updateDiscardDraftBtn(forceVisible = null) {
+    const btn = document.getElementById('composeDiscardDraftBtn');
+    if (!btn) return;
+    if (typeof forceVisible === 'boolean') {
+      btn.hidden = !forceVisible;
+      return;
+    }
+    const textarea = document.getElementById('composeTextarea');
+    const hasContent = Boolean((textarea && textarea.value.trim()) || state.modalMediaItems.length || state.quotingPost);
+    btn.hidden = !hasContent;
+  }
+
+  function saveComposeDraft({ immediate = false } = {}) {
+    const runSave = () => {
+      const modal = document.getElementById('composeModal');
+      if (!modal || modal.hidden) return;
+      const textarea = document.getElementById('composeTextarea');
+      const visibilityEl = document.getElementById('composeVisibility');
+      const nsfwEl = document.getElementById('composeNsfwToggle');
+      const content = textarea ? textarea.value : '';
+      const hasAny = Boolean(content.trim() || state.modalMediaItems.length || state.quotingPost);
+      updateDiscardDraftBtn(hasAny);
+      if (!hasAny) {
+        clearComposeDraft();
+        return;
+      }
+      try {
+        localStorage.setItem(
+          COMPOSE_DRAFT_KEY,
+          JSON.stringify({
+            content,
+            visibility: visibilityEl ? visibilityEl.value : 'public',
+            isNsfw: Boolean(nsfwEl?.checked),
+            quotingPost: state.quotingPost || null,
+            savedAt: Date.now(),
+          })
+        );
+      } catch {}
+      saveDraftMediaToIdb(state.modalMediaItems);
+    };
+
+    clearTimeout(composeDraftTimer);
+    if (immediate) {
+      runSave();
+    } else {
+      composeDraftTimer = setTimeout(runSave, 180);
+    }
+  }
+
+  function syncComposeModalViewport() {
+    const modal = document.getElementById('composeModal');
+    if (!modal || modal.hidden) return;
+    const sheet = modal.querySelector('.compose-sheet');
+    if (window.visualViewport) {
+      const vv = window.visualViewport;
+      modal.style.top = `${vv.offsetTop}px`;
+      modal.style.height = `${vv.height}px`;
+      modal.style.bottom = 'auto';
+      if (sheet) {
+        sheet.style.maxHeight = `${Math.max(240, vv.height - 10)}px`;
+      }
+    }
+  }
+
+  if (typeof window !== 'undefined' && window.visualViewport) {
+    window.visualViewport.addEventListener('resize', syncComposeModalViewport);
+    window.visualViewport.addEventListener('scroll', syncComposeModalViewport);
+  }
+
   // --- Compose Modal ---
-  function openComposeModal(initialAction, quotePost = null) {
+  async function openComposeModal(initialAction, quotePost = null) {
     if (!requireAuth()) return;
     const modal = document.getElementById('composeModal');
     const avatarEl = document.getElementById('composeAvatar');
@@ -6711,18 +6874,44 @@
     avatarEl.outerHTML = renderAvatar(state.user, 'avatar-md').replace('class="avatar', 'id="composeAvatar" class="avatar');
 
     const textarea = document.getElementById('composeTextarea');
+    const visibilityEl = document.getElementById('composeVisibility');
+    const nsfwToggle = document.getElementById('composeNsfwToggle');
     textarea.value = '';
     textarea.placeholder = quotePost ? 'Add a comment...' : "What's new?";
-    const nsfwToggle = document.getElementById('composeNsfwToggle');
     if (nsfwToggle) nsfwToggle.checked = false;
     state.modalMediaItems = [];
     state.quotingPost = quotePost || null;
+
+    let restoredDraft = false;
+    if (!quotePost) {
+      try {
+        const rawDraft = localStorage.getItem(COMPOSE_DRAFT_KEY);
+        const draftMeta = rawDraft ? JSON.parse(rawDraft) : null;
+        const draftMedia = await loadDraftMediaFromIdb();
+        if (draftMeta || draftMedia.length) {
+          if (draftMeta?.content) textarea.value = draftMeta.content;
+          if (draftMeta?.visibility && visibilityEl) visibilityEl.value = draftMeta.visibility;
+          if (nsfwToggle) nsfwToggle.checked = Boolean(draftMeta?.isNsfw);
+          if (draftMeta?.quotingPost) {
+            state.quotingPost = draftMeta.quotingPost;
+            textarea.placeholder = 'Add a comment...';
+          }
+          if (draftMedia.length) state.modalMediaItems = draftMedia;
+          restoredDraft = Boolean((draftMeta?.content || '').trim() || draftMedia.length || draftMeta?.quotingPost);
+        }
+      } catch {}
+    }
+
     updateComposeModalMedia();
     updateComposeQuotePreview();
     updateComposeCounter();
+    updateDiscardDraftBtn(restoredDraft);
     modal.hidden = false;
+    syncComposeModalViewport();
+    if (restoredDraft) showToast('Đã khôi phục bản nháp.');
     setTimeout(() => {
       textarea.focus();
+      syncComposeModalViewport();
       if (initialAction === 'image') {
         document.getElementById('composeImageInput')?.click();
       } else if (initialAction === 'camera') {
@@ -6731,10 +6920,26 @@
     }, 50);
   }
 
-  function closeComposeModal() {
-    state.quotingPost = null;
-    updateComposeQuotePreview();
-    document.getElementById('composeModal').hidden = true;
+  function closeComposeModal(discardDraft = false) {
+    const modal = document.getElementById('composeModal');
+    const textarea = document.getElementById('composeTextarea');
+    const hasUnsaved = Boolean((textarea && textarea.value.trim()) || state.modalMediaItems.length || state.quotingPost);
+    if (discardDraft === true) {
+      clearComposeDraft();
+      state.quotingPost = null;
+      updateComposeQuotePreview();
+    } else {
+      saveComposeDraft({ immediate: true });
+      if (hasUnsaved) showToast('Đã lưu bản nháp.');
+    }
+    if (modal) {
+      modal.hidden = true;
+      modal.style.top = '';
+      modal.style.height = '';
+      modal.style.bottom = '';
+      const sheet = modal.querySelector('.compose-sheet');
+      if (sheet) sheet.style.maxHeight = '';
+    }
   }
 
   function updateComposeModalMedia() {
@@ -6808,6 +7013,7 @@
       const [moved] = state.modalMediaItems.splice(fromIdx, 1);
       state.modalMediaItems.splice(toIdx, 0, moved);
       updateComposeModalMedia();
+      saveComposeDraft({ immediate: true });
     };
 
     const thumbs = box.querySelectorAll('.composer-media-thumb[data-media-idx]');
@@ -6914,6 +7120,7 @@
         state.modalMediaItems.splice(idx, 1);
         updateComposeModalMedia();
         updateComposeCounter();
+        saveComposeDraft({ immediate: true });
       };
     });
   }
@@ -6928,6 +7135,7 @@
     document.getElementById('composeCharCount').textContent = String(left);
     document.getElementById('composeSubmitBtn').disabled =
       !textarea.value.trim() && state.modalMediaItems.length === 0 && !state.quotingPost;
+    saveComposeDraft();
   }
 
   function openPostImageCropper(file, onConfirm, onCancel = null) {
@@ -7903,8 +8111,27 @@
     document.getElementById('openComposeMobileBtn')?.addEventListener('click', openComposeModal);
     document.getElementById('floatingComposeBtn')?.addEventListener('click', openComposeModal);
     document.getElementById('openComposeSideBtn').addEventListener('click', openComposeModal);
-    document.getElementById('composeCancelBtn').addEventListener('click', closeComposeModal);
+    document.getElementById('composeCancelBtn').addEventListener('click', () => closeComposeModal(false));
+    document.getElementById('composeDiscardDraftBtn')?.addEventListener('click', async () => {
+      const textarea = document.getElementById('composeTextarea');
+      const nsfwToggle = document.getElementById('composeNsfwToggle');
+      if (textarea) {
+        textarea.value = '';
+        textarea.placeholder = "What's new?";
+      }
+      if (nsfwToggle) nsfwToggle.checked = false;
+      state.modalMediaItems = [];
+      state.quotingPost = null;
+      await clearComposeDraft();
+      updateComposeModalMedia();
+      updateComposeQuotePreview();
+      updateComposeCounter();
+      showToast('Đã xóa bản nháp.');
+    });
+    document.getElementById('composeVisibility')?.addEventListener('change', () => saveComposeDraft({ immediate: true }));
+    document.getElementById('composeNsfwToggle')?.addEventListener('change', () => saveComposeDraft({ immediate: true }));
     document.getElementById('composeTextarea').addEventListener('input', updateComposeCounter);
+    document.getElementById('composeTextarea').addEventListener('focus', () => setTimeout(syncComposeModalViewport, 80));
     document.getElementById('composeImageInput').addEventListener('change', (e) => handleMediaSelect(e, 'modal', 'image'));
     document.getElementById('composeCameraInput')?.addEventListener('change', (e) => handleMediaSelect(e, 'modal', 'image'));
 
@@ -8030,7 +8257,7 @@
       const isNsfw = Boolean(document.getElementById('composeNsfwToggle')?.checked);
       const quotePost = state.quotingPost;
       const mediaItems = [...state.modalMediaItems];
-      closeComposeModal();
+      closeComposeModal(true);
       await publishPost({
         content,
         mediaItems,

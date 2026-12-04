@@ -2782,6 +2782,7 @@ video {
 .compose-body {
   padding: 16px;
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
 }
 
@@ -2790,6 +2791,27 @@ video {
   align-items: center;
   gap: 12px;
   margin-bottom: 14px;
+}
+
+.compose-draft-discard {
+  margin-left: auto;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--danger);
+  background: var(--danger-soft);
+  cursor: pointer;
+}
+
+@media (max-height: 560px) {
+  .compose-user-row {
+    margin-bottom: 8px;
+  }
+  .composer-media-thumb,
+  .composer-media-add-btn {
+    height: 124px;
+  }
 }
 
 .compose-user-meta {
