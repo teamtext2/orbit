@@ -51,6 +51,17 @@ body {
   overscroll-behavior-y: contain;
   touch-action: pan-x pan-y;
   scrollbar-gutter: stable;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+input,
+textarea,
+[contenteditable="true"] {
+  user-select: text;
+  -webkit-user-select: text;
+  -webkit-touch-callout: default;
 }
 
 @media (max-width: 760px) {
@@ -1112,7 +1123,8 @@ video {
 }
 
 .post-media.is-nsfw-locked img,
-.post-media.is-nsfw-locked .post-media-grid {
+.post-media.is-nsfw-locked .post-media-grid,
+.post-media.is-nsfw-locked .post-media-carousel {
   filter: blur(26px) brightness(0.68);
   transform: scale(1.06);
   pointer-events: none;
@@ -1221,6 +1233,47 @@ video {
 }
 
 .post-media img {
+  cursor: pointer;
+}
+
+/* Twitter-style Horizontal Multi-Image Carousel */
+.post-media-carousel-wrap {
+  border: none;
+  background: transparent;
+  overflow: visible;
+}
+
+.post-media-carousel {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+  padding-bottom: 2px;
+}
+
+.post-media-carousel::-webkit-scrollbar {
+  display: none;
+}
+
+.post-media-slide {
+  flex: 0 0 70%;
+  max-width: 300px;
+  aspect-ratio: 4 / 5;
+  border-radius: 14px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+  scroll-snap-align: start;
+}
+
+.post-media-slide img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  object-fit: cover;
   cursor: pointer;
 }
 
@@ -1445,20 +1498,91 @@ video {
 }
 
 .composer-media-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(110px, 1fr));
-  gap: 8px;
-  padding: 8px;
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 10px;
+  padding: 10px;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
   background: var(--bg-subtle);
 }
 
 .composer-media-thumb {
   position: relative;
-  aspect-ratio: 1 / 1;
-  border-radius: 12px;
+  flex: 0 0 112px;
+  width: 112px;
+  height: 112px;
+  border-radius: 14px;
   overflow: hidden;
-  border: 1px solid var(--border);
+  border: 1.5px solid var(--border);
   background: var(--bg);
+  cursor: grab;
+  transition: transform 0.16s ease, opacity 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.composer-media-thumb:active {
+  cursor: grabbing;
+}
+
+.composer-media-thumb.is-dragging {
+  opacity: 0.45;
+  transform: scale(0.95);
+}
+
+.composer-media-thumb.is-drag-over {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgba(252, 132, 36, 0.22);
+  transform: scale(1.03);
+}
+
+.composer-media-order {
+  position: absolute;
+  bottom: 6px;
+  left: 6px;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: rgba(15, 20, 25, 0.72);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  backdrop-filter: blur(4px);
+}
+
+.composer-media-add-btn {
+  flex: 0 0 112px;
+  width: 112px;
+  height: 112px;
+  border-radius: 14px;
+  border: 1.5px dashed rgba(252, 132, 36, 0.45);
+  background: rgba(255, 255, 255, 0.75);
+  color: var(--accent);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.16s ease, border-color 0.16s ease, transform 0.14s ease;
+}
+
+.composer-media-add-btn svg {
+  width: 24px;
+  height: 24px;
+}
+
+.composer-media-add-btn:hover {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  transform: translateY(-1px);
 }
 
 .composer-media-thumb img {
@@ -1914,7 +2038,8 @@ video {
 }
 
 .comment-reply-btn,
-.comment-like-btn {
+.comment-like-btn,
+.comment-delete-btn {
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -1923,6 +2048,10 @@ video {
   font-weight: 600;
   color: var(--text-muted);
   cursor: pointer;
+}
+
+.comment-delete-btn:hover {
+  color: var(--danger);
 }
 
 .comment-like-btn svg {
@@ -4314,6 +4443,9 @@ video {
   display: flex;
   flex-direction: column;
   max-width: min(82%, 440px);
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
 }
 
 .chat-msg-row.is-mine {
@@ -4334,6 +4466,9 @@ video {
   white-space: pre-wrap;
   word-break: break-word;
   box-shadow: 0 1px 2px rgba(15, 20, 25, 0.04);
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
 }
 
 .chat-msg-row.is-mine .chat-bubble {

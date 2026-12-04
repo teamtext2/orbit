@@ -1706,17 +1706,13 @@
     if (mediaUrls.length === 1) {
       return `<div class="post-media${nsfwClass}"><img src="${escapeHtml(mediaUrls[0])}" alt="Post image" loading="lazy" data-open-gallery="${escapeHtml(post.id)}" data-gallery-index="0" />${nsfwOverlayHtml}</div>`;
     }
-    const gridClass = mediaUrls.length === 2 ? 'count-2' : mediaUrls.length === 3 ? 'count-3' : 'count-4';
-    const visibleUrls = mediaUrls.slice(0, 4);
-    const extraCount = mediaUrls.length - 4;
     return `
-      <div class="post-media${nsfwClass}">
-        <div class="post-media-grid ${gridClass}">
-          ${visibleUrls
+      <div class="post-media post-media-carousel-wrap${nsfwClass}">
+        <div class="post-media-carousel">
+          ${mediaUrls
             .map(
-              (url, idx) => `<div class="post-media-cell">
-                <img src="${escapeHtml(url)}" alt="Post image" loading="lazy" data-open-gallery="${escapeHtml(post.id)}" data-gallery-index="${idx}" />
-                ${idx === 3 && extraCount > 0 ? `<div class="post-media-more-overlay">+${extraCount}</div>` : ''}
+              (url, idx) => `<div class="post-media-slide">
+                <img src="${escapeHtml(url)}" alt="Post image ${idx + 1}" loading="lazy" data-open-gallery="${escapeHtml(post.id)}" data-gallery-index="${idx}" />
               </div>`
             )
             .join('')}
@@ -3084,28 +3080,55 @@
     }
   }
 
-  function loadCanvasImageSafe(url) {
+  function loadCanvasImageSafe(url, handle = '') {
     return new Promise((resolve) => {
-      if (!url) return resolve(null);
-      const tryImg = (src, allowFallback) => {
+      const isDefaultSvg = (u) => !u || /default-avatar\.svg(?:$|\?)/i.test(String(u));
+      const loadViaProxy = async () => {
+        if (!handle || !state.workerOnline || !state.token) return resolve(null);
+        try {
+          const proxyUrl = `${API_BASE}/api/chat/avatar-proxy?handle=${encodeURIComponent(handle)}`;
+          const resp = await fetch(proxyUrl, {
+            headers: { Authorization: `Bearer ${state.token}` },
+            cache: 'no-cache',
+          });
+          if (!resp.ok) return resolve(null);
+          const blob = await resp.blob();
+          const objUrl = URL.createObjectURL(blob);
+          const img = new Image();
+          img.onload = () => resolve(img);
+          img.onerror = () => resolve(null);
+          img.src = objUrl;
+        } catch {
+          resolve(null);
+        }
+      };
+
+      if (isDefaultSvg(url)) {
+        return loadViaProxy();
+      }
+
+      const tryDirect = (src, allowCorsFetch) => {
         const img = new Image();
         img.crossOrigin = 'anonymous';
         img.onload = () => resolve(img);
         img.onerror = async () => {
-          if (!allowFallback) return resolve(null);
-          try {
-            const resp = await fetch(url, { mode: 'cors', cache: 'no-cache' });
-            if (!resp.ok) return resolve(null);
-            const blob = await resp.blob();
-            const objUrl = URL.createObjectURL(blob);
-            tryImg(objUrl, false);
-          } catch {
-            resolve(null);
+          if (allowCorsFetch) {
+            try {
+              const resp = await fetch(src, { mode: 'cors', cache: 'no-cache' });
+              if (resp.ok) {
+                const blob = await resp.blob();
+                const objUrl = URL.createObjectURL(blob);
+                return tryDirect(objUrl, false);
+              }
+            } catch {
+              // Fall through to worker proxy
+            }
           }
+          loadViaProxy();
         };
         img.src = src;
       };
-      tryImg(url, true);
+      tryDirect(url, true);
     });
   }
 
@@ -3185,10 +3208,32 @@
     ctx.textAlign = 'center';
     ctx.fillText('SPAC2 ORBIT · STREAK', 540, 180);
 
+    const resolveLatestAvatar = (idx) => {
+      const h = String(handles[idx] || '').toLowerCase();
+      if (h && state.user && String(state.user.handle || '').toLowerCase() === h && state.user.avatar_url) {
+        return state.user.avatar_url;
+      }
+      if (
+        h &&
+        state.activeChatPartner &&
+        String(state.activeChatPartner.handle || '').toLowerCase() === h &&
+        state.activeChatPartner.avatar_url
+      ) {
+        return state.activeChatPartner.avatar_url;
+      }
+      const threadMatch = h
+        ? (state.chatThreads || []).find((t) => String(t.partner?.handle || '').toLowerCase() === h)
+        : null;
+      if (threadMatch && threadMatch.partner?.avatar_url) {
+        return threadMatch.partner.avatar_url;
+      }
+      return avatars[idx] || '';
+    };
+
     // Dual avatars with soft glowing ring & white halo
     const [img1, img2] = await Promise.all([
-      loadCanvasImageSafe(sanitizeSafeUrl(avatars[0], { allowDataImage: true })),
-      loadCanvasImageSafe(sanitizeSafeUrl(avatars[1], { allowDataImage: true })),
+      loadCanvasImageSafe(sanitizeSafeUrl(resolveLatestAvatar(0), { allowDataImage: true }), handles[0] || ''),
+      loadCanvasImageSafe(sanitizeSafeUrl(resolveLatestAvatar(1), { allowDataImage: true }), handles[1] || ''),
     ]);
     const drawAvatarCircle = (img, cx, cy, r, fallbackLabel) => {
       ctx.save();
@@ -3213,8 +3258,13 @@
       ctx.beginPath();
       ctx.arc(cx, cy, r, 0, Math.PI * 2);
       ctx.clip();
-      if (img) {
-        ctx.drawImage(img, cx - r, cy - r, r * 2, r * 2);
+      if (img && (img.naturalWidth || img.width) > 0) {
+        const iw = img.naturalWidth || img.width;
+        const ih = img.naturalHeight || img.height;
+        const side = Math.min(iw, ih);
+        const sx = (iw - side) / 2;
+        const sy = (ih - side) / 2;
+        ctx.drawImage(img, sx, sy, side, side, cx - r, cy - r, r * 2, r * 2);
       } else {
         ctx.fillStyle = '#f1f5f9';
         ctx.fillRect(cx - r, cy - r, r * 2, r * 2);
@@ -3868,6 +3918,7 @@
         swiping = false;
         pressTimer = setTimeout(() => {
           pressTimer = null;
+          try { window.getSelection()?.removeAllRanges?.(); } catch {}
           openChatMessageMenu(msg, { x: startX, y: startY });
         }, 430);
       }, { passive: true });
@@ -5241,7 +5292,14 @@
         repliesByParent.get(c.parent_id).push(c);
       });
 
-    const renderCommentHtml = (c, isReply = false) => `
+    const myHandle = String(state.user?.handle || '').toLowerCase();
+    const isPostOwner = Boolean(myHandle && String(post.user?.handle || '').toLowerCase() === myHandle);
+
+    const renderCommentHtml = (c, isReply = false) => {
+      const canDeleteComment = Boolean(
+        myHandle && (String(c.user?.handle || '').toLowerCase() === myHandle || isPostOwner)
+      );
+      return `
       <div class="comment-item">
         ${renderAvatar(c.user, 'avatar-sm')}
         <div class="post-body">
@@ -5261,10 +5319,16 @@
               <span>${c.likes_count || ''}</span>
             </button>
             <button type="button" class="comment-reply-btn" data-reply-comment="${escapeHtml(c.id)}" data-reply-handle="${escapeHtml(c.user.handle)}" data-reply-name="${escapeHtml(c.user.name)}">Reply</button>
+            ${
+              canDeleteComment
+                ? `<button type="button" class="comment-delete-btn" data-delete-comment="${escapeHtml(c.id)}">Delete</button>`
+                : ''
+            }
           </div>
         </div>
       </div>
     `;
+    };
 
     el.innerHTML = `
       <header class="view-topbar">
@@ -5347,6 +5411,35 @@
         renderPostDetailView();
         const input = document.getElementById('commentInput');
         if (input) input.focus();
+      });
+    });
+
+    el.querySelectorAll('[data-delete-comment]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        if (!requireAuth()) return;
+        const cid = btn.getAttribute('data-delete-comment');
+        if (!cid) return;
+        if (!window.confirm('Xóa bình luận này vĩnh viễn?')) return;
+
+        btn.disabled = true;
+        try {
+          if (state.workerOnline) {
+            await apiFetch(`/api/comments/${encodeURIComponent(cid)}`, { method: 'DELETE' });
+          }
+          const beforeLen = (post.comments || []).length;
+          post.comments = (post.comments || []).filter((c) => c.id !== cid && c.parent_id !== cid);
+          const removedCount = Math.max(1, beforeLen - post.comments.length);
+          post.comments_count = Math.max(0, (post.comments_count || 0) - removedCount);
+          if (state.replyingTo && (state.replyingTo.id === cid || state.replyingTo.rootParentId === cid)) {
+            state.replyingTo = null;
+          }
+          saveDemoPosts();
+          renderPostDetailView();
+          showToast('Đã xóa bình luận.', 'success');
+        } catch (err) {
+          btn.disabled = false;
+          showToast(err?.message || 'Không thể xóa bình luận.', 'error');
+        }
       });
     });
 
@@ -6666,26 +6759,129 @@
         <video src="${state.modalMediaItems[0].previewUrl}" controls></video>
         <button type="button" class="media-remove-btn" data-remove-modal-media="0" aria-label="Remove media">×</button>
       `;
-    } else if (state.modalMediaItems.length === 1) {
-      box.className = 'compose-media-preview';
-      box.innerHTML = `
-        <img src="${state.modalMediaItems[0].previewUrl}" alt="Preview" data-crop-modal-media="0" title="Click to crop" style="cursor:pointer;" />
-        <button type="button" class="media-crop-btn" data-crop-modal-media="0" aria-label="Crop image">Crop</button>
-        <button type="button" class="media-remove-btn" data-remove-modal-media="0" aria-label="Remove media">×</button>
-      `;
     } else {
+      const canAddMore = state.modalMediaItems.length < 20;
       box.className = 'compose-media-preview composer-media-grid';
-      box.innerHTML = state.modalMediaItems
-        .map(
-          (item, idx) => `
-          <div class="composer-media-thumb">
-            <img src="${item.previewUrl}" alt="Preview" data-crop-modal-media="${idx}" title="Click to crop" style="cursor:pointer;" />
+      box.innerHTML =
+        state.modalMediaItems
+          .map(
+            (item, idx) => `
+          <div class="composer-media-thumb" draggable="true" data-media-idx="${idx}" title="Kéo thả để sắp xếp thứ tự">
+            <img src="${item.previewUrl}" alt="Preview ${idx + 1}" data-crop-modal-media="${idx}" title="Nhấn để cắt ảnh" style="cursor:pointer;" draggable="false" />
+            <span class="composer-media-order">${idx + 1}</span>
             <button type="button" class="media-crop-btn" data-crop-modal-media="${idx}" aria-label="Crop image">Crop</button>
             <button type="button" class="media-remove-btn" data-remove-modal-media="${idx}" aria-label="Remove media">×</button>
           </div>`
-        )
-        .join('');
+          )
+          .join('') +
+        (canAddMore
+          ? `<button type="button" class="composer-media-add-btn" id="composeMediaAddMoreBtn" aria-label="Thêm ảnh">
+               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                 <line x1="12" y1="5" x2="12" y2="19"></line>
+                 <line x1="5" y1="12" x2="19" y2="12"></line>
+               </svg>
+               <span>Thêm ảnh</span>
+             </button>`
+          : '');
     }
+
+    const addMoreBtn = document.getElementById('composeMediaAddMoreBtn');
+    if (addMoreBtn) {
+      addMoreBtn.onclick = () => {
+        const input = document.getElementById('composeMediaInput');
+        if (input) input.click();
+      };
+    }
+
+    // Drag & drop reordering (Desktop HTML5 + Mobile Touch)
+    let dragFromIdx = null;
+    const reorderMediaItems = (fromIdx, toIdx) => {
+      if (fromIdx === null || toIdx === null || fromIdx === toIdx) return;
+      if (fromIdx < 0 || toIdx < 0 || fromIdx >= state.modalMediaItems.length || toIdx >= state.modalMediaItems.length) return;
+      const [moved] = state.modalMediaItems.splice(fromIdx, 1);
+      state.modalMediaItems.splice(toIdx, 0, moved);
+      updateComposeModalMedia();
+    };
+
+    const thumbs = box.querySelectorAll('.composer-media-thumb[data-media-idx]');
+    thumbs.forEach((thumb) => {
+      const idx = Number(thumb.getAttribute('data-media-idx'));
+
+      thumb.addEventListener('dragstart', (e) => {
+        dragFromIdx = idx;
+        thumb.classList.add('is-dragging');
+        if (e.dataTransfer) {
+          e.dataTransfer.effectAllowed = 'move';
+          e.dataTransfer.setData('text/plain', String(idx));
+        }
+      });
+
+      thumb.addEventListener('dragover', (e) => {
+        e.preventDefault();
+        if (dragFromIdx === null || dragFromIdx === idx) return;
+        thumb.classList.add('is-drag-over');
+      });
+
+      thumb.addEventListener('dragleave', () => {
+        thumb.classList.remove('is-drag-over');
+      });
+
+      thumb.addEventListener('drop', (e) => {
+        e.preventDefault();
+        thumb.classList.remove('is-drag-over');
+        const from = dragFromIdx !== null ? dragFromIdx : Number(e.dataTransfer?.getData('text/plain'));
+        dragFromIdx = null;
+        if (!Number.isNaN(from)) reorderMediaItems(from, idx);
+      });
+
+      thumb.addEventListener('dragend', () => {
+        dragFromIdx = null;
+        thumbs.forEach((t) => t.classList.remove('is-dragging', 'is-drag-over'));
+      });
+
+      let touchActive = false;
+      let touchStartX = 0;
+      let touchStartY = 0;
+      let touchTargetIdx = null;
+
+      thumb.addEventListener('touchstart', (e) => {
+        if (e.target.closest('button') || !e.touches || !e.touches[0]) return;
+        touchStartX = e.touches[0].clientX;
+        touchStartY = e.touches[0].clientY;
+        touchActive = false;
+        touchTargetIdx = null;
+      }, { passive: true });
+
+      thumb.addEventListener('touchmove', (e) => {
+        if (!e.touches || !e.touches[0]) return;
+        const tx = e.touches[0].clientX;
+        const ty = e.touches[0].clientY;
+        if (!touchActive) {
+          if (Math.hypot(tx - touchStartX, ty - touchStartY) < 14) return;
+          touchActive = true;
+          thumb.classList.add('is-dragging');
+        }
+        e.preventDefault();
+        const overEl = document.elementFromPoint(tx, ty)?.closest('.composer-media-thumb[data-media-idx]');
+        thumbs.forEach((t) => t.classList.remove('is-drag-over'));
+        if (overEl && overEl !== thumb) {
+          overEl.classList.add('is-drag-over');
+          touchTargetIdx = Number(overEl.getAttribute('data-media-idx'));
+        } else {
+          touchTargetIdx = null;
+        }
+      }, { passive: false });
+
+      thumb.addEventListener('touchend', () => {
+        if (!touchActive) return;
+        touchActive = false;
+        thumbs.forEach((t) => t.classList.remove('is-dragging', 'is-drag-over'));
+        if (touchTargetIdx !== null && touchTargetIdx !== idx) {
+          reorderMediaItems(idx, touchTargetIdx);
+        }
+        touchTargetIdx = null;
+      });
+    });
 
     box.querySelectorAll('[data-crop-modal-media]').forEach((el) => {
       el.onclick = () => {

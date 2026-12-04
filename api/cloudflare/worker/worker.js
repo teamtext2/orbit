@@ -529,11 +529,16 @@ export default {
         }
       }
 
-      // Comment Like
+      // Comment Like & Delete
       const commentLikeMatch = url.pathname.match(/^\/api\/comments\/([^/]+)\/like$/);
       if (commentLikeMatch && request.method === 'POST') {
         if (!currentUser) return json({ error: 'Unauthorized' }, 401, corsHeaders);
         return await handleToggleCommentLike(env, currentUser, decodeURIComponent(commentLikeMatch[1]), corsHeaders, ctx);
+      }
+      const commentDeleteMatch = url.pathname.match(/^\/api\/comments\/([^/]+)$/);
+      if (commentDeleteMatch && request.method === 'DELETE') {
+        if (!currentUser) return json({ error: 'Unauthorized' }, 401, corsHeaders);
+        return await handleDeleteComment(env, currentUser, decodeURIComponent(commentDeleteMatch[1]), corsHeaders);
       }
 
       // Direct Chat (delegated to chat.js)
@@ -2236,6 +2241,35 @@ async function handleAddComment(env, currentUser, postId, body, corsHeaders, ctx
     201,
     corsHeaders
   );
+}
+
+async function handleDeleteComment(env, currentUser, commentId, corsHeaders) {
+  const comment = await env.DB.prepare(
+    `SELECT c.id, c.post_id, c.user_id, p.user_id AS post_user_id
+     FROM comments c
+     JOIN posts p ON p.id = c.post_id
+     WHERE c.id = ? LIMIT 1`
+  ).bind(commentId).first();
+  if (!comment) return json({ error: 'Comment not found' }, 404, corsHeaders);
+
+  if (comment.user_id !== currentUser.id && comment.post_user_id !== currentUser.id) {
+    return json({ error: 'Forbidden' }, 403, corsHeaders);
+  }
+
+  const repliesRes = await env.DB.prepare(
+    `SELECT id FROM comments WHERE parent_id = ?`
+  ).bind(commentId).all();
+  const idsToDelete = [commentId, ...(repliesRes.results || []).map((r) => r.id)];
+  const placeholders = idsToDelete.map(() => '?').join(',');
+  const deletedCount = idsToDelete.length;
+
+  await env.DB.batch([
+    env.DB.prepare(`DELETE FROM comment_likes WHERE comment_id IN (${placeholders})`).bind(...idsToDelete),
+    env.DB.prepare(`DELETE FROM comments WHERE id IN (${placeholders})`).bind(...idsToDelete),
+    env.DB.prepare(`UPDATE posts SET comments_count = MAX(0, comments_count - ?) WHERE id = ?`).bind(deletedCount, comment.post_id),
+  ]);
+
+  return json({ deleted: true, deleted_ids: idsToDelete, deleted_count: deletedCount }, 200, corsHeaders);
 }
 
 // ============================================================================

@@ -7,6 +7,7 @@ import {
   SAFE_CHAT_IMAGE_MIMES,
   json,
   parseMediaUrls,
+  extractR2Key,
   mapPostRows,
 } from './utils.js';
 import { sendPushToUsers } from './push.js';
@@ -894,9 +895,88 @@ async function handleServeEncryptedChatMedia(env, currentUser, key, corsHeaders)
   }
 }
 
+async function handleChatAvatarProxy(url, env, corsHeaders) {
+  const handle = String(url.searchParams.get('handle') || '').replace(/^@+/, '').trim().toLowerCase();
+  if (!handle) return new Response('Missing handle', { status: 400, headers: corsHeaders });
+
+  const row = await env.DB.prepare(
+    `SELECT COALESCE(NULLIF(op.avatar_url, ''), u.avatar_url) AS avatar_url
+     FROM users u
+     LEFT JOIN orbit_user_profiles op ON op.user_id = u.id
+     WHERE LOWER(u.handle) = ? OR LOWER(op.custom_handle) = ?
+     LIMIT 1`
+  ).bind(handle, handle).first();
+
+  const avatarUrl = String(row?.avatar_url || '').trim();
+  if (!avatarUrl || avatarUrl === DEFAULT_AVATAR_URL || /\.svg(?:$|\?)/i.test(avatarUrl)) {
+    return new Response('Default avatar', { status: 404, headers: corsHeaders });
+  }
+
+  const r2Key = extractR2Key(avatarUrl, env);
+  if (r2Key && env.MEDIA_BUCKET) {
+    const obj = await env.MEDIA_BUCKET.get(r2Key);
+    if (obj) {
+      const ct = String(obj.httpMetadata?.contentType || 'image/jpeg');
+      return new Response(obj.body, {
+        status: 200,
+        headers: {
+          'Content-Type': ct.startsWith('image/') ? ct : 'image/jpeg',
+          'Cache-Control': 'public, max-age=3600',
+          'X-Content-Type-Options': 'nosniff',
+          ...corsHeaders,
+        },
+      });
+    }
+  }
+
+  let parsed;
+  try {
+    parsed = new URL(avatarUrl);
+  } catch {
+    return new Response('Invalid avatar URL', { status: 400, headers: corsHeaders });
+  }
+  if (parsed.protocol !== 'https:') {
+    return new Response('Forbidden URL protocol', { status: 403, headers: corsHeaders });
+  }
+  const host = parsed.hostname.toLowerCase();
+  if (
+    host === 'localhost' ||
+    host.endsWith('.local') ||
+    /^(127\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.)/.test(host)
+  ) {
+    return new Response('Forbidden host', { status: 403, headers: corsHeaders });
+  }
+
+  try {
+    const upstream = await fetch(parsed.toString(), {
+      headers: { Accept: 'image/*' },
+    });
+    if (!upstream.ok) return new Response('Upstream error', { status: 502, headers: corsHeaders });
+    const ct = String(upstream.headers.get('Content-Type') || '').toLowerCase().split(';')[0].trim();
+    if (!ct.startsWith('image/') || ct === 'image/svg+xml') {
+      return new Response('Unsupported image type', { status: 415, headers: corsHeaders });
+    }
+    return new Response(upstream.body, {
+      status: 200,
+      headers: {
+        'Content-Type': ct,
+        'Cache-Control': 'public, max-age=3600',
+        'X-Content-Type-Options': 'nosniff',
+        ...corsHeaders,
+      },
+    });
+  } catch {
+    return new Response('Avatar fetch failed', { status: 502, headers: corsHeaders });
+  }
+}
+
 export async function handleChatRoute(request, url, env, currentUser, corsHeaders, ctx) {
   if (!url.pathname.startsWith('/api/chat/')) return null;
   if (!currentUser) return json({ error: 'Unauthorized' }, 401, corsHeaders);
+
+  if (url.pathname === '/api/chat/avatar-proxy' && request.method === 'GET') {
+    return await handleChatAvatarProxy(url, env, corsHeaders);
+  }
 
   if (url.pathname === '/api/chat/media/upload' && request.method === 'POST') {
     return await handleChatMediaUpload(request, env, currentUser, corsHeaders);
