@@ -39,7 +39,7 @@ import {
 } from './chat.js';
 
 let schemaReadyPromise = null;
-const SCHEMA_VERSION = '20261203-streaks-v15';
+const SCHEMA_VERSION = '20261204-chat-reports-v16';
 
 async function ensureSchema(env) {
   if (!env.DB) return;
@@ -242,6 +242,19 @@ async function ensureSchema(env) {
         )`,
         `CREATE UNIQUE INDEX IF NOT EXISTS idx_reports_unique ON post_reports(post_id, reporter_id)`,
         `CREATE INDEX IF NOT EXISTS idx_reports_status ON post_reports(status, created_at DESC)`,
+        // 14b. Chat / Spam Reports
+        `CREATE TABLE IF NOT EXISTS chat_reports (
+          id TEXT PRIMARY KEY,
+          reporter_id INTEGER NOT NULL,
+          reported_user_id INTEGER NOT NULL,
+          reason TEXT NOT NULL DEFAULT '',
+          details TEXT NOT NULL DEFAULT '',
+          status TEXT NOT NULL DEFAULT 'pending',
+          created_at INTEGER NOT NULL,
+          FOREIGN KEY (reporter_id) REFERENCES users(id) ON DELETE CASCADE,
+          FOREIGN KEY (reported_user_id) REFERENCES users(id) ON DELETE CASCADE
+        )`,
+        `CREATE UNIQUE INDEX IF NOT EXISTS idx_chat_reports_unique ON chat_reports(reporter_id, reported_user_id)`,
         // 15. Comment Likes
         `CREATE TABLE IF NOT EXISTS comment_likes (
           user_id INTEGER NOT NULL,

@@ -1541,7 +1541,10 @@ video {
   border: 1.5px solid var(--border);
   background: var(--bg);
   cursor: grab;
-  transition: transform 0.16s ease, opacity 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+  touch-action: pan-x;
+  user-select: none;
+  -webkit-user-select: none;
+  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
 }
 
 .compose-media-preview .composer-media-thumb img {
@@ -1553,21 +1556,39 @@ video {
   max-height: none;
   object-fit: cover;
   background: var(--bg);
+  pointer-events: none;
 }
 
 .composer-media-thumb:active {
   cursor: grabbing;
 }
 
-.composer-media-thumb.is-dragging {
-  opacity: 0.45;
+.composer-media-thumb.is-drag-slot {
+  opacity: 0.25;
   transform: scale(0.95);
+  border: 1.5px dashed var(--accent);
+  box-shadow: none;
 }
 
-.composer-media-thumb.is-drag-over {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px rgba(252, 132, 36, 0.22);
-  transform: scale(1.03);
+.composer-drag-ghost {
+  position: fixed;
+  z-index: 9999;
+  margin: 0;
+  pointer-events: none;
+  border-radius: 14px;
+  overflow: hidden;
+  border: 2px solid var(--accent);
+  box-shadow: 0 20px 44px rgba(15, 20, 25, 0.24), 0 6px 16px rgba(252, 132, 36, 0.18);
+  will-change: transform, opacity;
+  transform: translate3d(0, 0, 0) scale(1.06) rotate(1deg);
+  transition: box-shadow 0.18s ease;
+}
+
+.composer-drag-ghost img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
 }
 
 .composer-media-order {
@@ -4484,6 +4505,20 @@ video {
   overflow-anchor: none;
   -webkit-overflow-scrolling: touch;
   overscroll-behavior-y: contain;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.chat-messages-list::-webkit-scrollbar,
+.chat-room::-webkit-scrollbar,
+#view-chat::-webkit-scrollbar {
+  display: none;
+}
+
+.chat-room,
+#view-chat {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
 }
 
 .chat-media-box.is-single img[data-chat-enc-src] {

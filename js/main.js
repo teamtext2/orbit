@@ -4367,6 +4367,10 @@
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="21 8 21 21 3 21 3 8"/><rect x="1" y="3" width="22" height="5"/><line x1="10" y1="12" x2="14" y2="12"/></svg>
               <span>${isArchived ? 'Bỏ lưu trữ' : 'Lưu trữ'}</span>
             </button>
+            <button type="button" data-thread-sheet-report>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" y1="22" x2="4" y2="15"/></svg>
+              <span>Báo cáo spam</span>
+            </button>
             <button type="button" class="danger" data-thread-sheet-delete>
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
               <span>Xóa đoạn chat</span>
@@ -4400,6 +4404,10 @@
       backdrop.querySelector('[data-thread-sheet-archive]')?.addEventListener('click', () => {
         closeChatMessageMenu();
         toggleChatThreadPref(handle, 'archive');
+      });
+      backdrop.querySelector('[data-thread-sheet-report]')?.addEventListener('click', () => {
+        closeChatMessageMenu();
+        openReportChatModal(handle, displayName);
       });
       backdrop.querySelector('[data-thread-sheet-delete]')?.addEventListener('click', () => {
         closeChatMessageMenu();
@@ -6971,8 +6979,8 @@
         state.modalMediaItems
           .map(
             (item, idx) => `
-          <div class="composer-media-thumb" draggable="true" data-media-idx="${idx}" title="Kéo thả để sắp xếp thứ tự">
-            <img src="${item.previewUrl}" alt="Preview ${idx + 1}" data-crop-modal-media="${idx}" title="Nhấn để cắt ảnh" style="cursor:pointer;" draggable="false" />
+          <div class="composer-media-thumb" draggable="false" data-media-idx="${idx}" title="Ấn giữ và kéo để sắp xếp thứ tự">
+            <img src="${item.previewUrl}" alt="Preview ${idx + 1}" data-crop-modal-media="${idx}" style="cursor:pointer;" draggable="false" />
             <span class="composer-media-order">${idx + 1}</span>
             <button type="button" class="media-crop-btn" data-crop-modal-media="${idx}" aria-label="Crop image">Crop</button>
             <button type="button" class="media-remove-btn" data-remove-modal-media="${idx}" aria-label="Remove media">×</button>
@@ -7005,99 +7013,164 @@
       }
     };
 
-    // Drag & drop reordering (Desktop HTML5 + Mobile Touch)
-    let dragFromIdx = null;
-    const reorderMediaItems = (fromIdx, toIdx) => {
-      if (fromIdx === null || toIdx === null || fromIdx === toIdx) return;
-      if (fromIdx < 0 || toIdx < 0 || fromIdx >= state.modalMediaItems.length || toIdx >= state.modalMediaItems.length) return;
-      const [moved] = state.modalMediaItems.splice(fromIdx, 1);
-      state.modalMediaItems.splice(toIdx, 0, moved);
-      updateComposeModalMedia();
-      saveComposeDraft({ immediate: true });
+    // Smooth 60fps floating drag-and-drop reordering (Mouse + Touch press-and-hold)
+    let suppressNextTapUntil = 0;
+    const syncThumbIndices = () => {
+      const ordered = Array.from(box.querySelectorAll('.composer-media-thumb[data-media-idx]'));
+      ordered.forEach((el, i) => {
+        el.setAttribute('data-media-idx', String(i));
+        const orderEl = el.querySelector('.composer-media-order');
+        if (orderEl) orderEl.textContent = String(i + 1);
+        el.querySelectorAll('[data-crop-modal-media]').forEach((c) => c.setAttribute('data-crop-modal-media', String(i)));
+        el.querySelectorAll('[data-remove-modal-media]').forEach((r) => r.setAttribute('data-remove-modal-media', String(i)));
+      });
     };
 
     const thumbs = box.querySelectorAll('.composer-media-thumb[data-media-idx]');
     thumbs.forEach((thumb) => {
-      const idx = Number(thumb.getAttribute('data-media-idx'));
+      thumb.addEventListener('pointerdown', (e) => {
+        if (e.target.closest('button') || (e.pointerType === 'mouse' && e.button !== 0)) return;
+        if (state.modalMediaItems.length < 2) return;
 
-      thumb.addEventListener('dragstart', (e) => {
-        dragFromIdx = idx;
-        thumb.classList.add('is-dragging');
-        if (e.dataTransfer) {
-          e.dataTransfer.effectAllowed = 'move';
-          e.dataTransfer.setData('text/plain', String(idx));
+        const pointerId = e.pointerId;
+        const isTouch = e.pointerType !== 'mouse';
+        const startX = e.clientX;
+        const startY = e.clientY;
+        let lastX = startX;
+        let lastY = startY;
+        let dragging = false;
+        let holdTimer = null;
+        let ghost = null;
+        let startRect = null;
+        let rafId = null;
+
+        const beginDrag = () => {
+          if (dragging) return;
+          dragging = true;
+          try { thumb.setPointerCapture(pointerId); } catch {}
+          if (isTouch && navigator.vibrate) {
+            try { navigator.vibrate(12); } catch {}
+          }
+          startRect = thumb.getBoundingClientRect();
+          ghost = thumb.cloneNode(true);
+          ghost.className = 'composer-drag-ghost';
+          ghost.style.left = `${startRect.left}px`;
+          ghost.style.top = `${startRect.top}px`;
+          ghost.style.width = `${startRect.width}px`;
+          ghost.style.height = `${startRect.height}px`;
+          ghost.querySelectorAll('.media-crop-btn, .media-remove-btn').forEach((b) => b.remove());
+          document.body.appendChild(ghost);
+          thumb.classList.add('is-drag-slot');
+        };
+
+        if (isTouch) {
+          holdTimer = setTimeout(beginDrag, 170);
         }
-      });
 
-      thumb.addEventListener('dragover', (e) => {
-        e.preventDefault();
-        if (dragFromIdx === null || dragFromIdx === idx) return;
-        thumb.classList.add('is-drag-over');
-      });
+        const updateDragFrame = () => {
+          rafId = null;
+          if (!dragging || !ghost || !startRect) return;
+          const dx = lastX - startRect.left - startRect.width / 2;
+          const dy = lastY - startRect.top - startRect.height / 2;
+          const rot = Math.max(-4, Math.min(4, (lastX - startX) * 0.04));
+          ghost.style.transform = `translate3d(${dx}px, ${dy}px, 0) scale(1.06) rotate(${rot}deg)`;
 
-      thumb.addEventListener('dragleave', () => {
-        thumb.classList.remove('is-drag-over');
-      });
+          // Smooth auto-scroll near edges
+          const boxRect = box.getBoundingClientRect();
+          if (lastX < boxRect.left + 44) box.scrollLeft -= 8;
+          else if (lastX > boxRect.right - 44) box.scrollLeft += 8;
 
-      thumb.addEventListener('drop', (e) => {
-        e.preventDefault();
-        thumb.classList.remove('is-drag-over');
-        const from = dragFromIdx !== null ? dragFromIdx : Number(e.dataTransfer?.getData('text/plain'));
-        dragFromIdx = null;
-        if (!Number.isNaN(from)) reorderMediaItems(from, idx);
-      });
+          // Live reorder when crossing sibling center
+          const siblings = Array.from(box.querySelectorAll('.composer-media-thumb[data-media-idx]'));
+          const curIdx = siblings.indexOf(thumb);
+          for (let i = 0; i < siblings.length; i++) {
+            const sib = siblings[i];
+            if (sib === thumb) continue;
+            const r = sib.getBoundingClientRect();
+            const midX = r.left + r.width / 2;
+            if ((i < curIdx && lastX < midX) || (i > curIdx && lastX > midX)) {
+              const [moved] = state.modalMediaItems.splice(curIdx, 1);
+              state.modalMediaItems.splice(i, 0, moved);
+              if (i < curIdx) {
+                box.insertBefore(thumb, sib);
+              } else {
+                box.insertBefore(thumb, sib.nextSibling);
+              }
+              syncThumbIndices();
+              break;
+            }
+          }
+        };
 
-      thumb.addEventListener('dragend', () => {
-        dragFromIdx = null;
-        thumbs.forEach((t) => t.classList.remove('is-dragging', 'is-drag-over'));
-      });
+        const onMove = (ev) => {
+          if (ev.pointerId !== pointerId) return;
+          lastX = ev.clientX;
+          lastY = ev.clientY;
+          if (!dragging) {
+            const dist = Math.hypot(lastX - startX, lastY - startY);
+            if (isTouch) {
+              if (dist > 10) {
+                clearTimeout(holdTimer);
+                holdTimer = null;
+                cleanupListeners();
+              }
+              return;
+            } else if (dist > 6) {
+              beginDrag();
+            } else {
+              return;
+            }
+          }
+          ev.preventDefault();
+          if (!rafId) rafId = requestAnimationFrame(updateDragFrame);
+        };
 
-      let touchActive = false;
-      let touchStartX = 0;
-      let touchStartY = 0;
-      let touchTargetIdx = null;
+        const finishDrag = (ev) => {
+          if (ev.pointerId !== pointerId) return;
+          clearTimeout(holdTimer);
+          holdTimer = null;
+          if (rafId) {
+            cancelAnimationFrame(rafId);
+            rafId = null;
+          }
+          cleanupListeners();
+          if (!dragging) return;
 
-      thumb.addEventListener('touchstart', (e) => {
-        if (e.target.closest('button') || !e.touches || !e.touches[0]) return;
-        touchStartX = e.touches[0].clientX;
-        touchStartY = e.touches[0].clientY;
-        touchActive = false;
-        touchTargetIdx = null;
-      }, { passive: true });
+          suppressNextTapUntil = Date.now() + 220;
+          const targetRect = thumb.getBoundingClientRect();
+          if (ghost && startRect) {
+            const settleDx = targetRect.left - startRect.left;
+            const settleDy = targetRect.top - startRect.top;
+            ghost.style.transition = 'transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.18s ease';
+            ghost.style.transform = `translate3d(${settleDx}px, ${settleDy}px, 0) scale(1) rotate(0deg)`;
+            ghost.style.opacity = '0.92';
+            const ghostRef = ghost;
+            setTimeout(() => {
+              ghostRef.remove();
+              thumb.classList.remove('is-drag-slot');
+            }, 180);
+          } else {
+            if (ghost) ghost.remove();
+            thumb.classList.remove('is-drag-slot');
+          }
+          saveComposeDraft({ immediate: true });
+        };
 
-      thumb.addEventListener('touchmove', (e) => {
-        if (!e.touches || !e.touches[0]) return;
-        const tx = e.touches[0].clientX;
-        const ty = e.touches[0].clientY;
-        if (!touchActive) {
-          if (Math.hypot(tx - touchStartX, ty - touchStartY) < 14) return;
-          touchActive = true;
-          thumb.classList.add('is-dragging');
-        }
-        e.preventDefault();
-        const overEl = document.elementFromPoint(tx, ty)?.closest('.composer-media-thumb[data-media-idx]');
-        thumbs.forEach((t) => t.classList.remove('is-drag-over'));
-        if (overEl && overEl !== thumb) {
-          overEl.classList.add('is-drag-over');
-          touchTargetIdx = Number(overEl.getAttribute('data-media-idx'));
-        } else {
-          touchTargetIdx = null;
-        }
-      }, { passive: false });
+        const cleanupListeners = () => {
+          window.removeEventListener('pointermove', onMove);
+          window.removeEventListener('pointerup', finishDrag);
+          window.removeEventListener('pointercancel', finishDrag);
+        };
 
-      thumb.addEventListener('touchend', () => {
-        if (!touchActive) return;
-        touchActive = false;
-        thumbs.forEach((t) => t.classList.remove('is-dragging', 'is-drag-over'));
-        if (touchTargetIdx !== null && touchTargetIdx !== idx) {
-          reorderMediaItems(idx, touchTargetIdx);
-        }
-        touchTargetIdx = null;
+        window.addEventListener('pointermove', onMove, { passive: false });
+        window.addEventListener('pointerup', finishDrag);
+        window.addEventListener('pointercancel', finishDrag);
       });
     });
 
     box.querySelectorAll('[data-crop-modal-media]').forEach((el) => {
       el.onclick = () => {
+        if (Date.now() < suppressNextTapUntil) return;
         const idx = Number(el.getAttribute('data-crop-modal-media'));
         const item = state.modalMediaItems[idx];
         if (!item || item.type !== 'image') return;
@@ -7461,6 +7534,53 @@
     `;
     modal.hidden = false;
     document.getElementById('closeHelpBtn').onclick = () => (modal.hidden = true);
+  }
+
+  function openReportChatModal(handle, displayName = '') {
+    if (!requireAuth()) return;
+    const modal = document.getElementById('genericModal');
+    const content = document.getElementById('genericModalContent');
+    content.innerHTML = `
+      <h3>Báo cáo đoạn chat</h3>
+      <p style="margin:-4px 0 12px; font-size:13px; color:var(--text-muted);">${escapeHtml(displayName || `@${handle}`)}</p>
+      <div class="form-field">
+        <label for="reportReasonSelect">Lý do</label>
+        <select id="reportReasonSelect">
+          <option value="Spam">Spam / Tin nhắn rác</option>
+          <option value="Harassment or hate speech">Quấy rối hoặc ngôn từ thù ghét</option>
+          <option value="Inappropriate content">Nội dung không phù hợp</option>
+          <option value="Scam or impersonation">Lừa đảo / Giả mạo</option>
+          <option value="Other">Khác</option>
+        </select>
+      </div>
+      <div class="form-field">
+        <label for="reportDetailsInput">Chi tiết thêm (không bắt buộc)</label>
+        <textarea id="reportDetailsInput" rows="3" maxlength="400" placeholder="Mô tả vấn đề bạn gặp phải..."></textarea>
+      </div>
+      <div style="display:flex; justify-content:flex-end; gap:10px;">
+        <button type="button" class="btn-secondary btn-sm" id="cancelReportBtn">Hủy</button>
+        <button type="button" class="btn-primary btn-sm" id="submitReportBtn">Gửi báo cáo</button>
+      </div>
+    `;
+    modal.hidden = false;
+    document.getElementById('cancelReportBtn').onclick = () => (modal.hidden = true);
+    document.getElementById('submitReportBtn').onclick = async () => {
+      const reason = document.getElementById('reportReasonSelect').value;
+      const details = document.getElementById('reportDetailsInput').value.trim();
+      if (state.workerOnline) {
+        try {
+          await apiFetch(`/api/chat/threads/${encodeURIComponent(handle)}/report`, {
+            method: 'POST',
+            body: JSON.stringify({ reason, details }),
+          });
+        } catch (err) {
+          showToast(`Không thể gửi báo cáo: ${err.message || 'Lỗi máy chủ'}`);
+          return;
+        }
+      }
+      modal.hidden = true;
+      showToast('Đã gửi báo cáo. Cảm ơn bạn!');
+    };
   }
 
   function openReportPostModal(postId) {

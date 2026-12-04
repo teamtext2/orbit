@@ -970,6 +970,33 @@ async function handleChatAvatarProxy(url, env, corsHeaders) {
   }
 }
 
+async function handleReportChatThread(env, currentUser, partnerHandle, body, corsHeaders) {
+  const cleanHandle = String(partnerHandle || '').replace(/^@+/, '').trim();
+  if (!cleanHandle) return json({ error: 'Missing handle' }, 400, corsHeaders);
+
+  const partner = await env.DB.prepare(
+    `SELECT id FROM users WHERE LOWER(handle) = LOWER(?) LIMIT 1`
+  ).bind(cleanHandle).first();
+  if (!partner) return json({ error: 'User not found' }, 404, corsHeaders);
+  if (partner.id === currentUser.id) return json({ error: 'Cannot report yourself' }, 400, corsHeaders);
+
+  const reason = String(body?.reason || 'Spam').trim().slice(0, 80) || 'Spam';
+  const details = String(body?.details || '').trim().slice(0, 400);
+  const now = Date.now();
+
+  await env.DB.prepare(
+    `INSERT INTO chat_reports (id, reporter_id, reported_user_id, reason, details, status, created_at)
+     VALUES (?, ?, ?, ?, ?, 'pending', ?)
+     ON CONFLICT(reporter_id, reported_user_id) DO UPDATE SET
+       reason = excluded.reason,
+       details = excluded.details,
+       status = 'pending',
+       created_at = excluded.created_at`
+  ).bind(crypto.randomUUID(), currentUser.id, partner.id, reason, details, now).run();
+
+  return json({ status: 'reported' }, 201, corsHeaders);
+}
+
 export async function handleChatRoute(request, url, env, currentUser, corsHeaders, ctx) {
   if (!url.pathname.startsWith('/api/chat/')) return null;
   if (!currentUser) return json({ error: 'Unauthorized' }, 401, corsHeaders);
@@ -995,6 +1022,17 @@ export async function handleChatRoute(request, url, env, currentUser, corsHeader
       currentUser,
       decodeURIComponent(chatThreadActionMatch[1]),
       chatThreadActionMatch[2],
+      corsHeaders
+    );
+  }
+  const chatThreadReportMatch = url.pathname.match(/^\/api\/chat\/threads\/([^/]+)\/report$/);
+  if (chatThreadReportMatch && request.method === 'POST') {
+    const body = await request.json().catch(() => ({}));
+    return await handleReportChatThread(
+      env,
+      currentUser,
+      decodeURIComponent(chatThreadReportMatch[1]),
+      body,
       corsHeaders
     );
   }
