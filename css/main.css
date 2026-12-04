@@ -966,7 +966,7 @@ video {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 0 16px 12px;
+  padding: 10px 16px 12px;
   overflow-x: auto;
   scrollbar-width: none;
 }

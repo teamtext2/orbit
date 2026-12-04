@@ -5068,14 +5068,12 @@
   }
 
   function getPostShareUrl(postId) {
-    const base = CONFIG.WORKER_URL.replace(/\/+$/, '');
-    return `${base}/p/${encodeURIComponent(postId)}`;
+    return `https://orbit.spac2.com/post/${encodeURIComponent(postId)}`;
   }
 
   function getProfileShareUrl(handle) {
-    const base = CONFIG.WORKER_URL.replace(/\/+$/, '');
     const clean = String(handle || '').replace(/^@+/, '').trim();
-    return `${base}/u/${encodeURIComponent(clean)}`;
+    return `https://orbit.spac2.com/u/${encodeURIComponent(clean)}`;
   }
 
   async function copyToClipboard(text) {

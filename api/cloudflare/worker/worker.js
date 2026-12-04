@@ -416,9 +416,12 @@ export default {
         if (callRes) return callRes;
       }
 
-      // Per-Post Open Graph Share Card: GET /p/<postId>
-      if (request.method === 'GET' && url.pathname.startsWith('/p/')) {
-        const sharePostId = decodeURIComponent(url.pathname.slice('/p/'.length)).replace(/\/+$/, '');
+      // Per-Post Open Graph Share Card: GET /post/<postId> or GET /p/<postId>
+      if (request.method === 'GET' && (url.pathname.startsWith('/post/') || url.pathname.startsWith('/p/'))) {
+        const rawPostId = url.pathname.startsWith('/post/')
+          ? url.pathname.slice('/post/'.length)
+          : url.pathname.slice('/p/'.length);
+        const sharePostId = decodeURIComponent(rawPostId).replace(/\/+$/, '');
         if (sharePostId) {
           return await handleServePostOpenGraph(env, sharePostId);
         }
@@ -1802,7 +1805,7 @@ function escapeOgHtml(str) {
 
 async function handleServePostOpenGraph(env, postId) {
   const targetAppUrl = `https://orbit.spac2.com/#post/${encodeURIComponent(postId)}`;
-  const shareUrl = `https://api.orbit.spac2.com/p/${encodeURIComponent(postId)}`;
+  const shareUrl = `https://orbit.spac2.com/post/${encodeURIComponent(postId)}`;
   const defaultImage = 'https://orbit.spac2.com/media/thum.png?v=7';
 
   let ogTitle = 'Spac2 Orbit — Share every moment';
@@ -1929,7 +1932,7 @@ async function handleServeUserOpenGraph(env, handle) {
   }
 
   const targetAppUrl = `https://orbit.spac2.com/#profile/${encodeURIComponent(resolvedHandle)}`;
-  const shareUrl = `https://api.orbit.spac2.com/u/${encodeURIComponent(resolvedHandle)}`;
+  const shareUrl = `https://orbit.spac2.com/u/${encodeURIComponent(resolvedHandle)}`;
 
   const html = `<!DOCTYPE html>
 <html lang="en">
