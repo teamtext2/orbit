@@ -6924,7 +6924,7 @@
       textarea.style.height = 'auto';
       textarea.style.height = `${Math.min(textarea.scrollHeight, 240)}px`;
     }
-    const left = 5000 - textarea.value.length;
+    const left = 10000 - textarea.value.length;
     document.getElementById('composeCharCount').textContent = String(left);
     document.getElementById('composeSubmitBtn').disabled =
       !textarea.value.trim() && state.modalMediaItems.length === 0 && !state.quotingPost;

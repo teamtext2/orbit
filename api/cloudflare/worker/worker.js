@@ -1584,7 +1584,7 @@ function isSupportedVideoEmbedUrl(rawUrl) {
 }
 
 async function handleCreatePost(env, currentUser, body, corsHeaders, ctx) {
-  const content = String(body.content || '').trim().slice(0, 5000);
+  const content = String(body.content || '').trim().slice(0, 10000);
   const rawUrls = Array.isArray(body.media_urls)
     ? body.media_urls.map((u) => sanitizeStoredMediaUrl(u)).filter(Boolean)
     : [];
