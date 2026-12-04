@@ -6975,14 +6975,25 @@
     } else {
       const canAddMore = state.modalMediaItems.length < 20;
       box.className = 'compose-media-preview composer-media-grid';
+      const canReorder = state.modalMediaItems.length >= 2;
       box.innerHTML =
         state.modalMediaItems
           .map(
             (item, idx) => `
-          <div class="composer-media-thumb" draggable="false" data-media-idx="${idx}" title="Ấn giữ và kéo để sắp xếp thứ tự">
+          <div class="composer-media-thumb" draggable="false" data-media-idx="${idx}" title="Nhấn ảnh để cắt · Giữ hoặc kéo nút ⋮⋮ để sắp xếp">
             <img src="${item.previewUrl}" alt="Preview ${idx + 1}" data-crop-modal-media="${idx}" style="cursor:pointer;" draggable="false" />
             <span class="composer-media-order">${idx + 1}</span>
-            <button type="button" class="media-crop-btn" data-crop-modal-media="${idx}" aria-label="Crop image">Crop</button>
+            ${
+              canReorder
+                ? `<span class="composer-drag-grip" role="button" aria-label="Kéo để sắp xếp">
+                     <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                       <circle cx="5.5" cy="3.5" r="1.3"/><circle cx="10.5" cy="3.5" r="1.3"/>
+                       <circle cx="5.5" cy="8" r="1.3"/><circle cx="10.5" cy="8" r="1.3"/>
+                       <circle cx="5.5" cy="12.5" r="1.3"/><circle cx="10.5" cy="12.5" r="1.3"/>
+                     </svg>
+                   </span>`
+                : ''
+            }
             <button type="button" class="media-remove-btn" data-remove-modal-media="${idx}" aria-label="Remove media">×</button>
           </div>`
           )
@@ -7013,7 +7024,7 @@
       }
     };
 
-    // Smooth 60fps floating drag-and-drop reordering (Mouse + Touch press-and-hold)
+    // Smooth 60fps drag-and-drop (Native Touch + Mouse, instant on grip or 180ms hold anywhere)
     let suppressNextTapUntil = 0;
     const syncThumbIndices = () => {
       const ordered = Array.from(box.querySelectorAll('.composer-media-thumb[data-media-idx]'));
@@ -7028,14 +7039,8 @@
 
     const thumbs = box.querySelectorAll('.composer-media-thumb[data-media-idx]');
     thumbs.forEach((thumb) => {
-      thumb.addEventListener('pointerdown', (e) => {
-        if (e.target.closest('button') || (e.pointerType === 'mouse' && e.button !== 0)) return;
-        if (state.modalMediaItems.length < 2) return;
-
-        const pointerId = e.pointerId;
-        const isTouch = e.pointerType !== 'mouse';
-        const startX = e.clientX;
-        const startY = e.clientY;
+      const startReorderSession = (startX, startY, isTouch, instant) => {
+        if (state.modalMediaItems.length < 2) return null;
         let lastX = startX;
         let lastY = startY;
         let dragging = false;
@@ -7047,9 +7052,9 @@
         const beginDrag = () => {
           if (dragging) return;
           dragging = true;
-          try { thumb.setPointerCapture(pointerId); } catch {}
+          suppressNextTapUntil = Date.now() + 400;
           if (isTouch && navigator.vibrate) {
-            try { navigator.vibrate(12); } catch {}
+            try { navigator.vibrate(14); } catch {}
           }
           startRect = thumb.getBoundingClientRect();
           ghost = thumb.cloneNode(true);
@@ -7058,29 +7063,31 @@
           ghost.style.top = `${startRect.top}px`;
           ghost.style.width = `${startRect.width}px`;
           ghost.style.height = `${startRect.height}px`;
-          ghost.querySelectorAll('.media-crop-btn, .media-remove-btn').forEach((b) => b.remove());
+          ghost.querySelectorAll('.media-remove-btn, .composer-drag-grip').forEach((b) => b.remove());
           document.body.appendChild(ghost);
           thumb.classList.add('is-drag-slot');
         };
 
-        if (isTouch) {
-          holdTimer = setTimeout(beginDrag, 170);
+        if (instant) {
+          beginDrag();
+        } else if (isTouch) {
+          holdTimer = setTimeout(beginDrag, 180);
         }
 
         const updateDragFrame = () => {
           rafId = null;
           if (!dragging || !ghost || !startRect) return;
-          const dx = lastX - startRect.left - startRect.width / 2;
-          const dy = lastY - startRect.top - startRect.height / 2;
-          const rot = Math.max(-4, Math.min(4, (lastX - startX) * 0.04));
-          ghost.style.transform = `translate3d(${dx}px, ${dy}px, 0) scale(1.06) rotate(${rot}deg)`;
+          const dx = lastX - startX;
+          const dy = lastY - startY;
+          const rot = Math.max(-3.5, Math.min(3.5, dx * 0.03));
+          ghost.style.transform = `translate3d(${dx}px, ${dy}px, 0) scale(1.05) rotate(${rot}deg)`;
 
-          // Smooth auto-scroll near edges
+          // Smooth auto-scroll near strip edges
           const boxRect = box.getBoundingClientRect();
-          if (lastX < boxRect.left + 44) box.scrollLeft -= 8;
-          else if (lastX > boxRect.right - 44) box.scrollLeft += 8;
+          if (lastX < boxRect.left + 48) box.scrollLeft -= 9;
+          else if (lastX > boxRect.right - 48) box.scrollLeft += 9;
 
-          // Live reorder when crossing sibling center
+          // Live swap when pointer crosses sibling horizontal midpoint
           const siblings = Array.from(box.querySelectorAll('.composer-media-thumb[data-media-idx]'));
           const curIdx = siblings.indexOf(thumb);
           for (let i = 0; i < siblings.length; i++) {
@@ -7102,69 +7109,103 @@
           }
         };
 
-        const onMove = (ev) => {
-          if (ev.pointerId !== pointerId) return;
-          lastX = ev.clientX;
-          lastY = ev.clientY;
-          if (!dragging) {
-            const dist = Math.hypot(lastX - startX, lastY - startY);
-            if (isTouch) {
-              if (dist > 10) {
-                clearTimeout(holdTimer);
-                holdTimer = null;
-                cleanupListeners();
+        return {
+          isDragging: () => dragging,
+          move(x, y, ev) {
+            lastX = x;
+            lastY = y;
+            if (!dragging) {
+              const dist = Math.hypot(lastX - startX, lastY - startY);
+              if (isTouch) {
+                if (dist > 16) {
+                  clearTimeout(holdTimer);
+                  holdTimer = null;
+                  return 'abort';
+                }
+                return 'wait';
               }
-              return;
-            } else if (dist > 6) {
-              beginDrag();
-            } else {
-              return;
+              if (dist > 5) beginDrag();
+              else return 'wait';
             }
-          }
-          ev.preventDefault();
-          if (!rafId) rafId = requestAnimationFrame(updateDragFrame);
-        };
-
-        const finishDrag = (ev) => {
-          if (ev.pointerId !== pointerId) return;
-          clearTimeout(holdTimer);
-          holdTimer = null;
-          if (rafId) {
-            cancelAnimationFrame(rafId);
-            rafId = null;
-          }
-          cleanupListeners();
-          if (!dragging) return;
-
-          suppressNextTapUntil = Date.now() + 220;
-          const targetRect = thumb.getBoundingClientRect();
-          if (ghost && startRect) {
-            const settleDx = targetRect.left - startRect.left;
-            const settleDy = targetRect.top - startRect.top;
-            ghost.style.transition = 'transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.18s ease';
-            ghost.style.transform = `translate3d(${settleDx}px, ${settleDy}px, 0) scale(1) rotate(0deg)`;
-            ghost.style.opacity = '0.92';
-            const ghostRef = ghost;
-            setTimeout(() => {
-              ghostRef.remove();
+            if (ev && ev.cancelable) ev.preventDefault();
+            if (!rafId) rafId = requestAnimationFrame(updateDragFrame);
+            return 'drag';
+          },
+          end() {
+            clearTimeout(holdTimer);
+            holdTimer = null;
+            if (rafId) {
+              cancelAnimationFrame(rafId);
+              rafId = null;
+            }
+            if (!dragging) return;
+            suppressNextTapUntil = Date.now() + 260;
+            const targetRect = thumb.getBoundingClientRect();
+            if (ghost && startRect) {
+              const settleDx = targetRect.left - startRect.left;
+              const settleDy = targetRect.top - startRect.top;
+              ghost.style.transition = 'transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.18s ease';
+              ghost.style.transform = `translate3d(${settleDx}px, ${settleDy}px, 0) scale(1) rotate(0deg)`;
+              ghost.style.opacity = '0.94';
+              const ghostRef = ghost;
+              setTimeout(() => {
+                ghostRef.remove();
+                thumb.classList.remove('is-drag-slot');
+              }, 180);
+            } else {
+              if (ghost) ghost.remove();
               thumb.classList.remove('is-drag-slot');
-            }, 180);
-          } else {
-            if (ghost) ghost.remove();
-            thumb.classList.remove('is-drag-slot');
-          }
-          saveComposeDraft({ immediate: true });
+            }
+            saveComposeDraft({ immediate: true });
+          },
         };
+      };
 
-        const cleanupListeners = () => {
-          window.removeEventListener('pointermove', onMove);
-          window.removeEventListener('pointerup', finishDrag);
-          window.removeEventListener('pointercancel', finishDrag);
+      // Native Touch Events (prevents browser pointercancel when dragging on mobile!)
+      thumb.addEventListener('touchstart', (e) => {
+        if (e.target.closest('[data-remove-modal-media]') || !e.touches || !e.touches[0]) return;
+        const t = e.touches[0];
+        const onGrip = Boolean(e.target.closest('.composer-drag-grip'));
+        if (onGrip && e.cancelable) e.preventDefault();
+        const session = startReorderSession(t.clientX, t.clientY, true, onGrip);
+        if (!session) return;
+
+        const onTouchMove = (ev) => {
+          if (!ev.touches || !ev.touches[0]) return;
+          const res = session.move(ev.touches[0].clientX, ev.touches[0].clientY, ev);
+          if (res === 'abort') cleanupTouch();
         };
+        const onTouchEnd = () => {
+          cleanupTouch();
+          session.end();
+        };
+        const cleanupTouch = () => {
+          window.removeEventListener('touchmove', onTouchMove);
+          window.removeEventListener('touchend', onTouchEnd);
+          window.removeEventListener('touchcancel', onTouchEnd);
+        };
+        window.addEventListener('touchmove', onTouchMove, { passive: false });
+        window.addEventListener('touchend', onTouchEnd);
+        window.addEventListener('touchcancel', onTouchEnd);
+      }, { passive: false });
 
-        window.addEventListener('pointermove', onMove, { passive: false });
-        window.addEventListener('pointerup', finishDrag);
-        window.addEventListener('pointercancel', finishDrag);
+      // Desktop Mouse Events
+      thumb.addEventListener('mousedown', (e) => {
+        if (e.button !== 0 || e.target.closest('[data-remove-modal-media]')) return;
+        const onGrip = Boolean(e.target.closest('.composer-drag-grip'));
+        const session = startReorderSession(e.clientX, e.clientY, false, onGrip);
+        if (!session) return;
+
+        const onMouseMove = (ev) => {
+          session.move(ev.clientX, ev.clientY, ev);
+        };
+        const onMouseUp = () => {
+          window.removeEventListener('mousemove', onMouseMove);
+          window.removeEventListener('mouseup', onMouseUp);
+          session.end();
+        };
+        window.addEventListener('mousemove', onMouseMove);
+        window.addEventListener('mouseup', onMouseUp);
       });
     });
 
