@@ -964,8 +964,11 @@ async function handleGetFeed(request, env, currentUser, tab, limit, offset, seed
             AND (
               p.user_id = ?
               OR (
-                EXISTS(SELECT 1 FROM follows f1 WHERE f1.follower_id = p.user_id AND f1.following_id = ?)
-                AND EXISTS(SELECT 1 FROM follows f2 WHERE f2.follower_id = ? AND f2.following_id = p.user_id)
+                EXISTS(SELECT 1 FROM follows f2 WHERE f2.follower_id = ? AND f2.following_id = p.user_id)
+                AND (
+                  p.visibility = 'followers'
+                  OR EXISTS(SELECT 1 FROM follows f1 WHERE f1.follower_id = p.user_id AND f1.following_id = ?)
+                )
               )
             )
           )
@@ -1018,41 +1021,78 @@ async function handleGetForYouFeed(request, env, currentUser, limit, offset, see
   const viewerKey = currentUser ? `u:${currentUser.id}` : `ip:${ip}`;
   const now = Date.now();
   const thirtyDaysAgo = now - 30 * 24 * 3600 * 1000;
+  const fourteenDaysAgo = now - 14 * 24 * 3600 * 1000;
+  const fortyEightHoursAgo = now - 48 * 3600 * 1000;
 
-  // 1. Fetch candidate pool excluding blocked users & hidden posts
-  const candidatesRes = await env.DB.prepare(
-    `SELECT p.*, u.handle, u.is_verified, COALESCE(u.algo_status, 0) AS author_algo_status,
-            COALESCE(NULLIF(op.display_name, ''), u.name) AS name,
-            COALESCE(NULLIF(op.avatar_url, ''), u.avatar_url) AS avatar_url,
-            COALESCE(NULLIF(op.bio, ''), u.bio) AS bio,
-            EXISTS(SELECT 1 FROM likes l WHERE l.post_id = p.id AND l.user_id = ?) AS liked_by_me,
-            EXISTS(SELECT 1 FROM reposts r WHERE r.post_id = p.id AND r.user_id = ?) AS reposted_by_me,
-            EXISTS(SELECT 1 FROM post_impressions pi WHERE pi.post_id = p.id AND pi.viewer_key = ?) AS seen_by_me,
-            (SELECT COUNT(*) FROM post_impressions pi WHERE pi.post_id = p.id) AS impressions_count
-     FROM posts p
-     JOIN users u ON u.id = p.user_id
-     LEFT JOIN orbit_user_profiles op ON op.user_id = u.id
-     WHERE (
-       p.visibility = 'public'
-       OR (
-         p.visibility IN ('friends', 'followers')
-         AND (? > 0)
-         AND (
-           p.user_id = ?
-           OR (
-             EXISTS(SELECT 1 FROM follows f1 WHERE f1.follower_id = p.user_id AND f1.following_id = ?)
-             AND EXISTS(SELECT 1 FROM follows f2 WHERE f2.follower_id = ? AND f2.following_id = p.user_id)
-           )
-         )
-       )
-     )
-       AND p.user_id NOT IN (SELECT blocked_id FROM blocks WHERE blocker_id = ?)
-       AND p.id NOT IN (SELECT post_id FROM hidden_posts WHERE user_id = ?)
-     ORDER BY p.created_at DESC
-     LIMIT 150`
-  ).bind(viewerId, viewerId, viewerKey, viewerId, viewerId, viewerId, viewerId, viewerId, viewerId).all();
+  const candidateSelectSql = `
+    SELECT p.*, u.handle, u.is_verified, COALESCE(u.algo_status, 0) AS author_algo_status,
+           COALESCE(NULLIF(op.display_name, ''), u.name) AS name,
+           COALESCE(NULLIF(op.avatar_url, ''), u.avatar_url) AS avatar_url,
+           COALESCE(NULLIF(op.bio, ''), u.bio) AS bio,
+           EXISTS(SELECT 1 FROM likes l WHERE l.post_id = p.id AND l.user_id = ?) AS liked_by_me,
+           EXISTS(SELECT 1 FROM reposts r WHERE r.post_id = p.id AND r.user_id = ?) AS reposted_by_me,
+           EXISTS(SELECT 1 FROM post_impressions pi WHERE pi.post_id = p.id AND pi.viewer_key = ?) AS seen_by_me,
+           (SELECT COUNT(*) FROM post_impressions pi WHERE pi.post_id = p.id) AS impressions_count
+    FROM posts p
+    JOIN users u ON u.id = p.user_id
+    LEFT JOIN orbit_user_profiles op ON op.user_id = u.id
+    WHERE (
+      p.visibility = 'public'
+      OR (
+        p.visibility IN ('friends', 'followers')
+        AND (? > 0)
+        AND (
+          p.user_id = ?
+          OR (
+            EXISTS(SELECT 1 FROM follows f2 WHERE f2.follower_id = ? AND f2.following_id = p.user_id)
+            AND (
+              p.visibility = 'followers'
+              OR EXISTS(SELECT 1 FROM follows f1 WHERE f1.follower_id = p.user_id AND f1.following_id = ?)
+            )
+          )
+        )
+      )
+    )
+      AND p.user_id NOT IN (SELECT blocked_id FROM blocks WHERE blocker_id = ?)
+      AND p.id NOT IN (SELECT post_id FROM hidden_posts WHERE user_id = ?)
+  `;
 
-  const candidates = candidatesRes.results || [];
+  // 1. Fetch newest 150 candidates + recently commented post IDs (last 14d) so active older posts resurface
+  const [candidatesRes, activeCommentedRes] = await Promise.all([
+    env.DB.prepare(`${candidateSelectSql} ORDER BY p.created_at DESC LIMIT 150`)
+      .bind(viewerId, viewerId, viewerKey, viewerId, viewerId, viewerId, viewerId, viewerId, viewerId)
+      .all(),
+    env.DB.prepare(
+      `SELECT post_id, MAX(created_at) AS last_comment_at
+       FROM comments
+       WHERE created_at >= ?
+       GROUP BY post_id
+       ORDER BY last_comment_at DESC
+       LIMIT 40`
+    ).bind(fourteenDaysAgo).all().catch(() => ({ results: [] })),
+  ]);
+
+  const candidates = [...(candidatesRes.results || [])];
+  const candidateIdSet = new Set(candidates.map((c) => c.id));
+  const missingActiveIds = (activeCommentedRes.results || [])
+    .map((r) => r.post_id)
+    .filter((pid) => pid && !candidateIdSet.has(pid));
+
+  if (missingActiveIds.length) {
+    const ph = missingActiveIds.map(() => '?').join(',');
+    const extraRes = await env.DB.prepare(
+      `${candidateSelectSql} AND p.id IN (${ph})`
+    ).bind(viewerId, viewerId, viewerKey, viewerId, viewerId, viewerId, viewerId, viewerId, viewerId, ...missingActiveIds)
+      .all()
+      .catch(() => ({ results: [] }));
+    for (const row of extraRes.results || []) {
+      if (!candidateIdSet.has(row.id)) {
+        candidateIdSet.add(row.id);
+        candidates.push(row);
+      }
+    }
+  }
+
   if (!candidates.length) {
     return json({ posts: [], has_more: false }, 200, corsHeaders);
   }
@@ -1082,15 +1122,17 @@ async function handleGetForYouFeed(request, env, currentUser, limit, offset, see
     }
   }
 
-  // 3. Unique engaged users per candidate post (chunked to stay within D1's 100-param limit)
+  // 3. Unique engaged users & recent comment activity per candidate post (chunked to stay within D1's 100-param limit)
   const postIds = candidates.map((c) => c.id);
   const engagedMap = new Map();
+  const commentActivityMap = new Map();
   let totalEngaged = 0;
   let totalImpressions = 0;
 
   try {
     const CHUNK_SIZE = 30; // 30 * 3 = 90 bound params <= 100 D1 limit
     const chunkPromises = [];
+    const commentPromises = [];
     for (let i = 0; i < postIds.length; i += CHUNK_SIZE) {
       const chunk = postIds.slice(i, i + CHUNK_SIZE);
       const placeholders = chunk.map(() => '?').join(',');
@@ -1105,12 +1147,33 @@ async function handleGetForYouFeed(request, env, currentUser, limit, offset, see
            ) GROUP BY post_id`
         ).bind(...chunk, ...chunk, ...chunk).all()
       );
+      commentPromises.push(
+        env.DB.prepare(
+          `SELECT post_id,
+                  MAX(created_at) AS last_comment_at,
+                  SUM(CASE WHEN created_at >= ? THEN 1 ELSE 0 END) AS recent_comments_48h
+           FROM comments
+           WHERE post_id IN (${placeholders})
+           GROUP BY post_id`
+        ).bind(fortyEightHoursAgo, ...chunk).all()
+      );
     }
-    const chunkResults = await Promise.all(chunkPromises);
+    const [chunkResults, commentResults] = await Promise.all([
+      Promise.all(chunkPromises),
+      Promise.all(commentPromises).catch(() => []),
+    ]);
     for (const res of chunkResults) {
       for (const row of res.results || []) {
         engagedMap.set(row.post_id, row.engaged_users || 0);
         totalEngaged += row.engaged_users || 0;
+      }
+    }
+    for (const res of commentResults) {
+      for (const row of res.results || []) {
+        commentActivityMap.set(row.post_id, {
+          lastCommentAt: Number(row.last_comment_at || 0),
+          recent48h: Number(row.recent_comments_48h || 0),
+        });
       }
     }
   } catch {
@@ -1148,11 +1211,18 @@ async function handleGetForYouFeed(request, env, currentUser, limit, offset, see
     sortedRates[i].feedback = n === 1 ? 0.5 : i / (n - 1);
   }
 
-  // Final score = 0.50 * recency + 0.30 * relationship + 0.20 * feedback + seeded variety + admin algo boost/restrict - seen/exclude rotation
+  // Final score = 0.50 * recency + 0.30 * relationship + 0.20 * feedback + comment resurfacing boost + seeded variety + admin algo boost/restrict - seen/exclude rotation
   for (const item of enriched) {
     const baseScore = 0.50 * item.recency + 0.30 * item.relationship + 0.20 * item.feedback;
+    const cAct = commentActivityMap.get(item.row.id);
+    const commentAgeHours = cAct && cAct.lastCommentAt > 0 ? Math.max(0, (now - cAct.lastCommentAt) / 3600000) : Infinity;
+    const commentRecency = Number.isFinite(commentAgeHours) ? Math.pow(2, -commentAgeHours / 12) : 0;
+    const commentMomentum = cAct ? Math.min(0.20, 0.05 * cAct.recent48h) : 0;
+    const commentBoost = 0.35 * commentRecency + commentMomentum;
+
     const jitter = hashSeedToUnit(seed, item.row.id);
-    const seenPenalty = item.row.seen_by_me ? 0.25 : 0;
+    // Soften seen penalty if the post has a fresh comment within 24h so active discussions resurface
+    const seenPenalty = item.row.seen_by_me ? (commentAgeHours <= 24 ? 0.08 : 0.25) : 0;
     const excludePenalty = excludeSet.has(item.row.id) ? 0.75 : 0;
     const postAlgo = Number(item.row.algo_status || 0);
     const authorAlgo = Number(item.row.author_algo_status || 0);
@@ -1160,7 +1230,7 @@ async function handleGetForYouFeed(request, env, currentUser, limit, offset, see
       (postAlgo === 1 ? 1.5 : postAlgo === -1 ? -2.0 : 0) +
       (authorAlgo === 1 ? 0.9 : authorAlgo === -1 ? -1.8 : 0);
     item.jitter = jitter;
-    item.score = baseScore + 0.45 * jitter + algoDelta - seenPenalty - excludePenalty;
+    item.score = baseScore + commentBoost + 0.45 * jitter + algoDelta - seenPenalty - excludePenalty;
   }
 
   // Sort main pool & exploration pool (new, low-impression posts from unknown authors, excluding restricted items)
@@ -1256,8 +1326,11 @@ async function handleRealtimeSync(env, currentUser, since, postId, tab, corsHead
             AND (
               p.user_id = ?
               OR (
-                EXISTS(SELECT 1 FROM follows f1 WHERE f1.follower_id = p.user_id AND f1.following_id = ?)
-                AND EXISTS(SELECT 1 FROM follows f2 WHERE f2.follower_id = ? AND f2.following_id = p.user_id)
+                EXISTS(SELECT 1 FROM follows f2 WHERE f2.follower_id = ? AND f2.following_id = p.user_id)
+                AND (
+                  p.visibility = 'followers'
+                  OR EXISTS(SELECT 1 FROM follows f1 WHERE f1.follower_id = p.user_id AND f1.following_id = ?)
+                )
               )
             )
           )
@@ -2312,8 +2385,11 @@ async function handleGetUserProfile(env, currentUser, handle, limit, offset, cor
          OR (
            p.visibility IN ('friends', 'followers')
            AND (? > 0)
-           AND EXISTS(SELECT 1 FROM follows f1 WHERE f1.follower_id = p.user_id AND f1.following_id = ?)
            AND EXISTS(SELECT 1 FROM follows f2 WHERE f2.follower_id = ? AND f2.following_id = p.user_id)
+           AND (
+             p.visibility = 'followers'
+             OR EXISTS(SELECT 1 FROM follows f1 WHERE f1.follower_id = p.user_id AND f1.following_id = ?)
+           )
          )
        )
      ORDER BY p.created_at DESC LIMIT ? OFFSET ?`
@@ -2342,8 +2418,11 @@ async function handleGetUserProfile(env, currentUser, handle, limit, offset, cor
            OR (
              p.visibility IN ('friends', 'followers')
              AND (? > 0)
-             AND EXISTS(SELECT 1 FROM follows f1 WHERE f1.follower_id = p.user_id AND f1.following_id = ?)
              AND EXISTS(SELECT 1 FROM follows f2 WHERE f2.follower_id = ? AND f2.following_id = p.user_id)
+             AND (
+               p.visibility = 'followers'
+               OR EXISTS(SELECT 1 FROM follows f1 WHERE f1.follower_id = p.user_id AND f1.following_id = ?)
+             )
            )
          )
        ORDER BY rp.created_at DESC LIMIT 30`

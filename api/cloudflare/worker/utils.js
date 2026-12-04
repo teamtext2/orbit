@@ -277,8 +277,11 @@ export async function attachQuotePosts(env, posts, viewerId = -1) {
            AND (
              p.user_id = ?
              OR (
-               EXISTS(SELECT 1 FROM follows f1 WHERE f1.follower_id = p.user_id AND f1.following_id = ?)
-               AND EXISTS(SELECT 1 FROM follows f2 WHERE f2.follower_id = ? AND f2.following_id = p.user_id)
+               EXISTS(SELECT 1 FROM follows f2 WHERE f2.follower_id = ? AND f2.following_id = p.user_id)
+               AND (
+                 p.visibility = 'followers'
+                 OR EXISTS(SELECT 1 FROM follows f1 WHERE f1.follower_id = p.user_id AND f1.following_id = ?)
+               )
              )
            )
          )
