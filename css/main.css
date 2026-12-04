@@ -1497,15 +1497,37 @@ video {
   display: block;
 }
 
+.compose-media-preview.composer-media-grid,
 .composer-media-grid {
   display: flex;
   flex-wrap: nowrap;
   gap: 10px;
   padding: 10px;
+  width: 100%;
+  max-width: 100%;
   overflow-x: auto;
+  overflow-y: hidden;
   -webkit-overflow-scrolling: touch;
   scrollbar-width: thin;
+  scrollbar-color: rgba(15, 20, 25, 0.24) transparent;
   background: var(--bg-subtle);
+}
+
+.composer-media-grid::-webkit-scrollbar {
+  height: 6px;
+}
+
+.composer-media-grid::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.composer-media-grid::-webkit-scrollbar-thumb {
+  background: rgba(15, 20, 25, 0.22);
+  border-radius: 999px;
+}
+
+.composer-media-grid::-webkit-scrollbar-thumb:hover {
+  background: rgba(15, 20, 25, 0.36);
 }
 
 .composer-media-thumb {
@@ -1538,21 +1560,15 @@ video {
 
 .composer-media-order {
   position: absolute;
-  bottom: 6px;
-  left: 6px;
-  min-width: 20px;
-  height: 20px;
-  padding: 0 6px;
-  border-radius: 999px;
-  background: rgba(15, 20, 25, 0.72);
-  color: #fff;
+  bottom: 5px;
+  left: 7px;
+  color: rgba(255, 255, 255, 0.94);
   font-size: 11px;
   font-weight: 700;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+  line-height: 1;
+  letter-spacing: -0.02em;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.8), 0 0 1px rgba(0, 0, 0, 0.65);
   pointer-events: none;
-  backdrop-filter: blur(4px);
 }
 
 .composer-media-add-btn {

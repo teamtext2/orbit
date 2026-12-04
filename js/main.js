@@ -6793,6 +6793,13 @@
       };
     }
 
+    box.onwheel = (e) => {
+      if (box.classList.contains('composer-media-grid') && box.scrollWidth > box.clientWidth && Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+        e.preventDefault();
+        box.scrollLeft += e.deltaY;
+      }
+    };
+
     // Drag & drop reordering (Desktop HTML5 + Mobile Touch)
     let dragFromIdx = null;
     const reorderMediaItems = (fromIdx, toIdx) => {
