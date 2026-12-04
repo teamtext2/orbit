@@ -6788,7 +6788,7 @@
     const addMoreBtn = document.getElementById('composeMediaAddMoreBtn');
     if (addMoreBtn) {
       addMoreBtn.onclick = () => {
-        const input = document.getElementById('composeMediaInput');
+        const input = document.getElementById('composeImageInput');
         if (input) input.click();
       };
     }
@@ -6920,6 +6920,10 @@
 
   function updateComposeCounter() {
     const textarea = document.getElementById('composeTextarea');
+    if (textarea) {
+      textarea.style.height = 'auto';
+      textarea.style.height = `${Math.min(textarea.scrollHeight, 240)}px`;
+    }
     const left = 5000 - textarea.value.length;
     document.getElementById('composeCharCount').textContent = String(left);
     document.getElementById('composeSubmitBtn').disabled =

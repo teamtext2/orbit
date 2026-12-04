@@ -90,7 +90,7 @@
   }
   </script>
 
-  <link rel="stylesheet" href="css/main.css?v=84" />
+  <link rel="stylesheet" href="css/main.css?v=85" />
 </head>
 <body>
   <div id="orbitTopLoader" class="orbit-top-loader" aria-hidden="true"></div>
@@ -286,7 +286,7 @@
             <span id="composeHandle">@spac2</span>
           </div>
         </div>
-        <textarea id="composeTextarea" class="compose-textarea" placeholder="What's new?" rows="5"
+        <textarea id="composeTextarea" class="compose-textarea" placeholder="What's new?" rows="2"
           maxlength="5000"></textarea>
         <div id="composeVideoUrlRow" class="compose-video-url-row" hidden>
           <input type="url" id="composeVideoUrlInput" placeholder="Paste YouTube, Facebook, TikTok, or X video link..." autocomplete="off" />
@@ -349,10 +349,10 @@
   <!-- Floating Minimized Call PiP Popup -->
   <div class="call-floating-pip" id="orbitFloatingCallPip" hidden></div>
 
-  <script src="js/main.js?v=84"></script>
+  <script src="js/main.js?v=85"></script>
   <script>
     (function () {
-      const APP_BUILD = '20261204-v84';
+      const APP_BUILD = '20261204-v85';
       const prevBuild = localStorage.getItem('orbit_app_build');
       const isNewBuild = prevBuild !== APP_BUILD;
 
@@ -373,7 +373,7 @@
 
         window.addEventListener('load', () => {
           navigator.serviceWorker
-            .register('/sw.js?v=84', { scope: '/', updateViaCache: 'none' })
+            .register('/sw.js?v=85', { scope: '/', updateViaCache: 'none' })
             .then((reg) => {
               reg.update().catch(() => { });
               if (reg.waiting) {

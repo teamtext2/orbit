@@ -1532,15 +1532,27 @@ video {
 
 .composer-media-thumb {
   position: relative;
-  flex: 0 0 112px;
-  width: 112px;
-  height: 112px;
+  flex: 0 0 auto;
+  height: 185px;
+  min-width: 120px;
+  max-width: 265px;
   border-radius: 14px;
   overflow: hidden;
   border: 1.5px solid var(--border);
   background: var(--bg);
   cursor: grab;
   transition: transform 0.16s ease, opacity 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.compose-media-preview .composer-media-thumb img {
+  display: block;
+  width: auto;
+  height: 100%;
+  min-width: 120px;
+  max-width: 265px;
+  max-height: none;
+  object-fit: cover;
+  background: var(--bg);
 }
 
 .composer-media-thumb:active {
@@ -1560,8 +1572,8 @@ video {
 
 .composer-media-order {
   position: absolute;
-  bottom: 5px;
-  left: 7px;
+  top: 7px;
+  left: 9px;
   color: rgba(255, 255, 255, 0.94);
   font-size: 11px;
   font-weight: 700;
@@ -1572,9 +1584,9 @@ video {
 }
 
 .composer-media-add-btn {
-  flex: 0 0 112px;
-  width: 112px;
-  height: 112px;
+  flex: 0 0 118px;
+  width: 118px;
+  height: 185px;
   border-radius: 14px;
   border: 1.5px dashed rgba(252, 132, 36, 0.45);
   background: rgba(255, 255, 255, 0.75);
@@ -2731,8 +2743,8 @@ video {
 
 .compose-sheet {
   width: 100%;
-  height: 92dvh;
-  max-height: 92dvh;
+  height: auto;
+  max-height: 90dvh;
   background: var(--bg);
   border-radius: var(--radius-lg) var(--radius-lg) 0 0;
   padding-bottom: env(safe-area-inset-bottom, 0px);
@@ -2801,7 +2813,9 @@ video {
   resize: none;
   font-size: 17px;
   line-height: 1.5;
-  min-height: 120px;
+  min-height: 52px;
+  max-height: 36dvh;
+  overflow-y: auto;
 }
 
 .compose-video-url-row {
