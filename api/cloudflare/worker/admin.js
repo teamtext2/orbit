@@ -70,6 +70,7 @@ async function handleAdminListPosts(env, q, limit, offset, corsHeaders) {
   const posts = (rows.results || []).map((r) => ({
     ...mapPostRows([r])[0],
     algo_status: Number(r.algo_status || 0),
+    is_indexed: Boolean(r.is_indexed),
     pending_reports_count: r.pending_reports_count || 0,
   }));
 
@@ -244,6 +245,18 @@ async function handleAdminSetPostAlgo(env, postId, body, corsHeaders) {
   return json({ status: 'ok', id: postId, algo_status: algoStatus }, 200, corsHeaders);
 }
 
+async function handleAdminSetPostIndex(env, postId, body, corsHeaders) {
+  const post = await env.DB.prepare(`SELECT id, visibility FROM posts WHERE id = ? LIMIT 1`).bind(postId).first();
+  if (!post) return json({ error: 'Post not found' }, 404, corsHeaders);
+
+  const nextIndexed = body && body.is_indexed ? 1 : 0;
+  if (nextIndexed === 1 && post.visibility !== 'public') {
+    return json({ error: 'Chỉ bài viết Public mới có thể bật Index Google.' }, 400, corsHeaders);
+  }
+  await env.DB.prepare(`UPDATE posts SET is_indexed = ? WHERE id = ?`).bind(nextIndexed, postId).run();
+  return json({ status: 'ok', id: postId, is_indexed: Boolean(nextIndexed) }, 200, corsHeaders);
+}
+
 async function handleAdminSetUserAlgo(env, handle, body, corsHeaders) {
   const cleanHandle = String(handle || '').replace(/^@+/, '').trim();
   if (!cleanHandle) return json({ error: 'Missing handle' }, 400, corsHeaders);
@@ -281,6 +294,11 @@ export async function handleAdminRoute(request, url, env, currentUser, corsHeade
   if (adminPostAlgoMatch && request.method === 'POST') {
     const body = await request.json().catch(() => ({}));
     return await handleAdminSetPostAlgo(env, decodeURIComponent(adminPostAlgoMatch[1]), body, corsHeaders);
+  }
+  const adminPostIndexMatch = url.pathname.match(/^\/api\/admin\/posts\/([^/]+)\/index$/);
+  if (adminPostIndexMatch && request.method === 'POST') {
+    const body = await request.json().catch(() => ({}));
+    return await handleAdminSetPostIndex(env, decodeURIComponent(adminPostIndexMatch[1]), body, corsHeaders);
   }
   if (url.pathname === '/api/admin/reports' && request.method === 'GET') {
     const status = url.searchParams.get('status') || 'pending';

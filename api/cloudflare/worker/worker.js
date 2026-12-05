@@ -39,7 +39,7 @@ import {
 } from './chat.js';
 
 let schemaReadyPromise = null;
-const SCHEMA_VERSION = '20261205-default-avatar-v17';
+const SCHEMA_VERSION = '20261205-post-seo-index-v18';
 
 async function ensureSchema(env) {
   if (!env.DB) return;
@@ -351,6 +351,7 @@ async function ensureSchema(env) {
         `ALTER TABLE posts ADD COLUMN is_nsfw INTEGER NOT NULL DEFAULT 0`,
         `ALTER TABLE posts ADD COLUMN quote_post_id TEXT NOT NULL DEFAULT ''`,
         `ALTER TABLE posts ADD COLUMN highlight_notified INTEGER NOT NULL DEFAULT 0`,
+        `ALTER TABLE posts ADD COLUMN is_indexed INTEGER NOT NULL DEFAULT 0`,
         `ALTER TABLE users ADD COLUMN is_verified INTEGER NOT NULL DEFAULT 0`,
         `ALTER TABLE users ADD COLUMN last_active_at INTEGER NOT NULL DEFAULT 0`,
         `ALTER TABLE follows ADD COLUMN notify_mode TEXT NOT NULL DEFAULT 'all'`,
@@ -1815,10 +1816,15 @@ async function handleServePostOpenGraph(env, postId) {
   let ogTitle = 'Spac2 Orbit — Share every moment';
   let ogDesc = 'Connect fast, share photos, posts, and ideas across the Spac2 ecosystem.';
   let ogImage = defaultImage;
+  let allowIndex = false;
+  let articleText = '';
+  let authorDisplay = '';
+  let authorHandle = '';
+  let postImages = [];
 
   try {
     const row = await env.DB.prepare(
-      `SELECT p.id, p.content, p.media_url, p.media_type, p.visibility, p.is_nsfw,
+      `SELECT p.id, p.content, p.media_url, p.media_type, p.visibility, p.is_nsfw, COALESCE(p.is_indexed, 0) AS is_indexed,
               u.handle, COALESCE(NULLIF(op.display_name, ''), u.name) AS name
        FROM posts p
        JOIN users u ON u.id = p.user_id
@@ -1827,10 +1833,14 @@ async function handleServePostOpenGraph(env, postId) {
     ).bind(postId).first();
 
     if (row && row.visibility === 'public') {
+      allowIndex = Number(row.is_indexed || 0) === 1;
       const authorName = row.name || row.handle || 'Spac2 User';
+      authorDisplay = authorName;
+      authorHandle = row.handle || '';
       ogTitle = `${authorName} (@${row.handle}) on Spac2 Orbit`;
 
       const rawText = String(row.content || '').replace(/\s+/g, ' ').trim();
+      articleText = String(row.content || '').trim();
       if (rawText) {
         ogDesc = rawText.length > 180 ? `${rawText.slice(0, 177)}...` : rawText;
       } else if (row.media_type === 'video' || row.media_type === 'video_embed') {
@@ -1842,11 +1852,30 @@ async function handleServePostOpenGraph(env, postId) {
       const urls = parseMediaUrls(row.media_url);
       if (urls.length && !row.is_nsfw && (row.media_type === 'image' || !row.media_type)) {
         ogImage = urls[0];
+        postImages = urls;
       }
     }
   } catch {
     // Fallback to default OG tags on error
   }
+
+  const robotsMeta = allowIndex
+    ? '<meta name="robots" content="index, follow, max-image-preview:large" />'
+    : '<meta name="robots" content="noindex, nofollow" />';
+  const robotsHeader = allowIndex ? 'index, follow' : 'noindex, nofollow';
+  const canonicalUrl = allowIndex ? shareUrl : targetAppUrl;
+  const redirectTags = allowIndex
+    ? `<script>if(!/bot|crawl|spider|google|bing|yahoo|duckduck|slurp|facebookexternalhit|zalo|telegram/i.test(navigator.userAgent||'')){window.location.replace(${JSON.stringify(targetAppUrl)});}</script>`
+    : `<meta http-equiv="refresh" content="0;url=${escapeOgHtml(targetAppUrl)}" />\n  <script>window.location.replace(${JSON.stringify(targetAppUrl)});</script>`;
+
+  const articleBodyHtml = allowIndex
+    ? `<article style="max-width:640px;margin:0 auto;font-family:system-ui,-apple-system,sans-serif;line-height:1.6;color:#0f1419;">
+    <h1 style="font-size:20px;margin:0 0 8px;">${escapeOgHtml(authorDisplay)} (@${escapeOgHtml(authorHandle)})</h1>
+    ${articleText ? `<p style="white-space:pre-wrap;font-size:16px;margin:0 0 14px;">${escapeOgHtml(articleText)}</p>` : ''}
+    ${postImages.map((u) => `<img src="${escapeOgHtml(u)}" alt="${escapeOgHtml(ogTitle)}" style="max-width:100%;border-radius:12px;margin-bottom:10px;" />`).join('')}
+    <p><a href="${escapeOgHtml(targetAppUrl)}" style="color:#FC8424;font-weight:600;">Xem bài viết trên Spac2 Orbit →</a></p>
+  </article>`
+    : `<p>Opening post on <a href="${escapeOgHtml(targetAppUrl)}">Spac2 Orbit</a>...</p>`;
 
   const html = `<!DOCTYPE html>
 <html lang="en">
@@ -1855,6 +1884,7 @@ async function handleServePostOpenGraph(env, postId) {
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>${escapeOgHtml(ogTitle)}</title>
   <meta name="description" content="${escapeOgHtml(ogDesc)}" />
+  ${robotsMeta}
   <meta property="og:type" content="article" />
   <meta property="og:site_name" content="Spac2 Orbit" />
   <meta property="og:title" content="${escapeOgHtml(ogTitle)}" />
@@ -1867,12 +1897,11 @@ async function handleServePostOpenGraph(env, postId) {
   <meta name="twitter:title" content="${escapeOgHtml(ogTitle)}" />
   <meta name="twitter:description" content="${escapeOgHtml(ogDesc)}" />
   <meta name="twitter:image" content="${escapeOgHtml(ogImage)}" />
-  <link rel="canonical" href="${escapeOgHtml(targetAppUrl)}" />
-  <meta http-equiv="refresh" content="0;url=${escapeOgHtml(targetAppUrl)}" />
-  <script>window.location.replace(${JSON.stringify(targetAppUrl)});</script>
+  <link rel="canonical" href="${escapeOgHtml(canonicalUrl)}" />
+  ${redirectTags}
 </head>
 <body style="font-family:sans-serif;padding:24px;color:#0f1419;">
-  <p>Opening post on <a href="${escapeOgHtml(targetAppUrl)}">Spac2 Orbit</a>...</p>
+  ${articleBodyHtml}
 </body>
 </html>`;
 
@@ -1880,6 +1909,7 @@ async function handleServePostOpenGraph(env, postId) {
     status: 200,
     headers: {
       'Content-Type': 'text/html; charset=utf-8',
+      'X-Robots-Tag': robotsHeader,
       'Cache-Control': 'public, max-age=120',
     },
   });

@@ -471,12 +471,14 @@
         }
         container.innerHTML = posts.map((p) => {
           const algo = Number(p.algo_status || 0);
+          const isIndexed = Boolean(p.is_indexed);
           return `
           <div class="item-card" data-post-card="${esc(p.id)}">
             <div class="item-header">
               <div>
                 <strong>${esc(p.user.name)}</strong> <span class="muted">@${esc(p.user.handle)} · ${fmtDate(p.created_at)}</span>
                 <span data-post-algo-badge="${esc(p.id)}">${algoBadgeHtml(algo)}</span>
+                <span data-post-index-badge="${esc(p.id)}" class="pill ${isIndexed ? 'pill-accent' : ''}" style="margin-left:6px;">${isIndexed ? '🔍 Index Google' : '🚫 Noindex'}</span>
                 ${p.pending_reports_count > 0 ? `<span class="pill pill-danger" style="margin-left:6px;">${p.pending_reports_count} report(s)</span>` : ''}
               </div>
               <span class="muted">${esc(p.visibility)} · ❤️ ${p.likes_count} · 💬 ${p.comments_count}</span>
@@ -491,6 +493,7 @@
               <button type="button" class="btn ${algo === 1 ? 'btn-primary' : 'btn-secondary'}" data-post-algo-id="${esc(p.id)}" data-algo-val="1">Boost đề xuất</button>
               <button type="button" class="btn ${algo === 0 ? 'btn-primary' : 'btn-secondary'}" data-post-algo-id="${esc(p.id)}" data-algo-val="0">Bình thường</button>
               <button type="button" class="btn ${algo === -1 ? 'btn-danger' : 'btn-secondary'}" data-post-algo-id="${esc(p.id)}" data-algo-val="-1">Hạn chế</button>
+              <button type="button" class="btn ${isIndexed ? 'btn-primary' : 'btn-secondary'}" data-post-index-id="${esc(p.id)}" data-indexed="${isIndexed ? '1' : '0'}">${isIndexed ? 'Gỡ Index (Bật Noindex)' : 'Gỡ Noindex (Index Google)'}</button>
               <button type="button" class="btn btn-danger" data-admin-delete-post="${esc(p.id)}">Delete Post (D1 + R2)</button>
             </div>
           </div>`;
@@ -518,6 +521,33 @@
               showError(err.message);
             } finally {
               rowBtns.forEach((b) => (b.disabled = false));
+            }
+          };
+        });
+
+        container.querySelectorAll('[data-post-index-id]').forEach((btn) => {
+          btn.onclick = async () => {
+            const pid = btn.getAttribute('data-post-index-id');
+            const cur = btn.getAttribute('data-indexed') === '1';
+            btn.disabled = true;
+            try {
+              const res = await adminFetch(`/api/admin/posts/${encodeURIComponent(pid)}/index`, {
+                method: 'POST',
+                body: JSON.stringify({ is_indexed: !cur }),
+              });
+              const nextIndexed = Boolean(res.is_indexed);
+              btn.setAttribute('data-indexed', nextIndexed ? '1' : '0');
+              btn.className = `btn ${nextIndexed ? 'btn-primary' : 'btn-secondary'}`;
+              btn.textContent = nextIndexed ? 'Gỡ Index (Bật Noindex)' : 'Gỡ Noindex (Index Google)';
+              const badgeEl = container.querySelector(`[data-post-index-badge="${CSS.escape(pid)}"]`);
+              if (badgeEl) {
+                badgeEl.className = `pill ${nextIndexed ? 'pill-accent' : ''}`;
+                badgeEl.textContent = nextIndexed ? '🔍 Index Google' : '🚫 Noindex';
+              }
+            } catch (err) {
+              showError(err.message);
+            } finally {
+              btn.disabled = false;
             }
           };
         });
