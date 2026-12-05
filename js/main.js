@@ -5033,25 +5033,17 @@
 
     const logoutBtn = document.getElementById('orbitLogoutBtn');
     if (logoutBtn) {
-      logoutBtn.addEventListener('click', async () => {
-        const tok = state.token;
-        clearSharedSpac2Session();
+      logoutBtn.addEventListener('click', () => {
+        ['orbit_token', 'orbit_user', 'spac2_jwt', 'auth_token', 'spac2_user', 'user-profile'].forEach((k) => {
+          try { localStorage.removeItem(k); } catch (_) {}
+        });
+        state.token = null;
+        state.user = null;
         try {
           const authChannel = new BroadcastChannel('spac2_auth_channel');
           authChannel.postMessage({ type: 'LOGOUT' });
         } catch (_) {}
-        if (tok) {
-          const base = (localStorage.getItem('auth-server-url') || 'https://sever.spac2.com').replace(/\/+$/, '');
-          try {
-            await fetch(`${base}/api/auth/logout`, {
-              method: 'POST',
-              credentials: 'include',
-              headers: { Authorization: `Bearer ${tok}` },
-            });
-          } catch (_) {}
-        }
-        showToast('Signed out of Spac2 & Orbit.');
-        redirectToSpac2Login();
+        window.location.href = 'https://spac2.com/account/profile?action=logout&from=orbit';
       });
     }
 
