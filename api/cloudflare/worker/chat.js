@@ -418,6 +418,33 @@ async function handleGetChatMessages(env, currentUser, targetHandle, limit = 20,
   const rawList = rows.results || [];
   const hasMore = rawList.length > limit;
   const ordered = rawList.slice(0, limit).reverse();
+function refreshStreakMilestoneContent(rawContent, currentUser, partner) {
+  const prefix = '__ORBIT_STREAK_MILESTONE__:';
+  if (typeof rawContent !== 'string' || !rawContent.startsWith(prefix)) return rawContent;
+  try {
+    const meta = JSON.parse(rawContent.slice(prefix.length));
+    if (!meta || typeof meta !== 'object') return rawContent;
+    const handles = Array.isArray(meta.handles) ? meta.handles : [];
+    const names = Array.isArray(meta.names) ? [...meta.names] : [];
+    const avatars = Array.isArray(meta.avatars) ? [...meta.avatars] : [];
+    const meHandle = String(currentUser?.handle || '').toLowerCase();
+    const partnerHandle = String(partner?.handle || '').toLowerCase();
+    for (let i = 0; i < 2; i++) {
+      const h = String(handles[i] || '').toLowerCase();
+      if (h && h === meHandle) {
+        names[i] = currentUser.name || currentUser.handle;
+        avatars[i] = currentUser.avatar_url || DEFAULT_AVATAR_URL;
+      } else if (h && h === partnerHandle) {
+        names[i] = partner.name || partner.handle;
+        avatars[i] = partner.avatar_url || DEFAULT_AVATAR_URL;
+      }
+    }
+    return `${prefix}${JSON.stringify({ ...meta, names, avatars })}`;
+  } catch {
+    return rawContent;
+  }
+}
+
   const messages = await attachSharedPostsToMessages(
     env,
     ordered.map((m) => {
@@ -425,7 +452,7 @@ async function handleGetChatMessages(env, currentUser, targetHandle, limit = 20,
       const isDeleted = Number(m.deleted_at || 0) > 0;
       return {
         id: m.id,
-        content: isDeleted ? '' : m.content,
+        content: isDeleted ? '' : refreshStreakMilestoneContent(m.content, currentUser, partner),
         shared_post_id: isDeleted ? '' : (m.shared_post_id || ''),
         shared_post: null,
         media_urls: isDeleted ? [] : parseMediaUrls(m.media_urls),
@@ -910,9 +937,14 @@ async function handleChatAvatarProxy(url, env, corsHeaders) {
      LIMIT 1`
   ).bind(handle, handle).first();
 
-  const avatarUrl = String(row?.avatar_url || '').trim();
+  let avatarUrl = String(row?.avatar_url || '').trim();
   if (!avatarUrl || avatarUrl === DEFAULT_AVATAR_URL || /\.svg(?:$|\?)/i.test(avatarUrl)) {
     return new Response('Default avatar', { status: 404, headers: corsHeaders });
+  }
+  if (avatarUrl.startsWith('/')) {
+    avatarUrl = `https://orbit.spac2.com${avatarUrl}`;
+  } else if (/^media\//i.test(avatarUrl)) {
+    avatarUrl = `https://orbit.spac2.com/${avatarUrl}`;
   }
 
   const r2Key = extractR2Key(avatarUrl, env);

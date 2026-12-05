@@ -3259,14 +3259,41 @@
   async function ensureStreakMilestoneCardEntry(msg) {
     const meta = parseStreakMilestoneMessage(msg);
     if (!meta) return null;
-    const cached = streakCardBlobCache.get(msg.id);
-    if (cached) return cached;
 
     const days = Number(meta.days || 2);
     const tier = getChatStreakTier(days);
     const names = Array.isArray(meta.names) ? meta.names : ['User 1', 'User 2'];
     const handles = Array.isArray(meta.handles) ? meta.handles : ['user1', 'user2'];
     const avatars = Array.isArray(meta.avatars) ? meta.avatars : ['', ''];
+
+    const resolveLatestAvatar = (idx) => {
+      const h = String(handles[idx] || '').toLowerCase();
+      if (h && state.user && String(state.user.handle || '').toLowerCase() === h && state.user.avatar_url) {
+        return state.user.avatar_url;
+      }
+      if (
+        h &&
+        state.activeChatPartner &&
+        String(state.activeChatPartner.handle || '').toLowerCase() === h &&
+        state.activeChatPartner.avatar_url
+      ) {
+        return state.activeChatPartner.avatar_url;
+      }
+      const threadMatch = h
+        ? (state.chatThreads || []).find((t) => String((t.user || t.partner)?.handle || '').toLowerCase() === h)
+        : null;
+      const threadUser = threadMatch && (threadMatch.user || threadMatch.partner);
+      if (threadUser && threadUser.avatar_url) {
+        return threadUser.avatar_url;
+      }
+      return avatars[idx] || '';
+    };
+
+    const resolvedUrl1 = sanitizeSafeUrl(resolveLatestAvatar(0), { allowDataImage: true });
+    const resolvedUrl2 = sanitizeSafeUrl(resolveLatestAvatar(1), { allowDataImage: true });
+    const cacheKey = `${msg.id}|${resolvedUrl1}|${resolvedUrl2}`;
+    const cached = streakCardBlobCache.get(cacheKey);
+    if (cached) return cached;
 
     const canvas = document.createElement('canvas');
     canvas.width = 1080;
@@ -3332,33 +3359,10 @@
     ctx.textAlign = 'center';
     ctx.fillText('SPAC2 ORBIT · STREAK', 540, 180);
 
-    const resolveLatestAvatar = (idx) => {
-      const h = String(handles[idx] || '').toLowerCase();
-      if (h && state.user && String(state.user.handle || '').toLowerCase() === h && state.user.avatar_url) {
-        return state.user.avatar_url;
-      }
-      if (
-        h &&
-        state.activeChatPartner &&
-        String(state.activeChatPartner.handle || '').toLowerCase() === h &&
-        state.activeChatPartner.avatar_url
-      ) {
-        return state.activeChatPartner.avatar_url;
-      }
-      const threadMatch = h
-        ? (state.chatThreads || []).find((t) => String((t.user || t.partner)?.handle || '').toLowerCase() === h)
-        : null;
-      const threadUser = threadMatch && (threadMatch.user || threadMatch.partner);
-      if (threadUser && threadUser.avatar_url) {
-        return threadUser.avatar_url;
-      }
-      return avatars[idx] || '';
-    };
-
-    // Dual avatars with soft glowing ring & white halo
+    // Dual avatars with soft glowing ring & white halo (always latest DB URL + proxy fallback)
     const [img1, img2] = await Promise.all([
-      loadCanvasImageSafe(sanitizeSafeUrl(resolveLatestAvatar(0), { allowDataImage: true }), handles[0] || ''),
-      loadCanvasImageSafe(sanitizeSafeUrl(resolveLatestAvatar(1), { allowDataImage: true }), handles[1] || ''),
+      loadCanvasImageSafe(resolvedUrl1, handles[0] || ''),
+      loadCanvasImageSafe(resolvedUrl2, handles[1] || ''),
     ]);
     const drawAvatarCircle = (img, cx, cy, r, fallbackLabel) => {
       ctx.save();
@@ -3478,7 +3482,7 @@
     if (!blob) return null;
     const url = URL.createObjectURL(blob);
     const entry = { blob, url, meta };
-    streakCardBlobCache.set(msg.id, entry);
+    streakCardBlobCache.set(cacheKey, entry);
     return entry;
   }
 
