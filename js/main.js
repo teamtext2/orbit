@@ -422,7 +422,19 @@
     }
   });
   window.addEventListener('focus', () => verifyActiveSessionOrLogout(false));
-  setInterval(() => verifyActiveSessionOrLogout(false), 45000);
+  window.addEventListener('storage', (e) => {
+    if ((e.key === 'auth_token' || e.key === 'spac2_jwt') && !e.newValue && state.token) {
+      handleSessionExpired();
+    }
+  });
+  try {
+    const authChannel = new BroadcastChannel('spac2_auth_channel');
+    authChannel.onmessage = (ev) => {
+      if (ev.data && ev.data.type === 'LOGOUT' && state.token) handleSessionExpired();
+    };
+  } catch (_) {}
+  setInterval(() => verifyActiveSessionOrLogout(false), 30000);
+  if (state.token) verifyActiveSessionOrLogout(true);
 
   function rotateForYouSeed(currentPosts = state.posts) {
     state.forYouSeed = `${Date.now()}-${Math.floor(Math.random() * 1e9)}`;
