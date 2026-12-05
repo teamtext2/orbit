@@ -1020,7 +1020,7 @@
   function renderAvatar(user, sizeClass = 'avatar-md') {
     const name = (user && (user.name || user.handle)) || 'S';
     const avatarSrc = (user && sanitizeSafeUrl(user.avatar_url, { allowDataImage: true, allowBlob: true })) || DEFAULT_AVATAR_URL;
-    return `<div class="avatar ${sizeClass}"><img src="${escapeHtml(avatarSrc)}" alt="${escapeHtml(name)}" loading="lazy" /></div>`;
+    return `<div class="avatar ${sizeClass}"><img src="${escapeHtml(avatarSrc)}" alt="${escapeHtml(name)}" loading="lazy" onerror="this.onerror=null;this.src='${DEFAULT_AVATAR_URL}'" /></div>`;
   }
 
   let toastTimer = null;
@@ -3082,24 +3082,30 @@
 
   function loadCanvasImageSafe(url, handle = '') {
     return new Promise((resolve) => {
+      const loadDefaultCanvasAvatar = () => {
+        const img = new Image();
+        img.onload = () => resolve(img);
+        img.onerror = () => resolve(null);
+        img.src = DEFAULT_AVATAR_URL;
+      };
       const isDefaultSvg = (u) => !u || /default-avatar\.svg(?:$|\?)/i.test(String(u));
       const loadViaProxy = async () => {
-        if (!handle || !state.workerOnline || !state.token) return resolve(null);
+        if (!handle || !state.workerOnline || !state.token) return loadDefaultCanvasAvatar();
         try {
           const proxyUrl = `${API_BASE}/api/chat/avatar-proxy?handle=${encodeURIComponent(handle)}`;
           const resp = await fetch(proxyUrl, {
             headers: { Authorization: `Bearer ${state.token}` },
             cache: 'no-cache',
           });
-          if (!resp.ok) return resolve(null);
+          if (!resp.ok) return loadDefaultCanvasAvatar();
           const blob = await resp.blob();
           const objUrl = URL.createObjectURL(blob);
           const img = new Image();
           img.onload = () => resolve(img);
-          img.onerror = () => resolve(null);
+          img.onerror = () => loadDefaultCanvasAvatar();
           img.src = objUrl;
         } catch {
-          resolve(null);
+          loadDefaultCanvasAvatar();
         }
       };
 

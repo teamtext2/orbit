@@ -39,7 +39,7 @@ import {
 } from './chat.js';
 
 let schemaReadyPromise = null;
-const SCHEMA_VERSION = '20261204-chat-reports-v16';
+const SCHEMA_VERSION = '20261205-default-avatar-v17';
 
 async function ensureSchema(env) {
   if (!env.DB) return;
@@ -378,6 +378,10 @@ async function ensureSchema(env) {
       await env.DB.prepare(
         `CREATE INDEX IF NOT EXISTS idx_chat_receiver_delivered ON chat_messages(receiver_id, is_delivered)`
       ).run();
+
+      await env.DB.prepare(
+        `UPDATE users SET avatar_url = ? WHERE avatar_url IS NULL OR TRIM(avatar_url) = ''`
+      ).bind(DEFAULT_AVATAR_URL).run().catch(() => null);
 
       await env.DB.prepare(
         `INSERT INTO app_settings (key, value) VALUES ('schema_version', ?)
