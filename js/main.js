@@ -154,15 +154,23 @@
   }
 
   function loadSharedSpac2Session() {
+    const cookieToken = readCookie('auth_token') || readCookie('spac2_jwt') || null;
+
+    // On orbit.spac2.com, if shared .spac2.com auth cookies were cleared (logged out on spac2.com),
+    // immediately wipe Orbit's stale localStorage session so it never shows the old account!
+    if (IS_ORBIT_SUBDOMAIN && !cookieToken && (localStorage.getItem('auth_token') || localStorage.getItem('spac2_jwt') || localStorage.getItem('spac2_user'))) {
+      clearSharedSpac2Session();
+      return;
+    }
+
     const token =
+      cookieToken ||
       localStorage.getItem('auth_token') ||
       localStorage.getItem('spac2_jwt') ||
       localStorage.getItem('spac2os_token') ||
-      readCookie('auth_token') ||
-      readCookie('spac2_jwt') ||
       null;
 
-    if (token && isTokenExpired(token)) {
+    if (!token || isTokenExpired(token)) {
       clearSharedSpac2Session();
       return;
     }
@@ -181,7 +189,7 @@
       }
     }
 
-    if (user) {
+    if (token && user) {
       const exactUsername = (user.username || (user.email ? user.email.split('@')[0] : '') || 'spac2user').trim();
       state.user = {
         id: user.user_id || user.id || 0,
@@ -433,6 +441,13 @@
       if (ev.data && ev.data.type === 'LOGOUT' && state.token) handleSessionExpired();
     };
   } catch (_) {}
+  window.addEventListener('pageshow', (e) => {
+    if (e.persisted) {
+      loadSharedSpac2Session();
+      if (!state.token) renderAll();
+      else verifyActiveSessionOrLogout(true);
+    }
+  });
   setInterval(() => verifyActiveSessionOrLogout(false), 30000);
   if (state.token) verifyActiveSessionOrLogout(true);
 
@@ -5018,10 +5033,25 @@
 
     const logoutBtn = document.getElementById('orbitLogoutBtn');
     if (logoutBtn) {
-      logoutBtn.addEventListener('click', () => {
+      logoutBtn.addEventListener('click', async () => {
+        const tok = state.token;
         clearSharedSpac2Session();
-        showToast('Signed out of Spac2 session.');
-        renderAll();
+        try {
+          const authChannel = new BroadcastChannel('spac2_auth_channel');
+          authChannel.postMessage({ type: 'LOGOUT' });
+        } catch (_) {}
+        if (tok) {
+          const base = (localStorage.getItem('auth-server-url') || 'https://sever.spac2.com').replace(/\/+$/, '');
+          try {
+            await fetch(`${base}/api/auth/logout`, {
+              method: 'POST',
+              credentials: 'include',
+              headers: { Authorization: `Bearer ${tok}` },
+            });
+          } catch (_) {}
+        }
+        showToast('Signed out of Spac2 & Orbit.');
+        redirectToSpac2Login();
       });
     }
 
@@ -8866,6 +8896,9 @@
     parseHashRoute(true);
     renderSidebars();
     syncWithWorker();
+    if (state.token) {
+      verifyActiveSessionOrLogout(true);
+    }
   }
 
   init();
