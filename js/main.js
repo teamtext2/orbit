@@ -14,7 +14,7 @@
   const CONFIG = {
     // Set your deployed Cloudflare Worker URL here (or override via localStorage.setItem('orbit_worker_url', ...))
     WORKER_URL: localStorage.getItem('orbit_worker_url') || 'https://api.orbit.spac2.com',
-    SPAC2_API_URL: 'https://api1.spac2.com',
+    SPAC2_API_URL: 'https://sever.spac2.com',
     SPAC2_HOME_URL: `${SPAC2_ORIGIN}/`,
     ACCOUNT_LOGIN_URL: `${SPAC2_ORIGIN}/account/login.html`,
     ACCOUNT_PROFILE_URL: `${SPAC2_ORIGIN}/account/profile.html`,
