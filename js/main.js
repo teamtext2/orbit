@@ -134,6 +134,25 @@
     return match ? decodeURIComponent(match[1]) : null;
   }
 
+  function decodeJwtExp(token) {
+    if (!token || typeof token !== 'string') return null;
+    try {
+      const parts = token.split('.');
+      if (parts.length !== 3) return null;
+      const b64 = parts[1].replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (parts[1].length % 4)) % 4);
+      const payload = JSON.parse(atob(b64));
+      return typeof payload.exp === 'number' ? payload.exp : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function isTokenExpired(token) {
+    const exp = decodeJwtExp(token);
+    if (!exp) return false;
+    return Math.floor(Date.now() / 1000) >= exp;
+  }
+
   function loadSharedSpac2Session() {
     const token =
       localStorage.getItem('auth_token') ||
@@ -142,6 +161,11 @@
       readCookie('auth_token') ||
       readCookie('spac2_jwt') ||
       null;
+
+    if (token && isTokenExpired(token)) {
+      clearSharedSpac2Session();
+      return;
+    }
 
     let user = null;
     const rawUser =
@@ -201,6 +225,15 @@
     }
     state.token = null;
     state.user = null;
+  }
+
+  let sessionExpiredHandling = false;
+  function handleSessionExpired(message = 'Phiên đăng nhập đã hết hạn hoặc mật khẩu đã thay đổi. Vui lòng đăng nhập lại.') {
+    if (sessionExpiredHandling) return;
+    sessionExpiredHandling = true;
+    clearSharedSpac2Session();
+    try { showToast(message); } catch {}
+    setTimeout(redirectToSpac2Login, 500);
   }
 
   function redirectToSpac2Login() {
@@ -286,6 +319,9 @@
       });
 
       if (!res.ok) {
+        if (res.status === 401 && state.token) {
+          handleSessionExpired();
+        }
         const errData = await res.json().catch(() => ({}));
         throw new Error(errData.error || `HTTP ${res.status}`);
       }
@@ -311,6 +347,10 @@
         headers: { Authorization: `Bearer ${state.token}` },
         signal: controller ? controller.signal : undefined,
       });
+      if (res.status === 401) {
+        handleSessionExpired();
+        return;
+      }
       if (!res.ok) return;
       const p = await res.json();
       if (!p || !p.username) return;
@@ -343,6 +383,46 @@
       if (timerId) clearTimeout(timerId);
     }
   }
+
+  let lastSessionVerifyAt = 0;
+  async function verifyActiveSessionOrLogout(force = false) {
+    if (!state.token) return;
+    if (isTokenExpired(state.token)) {
+      handleSessionExpired();
+      return;
+    }
+    const now = Date.now();
+    if (!force && now - lastSessionVerifyAt < 10000) return;
+    lastSessionVerifyAt = now;
+
+    const base = (localStorage.getItem('auth-server-url') || 'https://sever.spac2.com').replace(/\/+$/, '');
+    try {
+      const res = await fetch(`${base}/api/auth/verify`, {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${state.token}` },
+      });
+      if (res.status === 401 || res.status === 403) {
+        handleSessionExpired();
+        return;
+      }
+      if (res.ok) {
+        const data = await res.json().catch(() => null);
+        if (data && data.valid === false) {
+          handleSessionExpired();
+        }
+      }
+    } catch {
+      // Keep local session if network is temporarily offline
+    }
+  }
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') {
+      verifyActiveSessionOrLogout(false);
+    }
+  });
+  window.addEventListener('focus', () => verifyActiveSessionOrLogout(false));
+  setInterval(() => verifyActiveSessionOrLogout(false), 45000);
 
   function rotateForYouSeed(currentPosts = state.posts) {
     state.forYouSeed = `${Date.now()}-${Math.floor(Math.random() * 1e9)}`;

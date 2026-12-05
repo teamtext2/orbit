@@ -95,6 +95,23 @@ export async function verifySpac2Jwt(request, env) {
     const now = Math.floor(Date.now() / 1000);
     if (payload.exp && now > payload.exp) return null;
 
+    // Verify with Spac2 Identity Worker so revoked sessions & password changes take effect immediately on orbit.spac2.com
+    const verifyUrl = env.SPAC2_AUTH_VERIFY_URL || 'https://sever.spac2.com/api/auth/verify';
+    try {
+      const verifyRes = await fetch(verifyUrl, {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${token}` },
+        cf: { cacheTtl: 0 },
+      });
+      if (verifyRes.status === 401 || verifyRes.status === 403) return null;
+      if (verifyRes.ok) {
+        const verifyData = await verifyRes.json().catch(() => null);
+        if (!verifyData || verifyData.valid !== true) return null;
+      }
+    } catch {
+      // If Identity Worker is temporarily unreachable, fall back to local JWT exp/signature
+    }
+
     return payload;
   } catch {
     return null;
