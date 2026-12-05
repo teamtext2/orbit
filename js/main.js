@@ -3189,30 +3189,40 @@
 
   function loadCanvasImageSafe(url, handle = '') {
     return new Promise((resolve) => {
-      const loadDefaultCanvasAvatar = () => {
-        const img = new Image();
-        img.onload = () => resolve(img);
-        img.onerror = () => resolve(null);
-        img.src = DEFAULT_AVATAR_URL;
-      };
       const isDefaultSvg = (u) => !u || /default-avatar\.svg(?:$|\?)/i.test(String(u));
+      const decodeBlobImage = async (blob) => {
+        if (!blob || !blob.size || (blob.type && !blob.type.startsWith('image/'))) return null;
+        if (blob.type === 'image/svg+xml') return null;
+        const objUrl = URL.createObjectURL(blob);
+        return await new Promise((res) => {
+          const img = new Image();
+          img.onload = async () => {
+            try { await img.decode?.(); } catch {}
+            res((img.naturalWidth || img.width) > 0 ? img : null);
+          };
+          img.onerror = () => {
+            URL.revokeObjectURL(objUrl);
+            res(null);
+          };
+          img.src = objUrl;
+        });
+      };
+
       const loadViaProxy = async () => {
-        if (!handle || !state.workerOnline || !state.token) return loadDefaultCanvasAvatar();
+        if (!handle || !state.workerOnline || !state.token) return resolve(null);
         try {
           const proxyUrl = `${API_BASE}/api/chat/avatar-proxy?handle=${encodeURIComponent(handle)}`;
           const resp = await fetch(proxyUrl, {
             headers: { Authorization: `Bearer ${state.token}` },
             cache: 'no-cache',
           });
-          if (!resp.ok) return loadDefaultCanvasAvatar();
-          const blob = await resp.blob();
-          const objUrl = URL.createObjectURL(blob);
-          const img = new Image();
-          img.onload = () => resolve(img);
-          img.onerror = () => loadDefaultCanvasAvatar();
-          img.src = objUrl;
+          if (!resp.ok) return resolve(null);
+          const ct = String(resp.headers.get('content-type') || '').toLowerCase();
+          if (!ct.startsWith('image/') || ct.includes('svg')) return resolve(null);
+          const img = await decodeBlobImage(await resp.blob());
+          resolve(img);
         } catch {
-          loadDefaultCanvasAvatar();
+          resolve(null);
         }
       };
 
@@ -3220,28 +3230,29 @@
         return loadViaProxy();
       }
 
-      const tryDirect = (src, allowCorsFetch) => {
-        const img = new Image();
-        img.crossOrigin = 'anonymous';
-        img.onload = () => resolve(img);
-        img.onerror = async () => {
-          if (allowCorsFetch) {
-            try {
-              const resp = await fetch(src, { mode: 'cors', cache: 'no-cache' });
-              if (resp.ok) {
-                const blob = await resp.blob();
-                const objUrl = URL.createObjectURL(blob);
-                return tryDirect(objUrl, false);
-              }
-            } catch {
-              // Fall through to worker proxy
-            }
-          }
-          loadViaProxy();
-        };
-        img.src = src;
+      let isSameOrigin = false;
+      try {
+        isSameOrigin = new URL(url, window.location.href).origin === window.location.origin;
+      } catch {}
+
+      const img = new Image();
+      if (!isSameOrigin) img.crossOrigin = 'anonymous';
+      img.onload = async () => {
+        try { await img.decode?.(); } catch {}
+        if ((img.naturalWidth || img.width) > 0) return resolve(img);
+        loadViaProxy();
       };
-      tryDirect(url, true);
+      img.onerror = async () => {
+        try {
+          const resp = await fetch(url, { mode: 'cors', cache: 'reload' });
+          if (resp.ok) {
+            const loaded = await decodeBlobImage(await resp.blob());
+            if (loaded) return resolve(loaded);
+          }
+        } catch {}
+        loadViaProxy();
+      };
+      img.src = url;
     });
   }
 
@@ -3335,10 +3346,11 @@
         return state.activeChatPartner.avatar_url;
       }
       const threadMatch = h
-        ? (state.chatThreads || []).find((t) => String(t.partner?.handle || '').toLowerCase() === h)
+        ? (state.chatThreads || []).find((t) => String((t.user || t.partner)?.handle || '').toLowerCase() === h)
         : null;
-      if (threadMatch && threadMatch.partner?.avatar_url) {
-        return threadMatch.partner.avatar_url;
+      const threadUser = threadMatch && (threadMatch.user || threadMatch.partner);
+      if (threadUser && threadUser.avatar_url) {
+        return threadUser.avatar_url;
       }
       return avatars[idx] || '';
     };
@@ -3379,13 +3391,25 @@
         const sy = (ih - side) / 2;
         ctx.drawImage(img, sx, sy, side, side, cx - r, cy - r, r * 2, r * 2);
       } else {
-        ctx.fillStyle = '#f1f5f9';
+        // Vector Canvas 2D Orbit default avatar (never blank even if SVG rasterization fails)
+        const dBg = ctx.createLinearGradient(cx - r, cy - r, cx + r, cy + r);
+        dBg.addColorStop(0, '#FFF2E6');
+        dBg.addColorStop(1, '#FFE1C6');
+        ctx.fillStyle = dBg;
         ctx.fillRect(cx - r, cy - r, r * 2, r * 2);
-        ctx.fillStyle = '#334155';
-        ctx.font = '800 66px Inter, system-ui, sans-serif';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(String(fallbackLabel || '?').slice(0, 1).toUpperCase(), cx, cy + 4);
+
+        const dFg = ctx.createLinearGradient(cx, cy - r * 0.58, cx, cy + r * 0.85);
+        dFg.addColorStop(0, '#FC8424');
+        dFg.addColorStop(1, '#E56A0D');
+        ctx.fillStyle = dFg;
+
+        ctx.beginPath();
+        ctx.arc(cx, cy - r * 0.25, r * 0.33, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.beginPath();
+        ctx.arc(cx, cy + r * 0.78, r * 0.61, Math.PI, 0);
+        ctx.fill();
       }
       ctx.restore();
     };
