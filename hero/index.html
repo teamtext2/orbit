@@ -232,6 +232,72 @@
       margin-bottom: 14px;
       font-weight: 600;
     }
+
+    .hero-modal-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 999;
+      background: rgba(15, 20, 25, 0.45);
+      backdrop-filter: blur(4px);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+    }
+
+    .hero-modal-backdrop[hidden] { display: none; }
+
+    .hero-modal-card {
+      width: 100%;
+      max-width: 460px;
+      background: #fff;
+      border-radius: 18px;
+      border: 1px solid var(--border);
+      box-shadow: 0 24px 60px rgba(15, 20, 25, 0.22);
+      padding: 20px;
+    }
+
+    .hero-modal-card h3 {
+      margin: 0 0 14px;
+      font-size: 17px;
+      font-weight: 800;
+    }
+
+    .hero-form-field {
+      margin-bottom: 12px;
+    }
+
+    .hero-form-field label {
+      display: block;
+      font-size: 12.5px;
+      font-weight: 700;
+      color: var(--muted);
+      margin-bottom: 5px;
+    }
+
+    .hero-form-field select,
+    .hero-form-field input[type="text"],
+    .hero-form-field input[type="url"] {
+      width: 100%;
+      padding: 9px 12px;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      font-size: 14px;
+      font-family: inherit;
+    }
+
+    .hero-flag-svg {
+      display: inline-flex;
+      width: 19px;
+      height: 13px;
+      border-radius: 2.5px;
+      overflow: hidden;
+      box-shadow: 0 0 0 1px rgba(15, 20, 25, 0.14);
+      vertical-align: -2px;
+      margin-left: 5px;
+    }
+
+    .hero-flag-svg svg { width: 100%; height: 100%; display: block; }
   </style>
 </head>
 
@@ -583,13 +649,63 @@
           container.innerHTML = '<p class="muted">No users found.</p>';
           return;
         }
-        const verifiedSvg = '<svg viewBox="0 0 24 24" width="16" height="16" style="vertical-align:-3px;margin-left:4px;" aria-label="Verified"><circle cx="12" cy="12" r="10" fill="#1D9BF0"/><path d="M9.5 12.6 11.2 14.3 15.2 10.1" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
-        const flagMap = { VN: '🇻🇳', US: '🇺🇸', JP: '🇯🇵', KR: '🇰🇷', GB: '🇬🇧', SG: '🇸🇬', TH: '🇹🇭', FR: '🇫🇷', DE: '🇩🇪', CN: '🇨🇳', AU: '🇦🇺', CA: '🇨🇦' };
+        const verifiedBlueSvg = '<svg viewBox="0 0 24 24" width="16" height="16" style="vertical-align:-3px;margin-left:4px;" aria-label="Verified"><circle cx="12" cy="12" r="10" fill="#1D9BF0"/><path d="M9.5 12.6 11.2 14.3 15.2 10.1" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+        const verifiedOrangeSvg = '<svg viewBox="0 0 24 24" width="16" height="16" style="vertical-align:-3px;margin-left:4px;" aria-label="Admin Official"><circle cx="12" cy="12" r="10" fill="#FC8424"/><path d="M9.5 12.6 11.2 14.3 15.2 10.1" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+        const countryList = [
+          { code: '', name: '-- Không gắn cờ --' },
+          { code: 'VN', name: 'Việt Nam (VN)' },
+          { code: 'US', name: 'Hoa Kỳ (US)' },
+          { code: 'JP', name: 'Nhật Bản (JP)' },
+          { code: 'KR', name: 'Hàn Quốc (KR)' },
+          { code: 'GB', name: 'Anh (GB)' },
+          { code: 'SG', name: 'Singapore (SG)' },
+          { code: 'TH', name: 'Thái Lan (TH)' },
+          { code: 'FR', name: 'Pháp (FR)' },
+          { code: 'DE', name: 'Đức (DE)' },
+          { code: 'CN', name: 'Trung Quốc (CN)' },
+          { code: 'TW', name: 'Đài Loan (TW)' },
+          { code: 'AU', name: 'Úc (AU)' },
+          { code: 'CA', name: 'Canada (CA)' },
+          { code: 'ID', name: 'Indonesia (ID)' },
+          { code: 'MY', name: 'Malaysia (MY)' },
+          { code: 'PH', name: 'Philippines (PH)' },
+          { code: 'RU', name: 'Nga (RU)' },
+          { code: 'IT', name: 'Ý (IT)' },
+          { code: 'ES', name: 'Tây Ban Nha (ES)' },
+          { code: 'BR', name: 'Brazil (BR)' },
+        ];
+        const flagSvgMap = {
+          VN: '<svg viewBox="0 0 30 20"><rect width="30" height="20" fill="#DA251D"/><polygon points="15,4 16.8,9.5 22.6,9.5 17.9,12.9 19.7,18.4 15,15 10.3,18.4 12.1,12.9 7.4,9.5 13.2,9.5" fill="#FFCD00"/></svg>',
+          US: '<svg viewBox="0 0 30 20"><rect width="30" height="20" fill="#B22234"/><path d="M0 3.1h30M0 6.2h30M0 9.3h30M0 12.4h30M0 15.5h30M0 18.6h30" stroke="#fff" stroke-width="1.5"/><rect width="13" height="10.8" fill="#3C3B6E"/></svg>',
+          JP: '<svg viewBox="0 0 30 20"><rect width="30" height="20" fill="#fff"/><circle cx="15" cy="10" r="5.5" fill="#BC002D"/></svg>',
+          KR: '<svg viewBox="0 0 30 20"><rect width="30" height="20" fill="#fff"/><path d="M15 5.2a4.8 4.8 0 0 1 0 9.6 2.4 2.4 0 0 1 0-4.8 2.4 2.4 0 0 0 0-4.8z" fill="#CD2E3A"/><path d="M15 14.8a4.8 4.8 0 0 1 0-9.6 2.4 2.4 0 0 1 0 4.8 2.4 2.4 0 0 0 0 4.8z" fill="#0047A0"/></svg>',
+          GB: '<svg viewBox="0 0 30 20"><rect width="30" height="20" fill="#012169"/><path d="M0 0l30 20M30 0L0 20" stroke="#fff" stroke-width="3.4"/><path d="M15 0v20M0 10h30" stroke="#fff" stroke-width="5"/><path d="M15 0v20M0 10h30" stroke="#C8102E" stroke-width="3"/></svg>',
+          SG: '<svg viewBox="0 0 30 20"><rect width="30" height="10" fill="#EF3340"/><rect y="10" width="30" height="10" fill="#fff"/><circle cx="7.5" cy="5" r="3.4" fill="#fff"/><circle cx="8.9" cy="5" r="2.9" fill="#EF3340"/></svg>',
+          TH: '<svg viewBox="0 0 30 20"><rect width="30" height="20" fill="#A51931"/><rect y="3.3" width="30" height="13.4" fill="#fff"/><rect y="6.6" width="30" height="6.8" fill="#2D2A4A"/></svg>',
+          FR: '<svg viewBox="0 0 30 20"><rect width="10" height="20" fill="#0055A4"/><rect x="10" width="10" height="20" fill="#fff"/><rect x="20" width="10" height="20" fill="#EF4135"/></svg>',
+          DE: '<svg viewBox="0 0 30 20"><rect width="30" height="6.7" fill="#000"/><rect y="6.7" width="30" height="6.7" fill="#DD0000"/><rect y="13.4" width="30" height="6.6" fill="#FFCE00"/></svg>',
+          CN: '<svg viewBox="0 0 30 20"><rect width="30" height="20" fill="#DE2910"/><polygon points="6,3 7.1,6.3 10.6,6.3 7.8,8.3 8.8,11.6 6,9.6 3.2,11.6 4.2,8.3 1.4,6.3 4.9,6.3" fill="#FFDE00"/></svg>',
+          TW: '<svg viewBox="0 0 30 20"><rect width="30" height="20" fill="#FE0000"/><rect width="15" height="10" fill="#000095"/><circle cx="7.5" cy="5" r="3" fill="#fff"/></svg>',
+          AU: '<svg viewBox="0 0 30 20"><rect width="30" height="20" fill="#00008B"/><rect width="14" height="9" fill="#012169"/><circle cx="22" cy="6" r="1.2" fill="#fff"/><circle cx="21" cy="14" r="1.2" fill="#fff"/></svg>',
+          CA: '<svg viewBox="0 0 30 20"><rect width="7.5" height="20" fill="#f00"/><rect x="7.5" width="15" height="20" fill="#fff"/><rect x="22.5" width="7.5" height="20" fill="#f00"/><polygon points="15,5 17.5,11.5 12.5,11.5" fill="#f00"/></svg>',
+          ID: '<svg viewBox="0 0 30 20"><rect width="30" height="10" fill="#f00"/><rect y="10" width="30" height="10" fill="#fff"/></svg>',
+          MY: '<svg viewBox="0 0 30 20"><rect width="30" height="20" fill="#CC0001"/><rect width="14" height="11" fill="#010066"/><circle cx="6.2" cy="5.5" r="3" fill="#FFCC00"/></svg>',
+          PH: '<svg viewBox="0 0 30 20"><rect width="30" height="10" fill="#0038A8"/><rect y="10" width="30" height="10" fill="#CE1126"/><polygon points="0,0 13,10 0,20" fill="#fff"/></svg>',
+          RU: '<svg viewBox="0 0 30 20"><rect width="30" height="6.7" fill="#fff"/><rect y="6.7" width="30" height="6.7" fill="#0039A6"/><rect y="13.4" width="30" height="6.6" fill="#D52B1E"/></svg>',
+          IT: '<svg viewBox="0 0 30 20"><rect width="10" height="20" fill="#009246"/><rect x="10" width="10" height="20" fill="#fff"/><rect x="20" width="10" height="20" fill="#CE2B37"/></svg>',
+          ES: '<svg viewBox="0 0 30 20"><rect width="30" height="20" fill="#AA151B"/><rect y="5" width="30" height="10" fill="#F1BF00"/></svg>',
+          BR: '<svg viewBox="0 0 30 20"><rect width="30" height="20" fill="#009B3A"/><polygon points="15,2.5 26.5,10 15,17.5 3.5,10" fill="#FEDF00"/><circle cx="15" cy="10" r="4" fill="#002776"/></svg>',
+        };
+        const renderFlagSvg = (cc) => flagSvgMap[cc]
+          ? `<span class="hero-flag-svg" title="${esc(cc)}">${flagSvgMap[cc]}</span>`
+          : (cc ? `<span class="pill" style="margin-left:4px;">${esc(cc)}</span>` : '');
+
         container.innerHTML = users.map((u) => {
           const algo = Number(u.algo_status || 0);
+          const vLevel = Number(u.is_verified || 0);
           const cCode = String(u.badge_country || '').toUpperCase();
-          const cFlag = flagMap[cCode] || (cCode ? cCode : '');
           const orgIconSafe = safeUrl(u.badge_org_icon || '');
+          const verifyIcon = vLevel === 2 ? verifiedOrangeSvg : vLevel === 1 ? verifiedBlueSvg : '';
           return `
           <div class="item-card" style="display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap;">
             <div style="display:flex; align-items:center; gap:12px; min-width:0;">
@@ -600,11 +716,11 @@
               }
               <div style="min-width:0;">
                 <div style="font-weight:700;" data-user-name-row="${esc(u.handle)}">
-                  ${esc(u.name)}${u.is_verified ? verifiedSvg : ''}
+                  ${esc(u.name)}${verifyIcon}
                   ${orgIconSafe ? `<img src="${esc(orgIconSafe)}" alt="${esc(u.badge_org_name || 'Org')}" title="${esc(u.badge_org_name || '')}" style="width:16px;height:16px;border-radius:4px;vertical-align:-3px;margin-left:4px;object-fit:cover;border:1px solid var(--border);" />` : ''}
                   ${u.badge_org_name ? `<span class="pill" style="margin-left:4px;">${esc(u.badge_org_name)}</span>` : ''}
-                  ${cFlag ? `<span class="pill" style="margin-left:4px;">${esc(cFlag)} ${esc(cCode)}</span>` : ''}
-                  ${u.is_verified ? '<span class="pill pill-ok" style="margin-left:6px;">Verified</span>' : ''}
+                  ${renderFlagSvg(cCode)}
+                  ${vLevel === 2 ? '<span class="pill pill-warn" style="margin-left:6px;">Admin (Cam)</span>' : vLevel === 1 ? '<span class="pill pill-ok" style="margin-left:6px;">Verified</span>' : ''}
                   <span data-user-algo-badge="${esc(u.handle)}">${algoBadgeHtml(algo)}</span>
                 </div>
                 <div class="muted">@${esc(u.handle)} · ${u.followers_count} followers · ${u.posts_count} posts</div>
@@ -614,11 +730,8 @@
               <button type="button" class="btn ${algo === 1 ? 'btn-primary' : 'btn-secondary'}" data-user-algo-handle="${esc(u.handle)}" data-algo-val="1">Boost</button>
               <button type="button" class="btn ${algo === 0 ? 'btn-primary' : 'btn-secondary'}" data-user-algo-handle="${esc(u.handle)}" data-algo-val="0">Bình thường</button>
               <button type="button" class="btn ${algo === -1 ? 'btn-danger' : 'btn-secondary'}" data-user-algo-handle="${esc(u.handle)}" data-algo-val="-1">Hạn chế</button>
-              <button type="button" class="btn ${u.is_verified ? 'btn-secondary' : 'btn-primary'}" data-verify-handle="${esc(u.handle)}" data-user-name="${esc(u.name)}" data-next-verified="${u.is_verified ? '0' : '1'}">
-                ${u.is_verified ? 'Revoke Verified' : 'Grant Verified (Tích xanh)'}
-              </button>
               <button type="button" class="btn btn-secondary" data-set-handle="${esc(u.handle)}">Đổi @handle</button>
-              <button type="button" class="btn btn-secondary" data-set-badges="${esc(u.handle)}" data-cur-country="${esc(cCode)}" data-cur-org="${esc(u.badge_org_name || '')}" data-cur-org-icon="${esc(u.badge_org_icon || '')}">Gắn Cờ / Công ty</button>
+              <button type="button" class="btn btn-primary" data-open-badge-modal="${esc(u.handle)}" data-user-name="${esc(u.name)}" data-cur-verified="${vLevel}" data-cur-country="${esc(cCode)}" data-cur-org="${esc(u.badge_org_name || '')}" data-cur-org-icon="${esc(u.badge_org_icon || '')}">Cờ / Công ty / Tích</button>
             </div>
           </div>`;
         }).join('');
@@ -649,47 +762,145 @@
           };
         });
 
-        container.querySelectorAll('[data-set-badges]').forEach((btn) => {
-          btn.onclick = async () => {
-            const handle = btn.getAttribute('data-set-badges');
+        container.querySelectorAll('[data-open-badge-modal]').forEach((btn) => {
+          btn.onclick = () => {
+            const handle = btn.getAttribute('data-open-badge-modal');
+            const curVerified = btn.getAttribute('data-cur-verified') || '0';
             const curCountry = btn.getAttribute('data-cur-country') || '';
             const curOrg = btn.getAttribute('data-cur-org') || '';
             const curIcon = btn.getAttribute('data-cur-org-icon') || '';
-            const nextCountry = prompt(
-              `Mã quốc gia cho @${handle} (VD: VN, US, JP, KR, GB, SG, TH — để trống để gỡ):`,
-              curCountry
-            );
-            if (nextCountry === null) return;
-            const nextOrg = prompt(
-              `Tên công ty / tổ chức cho @${handle} (VD: Spac2, Orbit — để trống nếu không gắn):`,
-              curOrg
-            );
-            if (nextOrg === null) return;
-            const defaultSpac2Icon = nextOrg.trim().toLowerCase() === 'spac2' && !curIcon
-              ? 'https://orbit.spac2.com/android-chrome-192x192.png'
-              : curIcon;
-            const nextIcon = prompt(
-              `URL icon vuông của công ty cho @${handle} (để trống nếu không dùng icon):`,
-              defaultSpac2Icon
-            );
-            if (nextIcon === null) return;
-            btn.disabled = true;
-            try {
-              await adminFetch(`/api/admin/users/${encodeURIComponent(handle)}/badges`, {
-                method: 'POST',
-                body: JSON.stringify({
-                  badge_country: nextCountry.trim().toUpperCase(),
-                  badge_org_name: nextOrg.trim(),
-                  badge_org_icon: nextIcon.trim(),
-                }),
-              });
-              loaded.users = false;
-              await loadUsers(true);
-            } catch (err) {
-              showError(err.message);
-            } finally {
-              btn.disabled = false;
+
+            let modal = document.getElementById('heroBadgeModal');
+            if (!modal) {
+              modal = document.createElement('div');
+              modal.id = 'heroBadgeModal';
+              modal.className = 'hero-modal-backdrop';
+              document.body.appendChild(modal);
             }
+            modal.hidden = false;
+            modal.innerHTML = `
+              <div class="hero-modal-card">
+                <h3>Gắn Cờ, Công ty &amp; Tích cho @${esc(handle)}</h3>
+                <div class="hero-form-field">
+                  <label>Loại Tích Xác Minh</label>
+                  <select id="hbVerifySelect">
+                    <option value="0" ${curVerified === '0' ? 'selected' : ''}>Không có tích</option>
+                    <option value="1" ${curVerified === '1' ? 'selected' : ''}>Tích xanh (Verified)</option>
+                    <option value="2" ${curVerified === '2' ? 'selected' : ''}>Tích cam (Admin / Công ty)</option>
+                  </select>
+                </div>
+                <div class="hero-form-field">
+                  <label>Quốc gia (Cờ SVG)</label>
+                  <div style="display:flex;align-items:center;gap:10px;">
+                    <select id="hbCountrySelect" style="flex:1;">
+                      ${countryList.map((c) => `<option value="${c.code}" ${c.code === curCountry ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}
+                    </select>
+                    <span id="hbFlagPreview">${renderFlagSvg(curCountry)}</span>
+                  </div>
+                </div>
+                <div class="hero-form-field">
+                  <label>Tên công ty / Tổ chức</label>
+                  <input type="text" id="hbOrgNameInput" value="${esc(curOrg)}" placeholder="VD: Spac2, Orbit..." maxlength="40" />
+                </div>
+                <div class="hero-form-field">
+                  <label>Icon mini công ty (dán link hoặc tải ảnh lên R2)</label>
+                  <div style="display:flex;gap:8px;align-items:center;">
+                    <input type="url" id="hbOrgIconInput" value="${esc(curIcon)}" placeholder="https://..." style="flex:1;" />
+                    <label class="btn btn-secondary" style="margin:0;white-space:nowrap;">
+                      Upload ảnh
+                      <input type="file" id="hbOrgIconFile" accept="image/*" hidden />
+                    </label>
+                  </div>
+                  <div style="display:flex;align-items:center;gap:8px;margin-top:8px;">
+                    <button type="button" class="btn btn-secondary" id="hbPresetSpac2Btn" style="font-size:12px;padding:5px 9px;">Dùng mẫu Spac2</button>
+                    <img id="hbOrgIconPreview" src="${esc(safeUrl(curIcon) || '')}" alt="Preview" style="width:24px;height:24px;border-radius:6px;object-fit:cover;border:1px solid var(--border);${curIcon ? '' : 'display:none;'}" />
+                  </div>
+                </div>
+                <div class="actions-row" style="justify-content:flex-end;margin-top:16px;">
+                  <button type="button" class="btn btn-secondary" id="hbCancelBtn">Hủy</button>
+                  <button type="button" class="btn btn-primary" id="hbSaveBtn">Lưu thay đổi</button>
+                </div>
+              </div>
+            `;
+
+            const cSel = document.getElementById('hbCountrySelect');
+            const fPrev = document.getElementById('hbFlagPreview');
+            const orgInput = document.getElementById('hbOrgNameInput');
+            const iconInput = document.getElementById('hbOrgIconInput');
+            const iconPrev = document.getElementById('hbOrgIconPreview');
+            const iconFile = document.getElementById('hbOrgIconFile');
+
+            cSel.onchange = () => {
+              fPrev.innerHTML = renderFlagSvg(cSel.value);
+            };
+            iconInput.oninput = () => {
+              const s = safeUrl(iconInput.value.trim());
+              if (s) {
+                iconPrev.src = s;
+                iconPrev.style.display = 'block';
+              } else {
+                iconPrev.style.display = 'none';
+              }
+            };
+            document.getElementById('hbPresetSpac2Btn').onclick = () => {
+              if (!orgInput.value.trim()) orgInput.value = 'Spac2';
+              iconInput.value = 'https://orbit.spac2.com/android-chrome-192x192.png';
+              iconPrev.src = iconInput.value;
+              iconPrev.style.display = 'block';
+              document.getElementById('hbVerifySelect').value = '2';
+            };
+            iconFile.onchange = async (ev) => {
+              const file = ev.target.files && ev.target.files[0];
+              if (!file) return;
+              const fd = new FormData();
+              fd.append('file', file);
+              try {
+                const headers = {};
+                const key = adminKeyEl.value.trim();
+                if (key) headers['X-Admin-Key'] = key;
+                else if (authToken) headers['Authorization'] = `Bearer ${authToken}`;
+                const upRes = await fetch(`${getBase()}/api/admin/media/upload`, { method: 'POST', headers, body: fd });
+                const upData = await upRes.json();
+                if (!upRes.ok) throw new Error(upData.error || 'Upload failed');
+                iconInput.value = upData.url;
+                iconPrev.src = upData.url;
+                iconPrev.style.display = 'block';
+              } catch (err) {
+                showError(err.message);
+              }
+            };
+            document.getElementById('hbCancelBtn').onclick = () => (modal.hidden = true);
+            modal.onclick = (ev) => {
+              if (ev.target === modal) modal.hidden = true;
+            };
+            document.getElementById('hbSaveBtn').onclick = async () => {
+              const saveBtn = document.getElementById('hbSaveBtn');
+              saveBtn.disabled = true;
+              try {
+                const vVal = Number(document.getElementById('hbVerifySelect').value || 0);
+                await Promise.all([
+                  adminFetch(`/api/admin/users/${encodeURIComponent(handle)}/verify`, {
+                    method: 'POST',
+                    body: JSON.stringify({ is_verified: vVal }),
+                  }),
+                  adminFetch(`/api/admin/users/${encodeURIComponent(handle)}/badges`, {
+                    method: 'POST',
+                    body: JSON.stringify({
+                      badge_country: cSel.value,
+                      badge_org_name: orgInput.value.trim(),
+                      badge_org_icon: iconInput.value.trim(),
+                    }),
+                  }),
+                ]);
+                modal.hidden = true;
+                loaded.users = false;
+                await loadUsers(true);
+              } catch (err) {
+                showError(err.message);
+              } finally {
+                saveBtn.disabled = false;
+              }
+            };
           };
         });
 

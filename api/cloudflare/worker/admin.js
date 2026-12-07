@@ -2,7 +2,7 @@
  * Spac2 Orbit — Admin Moderation & Algorithm Control (/hero/)
  */
 
-import { json, mapPostRows, parseMediaUrls, extractR2Key, sanitizeStoredMediaUrl } from './utils.js';
+import { SAFE_MEDIA_MIME_EXT, json, mapPostRows, parseMediaUrls, extractR2Key, sanitizeStoredMediaUrl } from './utils.js';
 
 export function isAdminAuthorized(request, env, currentUser) {
   const headerKey = request.headers.get('X-Admin-Key') || '';
@@ -212,7 +212,7 @@ async function handleAdminListUsers(env, q, limit, offset, corsHeaders) {
     followers_count: u.followers_count || 0,
     following_count: u.following_count || 0,
     posts_count: u.posts_count || 0,
-    is_verified: Boolean(u.is_verified),
+    is_verified: Number(u.is_verified || 0),
     badge_country: u.badge_country || '',
     badge_org_name: u.badge_org_name || '',
     badge_org_icon: u.badge_org_icon || '',
@@ -231,11 +231,39 @@ async function handleAdminVerifyUser(env, handle, body, corsHeaders) {
     .bind(cleanHandle).first();
   if (!user) return json({ error: 'User not found' }, 404, corsHeaders);
 
-  const nextVerified = body && body.is_verified !== undefined ? (body.is_verified ? 1 : 0) : (user.is_verified ? 0 : 1);
+  let nextVerified;
+  if (body && body.is_verified !== undefined) {
+    const raw = Number(body.is_verified);
+    nextVerified = raw === 2 ? 2 : raw ? 1 : 0;
+  } else {
+    nextVerified = user.is_verified ? 0 : 1;
+  }
   await env.DB.prepare(`UPDATE users SET is_verified = ?, updated_at = ? WHERE id = ?`)
     .bind(nextVerified, Date.now(), user.id).run();
 
-  return json({ status: 'ok', handle: user.handle, is_verified: Boolean(nextVerified) }, 200, corsHeaders);
+  return json({ status: 'ok', handle: user.handle, is_verified: nextVerified }, 200, corsHeaders);
+}
+
+async function handleAdminUploadMedia(request, url, env, corsHeaders) {
+  if (!env.MEDIA_BUCKET) return json({ error: 'R2 bucket not configured' }, 500, corsHeaders);
+  const formData = await request.formData();
+  const file = formData.get('file');
+  if (!file || typeof file === 'string') return json({ error: 'Missing file' }, 400, corsHeaders);
+  if (file.size > 4 * 1024 * 1024) return json({ error: 'Icon file too large (max 4MB)' }, 413, corsHeaders);
+
+  const mime = String(file.type || '').toLowerCase().split(';')[0].trim();
+  const ext = SAFE_MEDIA_MIME_EXT[mime];
+  if (!ext || !mime.startsWith('image/')) {
+    return json({ error: 'Only image files (PNG, JPG, WebP, GIF, AVIF) are supported.' }, 400, corsHeaders);
+  }
+  const key = `org-badges/${Date.now()}-${crypto.randomUUID().slice(0, 8)}.${ext}`;
+  await env.MEDIA_BUCKET.put(key, file.stream(), {
+    httpMetadata: { contentType: mime },
+  });
+  const publicUrl = env.R2_PUBLIC_URL
+    ? `${env.R2_PUBLIC_URL.replace(/\/+$/, '')}/${key}`
+    : `${url.origin}/media/${key}`;
+  return json({ key, url: publicUrl }, 201, corsHeaders);
 }
 
 async function handleAdminSetPostAlgo(env, postId, body, corsHeaders) {
@@ -377,6 +405,9 @@ export async function handleAdminRoute(request, url, env, currentUser, corsHeade
     const limit = Math.min(100, Math.max(1, Number(url.searchParams.get('limit') || 30)));
     const offset = Math.max(0, Number(url.searchParams.get('offset') || 0));
     return await handleAdminListUsers(env, q, limit, offset, corsHeaders);
+  }
+  if (url.pathname === '/api/admin/media/upload' && request.method === 'POST') {
+    return await handleAdminUploadMedia(request, url, env, corsHeaders);
   }
   const adminVerifyMatch = url.pathname.match(/^\/api\/admin\/users\/([^/]+)\/verify$/);
   if (adminVerifyMatch && request.method === 'POST') {

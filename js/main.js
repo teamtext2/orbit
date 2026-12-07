@@ -37,6 +37,7 @@
     camera: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>',
     video: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="2.5" y="6" width="14" height="12" rx="2.5"/><path d="m16.5 10 5-3v10l-5-3Z"/></svg>',
     verified: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="#1D9BF0"/><path d="M9.5 12.6 11.2 14.3 15.2 10.1" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+    verifiedOrange: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="#FC8424"/><path d="M9.5 12.6 11.2 14.3 15.2 10.1" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
     copy: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>',
     check: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>',
     bell: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>',
@@ -1048,27 +1049,38 @@
     return '';
   }
 
-  const COUNTRY_BADGE_META = {
-    VN: { flag: '🇻🇳', label: 'Việt Nam' },
-    US: { flag: '🇺🇸', label: 'Hoa Kỳ' },
-    JP: { flag: '🇯🇵', label: 'Nhật Bản' },
-    KR: { flag: '🇰🇷', label: 'Hàn Quốc' },
-    GB: { flag: '🇬🇧', label: 'Anh' },
-    SG: { flag: '🇸🇬', label: 'Singapore' },
-    TH: { flag: '🇹🇭', label: 'Thái Lan' },
-    FR: { flag: '🇫🇷', label: 'Pháp' },
-    DE: { flag: '🇩🇪', label: 'Đức' },
-    CN: { flag: '🇨🇳', label: 'Trung Quốc' },
-    AU: { flag: '🇦🇺', label: 'Úc' },
-    CA: { flag: '🇨🇦', label: 'Canada' },
+  const COUNTRY_BADGE_SVGS = {
+    VN: { label: 'Việt Nam', svg: '<svg viewBox="0 0 30 20"><rect width="30" height="20" fill="#DA251D"/><polygon points="15,4 16.8,9.5 22.6,9.5 17.9,12.9 19.7,18.4 15,15 10.3,18.4 12.1,12.9 7.4,9.5 13.2,9.5" fill="#FFCD00"/></svg>' },
+    US: { label: 'Hoa Kỳ', svg: '<svg viewBox="0 0 30 20"><rect width="30" height="20" fill="#B22234"/><path d="M0 3.1h30M0 6.2h30M0 9.3h30M0 12.4h30M0 15.5h30M0 18.6h30" stroke="#fff" stroke-width="1.5"/><rect width="13" height="10.8" fill="#3C3B6E"/><circle cx="3" cy="2.5" r=".7" fill="#fff"/><circle cx="6.5" cy="2.5" r=".7" fill="#fff"/><circle cx="10" cy="2.5" r=".7" fill="#fff"/><circle cx="4.7" cy="5.4" r=".7" fill="#fff"/><circle cx="8.2" cy="5.4" r=".7" fill="#fff"/><circle cx="3" cy="8.2" r=".7" fill="#fff"/><circle cx="6.5" cy="8.2" r=".7" fill="#fff"/><circle cx="10" cy="8.2" r=".7" fill="#fff"/></svg>' },
+    JP: { label: 'Nhật Bản', svg: '<svg viewBox="0 0 30 20"><rect width="30" height="20" fill="#ffffff"/><circle cx="15" cy="10" r="5.5" fill="#BC002D"/></svg>' },
+    KR: { label: 'Hàn Quốc', svg: '<svg viewBox="0 0 30 20"><rect width="30" height="20" fill="#ffffff"/><path d="M15 5.2a4.8 4.8 0 0 1 0 9.6 2.4 2.4 0 0 1 0-4.8 2.4 2.4 0 0 0 0-4.8z" fill="#CD2E3A"/><path d="M15 14.8a4.8 4.8 0 0 1 0-9.6 2.4 2.4 0 0 1 0 4.8 2.4 2.4 0 0 0 0 4.8z" fill="#0047A0"/><path d="M5 4.5l2.5 2M6 3.5l2.5 2M22.5 14.5l2.5 2M21.5 15.5l2.5 2" stroke="#111" stroke-width="1.3"/></svg>' },
+    GB: { label: 'Anh', svg: '<svg viewBox="0 0 30 20"><rect width="30" height="20" fill="#012169"/><path d="M0 0l30 20M30 0L0 20" stroke="#fff" stroke-width="3.4"/><path d="M0 0l30 20M30 0L0 20" stroke="#C8102E" stroke-width="1.6"/><path d="M15 0v20M0 10h30" stroke="#fff" stroke-width="5.2"/><path d="M15 0v20M0 10h30" stroke="#C8102E" stroke-width="3"/></svg>' },
+    SG: { label: 'Singapore', svg: '<svg viewBox="0 0 30 20"><rect width="30" height="10" fill="#EF3340"/><rect y="10" width="30" height="10" fill="#ffffff"/><circle cx="7.5" cy="5" r="3.4" fill="#fff"/><circle cx="8.9" cy="5" r="2.9" fill="#EF3340"/></svg>' },
+    TH: { label: 'Thái Lan', svg: '<svg viewBox="0 0 30 20"><rect width="30" height="20" fill="#A51931"/><rect y="3.3" width="30" height="13.4" fill="#fff"/><rect y="6.6" width="30" height="6.8" fill="#2D2A4A"/></svg>' },
+    FR: { label: 'Pháp', svg: '<svg viewBox="0 0 30 20"><rect width="10" height="20" fill="#0055A4"/><rect x="10" width="10" height="20" fill="#ffffff"/><rect x="20" width="10" height="20" fill="#EF4135"/></svg>' },
+    DE: { label: 'Đức', svg: '<svg viewBox="0 0 30 20"><rect width="30" height="6.7" fill="#000000"/><rect y="6.7" width="30" height="6.7" fill="#DD0000"/><rect y="13.4" width="30" height="6.6" fill="#FFCE00"/></svg>' },
+    CN: { label: 'Trung Quốc', svg: '<svg viewBox="0 0 30 20"><rect width="30" height="20" fill="#DE2910"/><polygon points="6,3 7.1,6.3 10.6,6.3 7.8,8.3 8.8,11.6 6,9.6 3.2,11.6 4.2,8.3 1.4,6.3 4.9,6.3" fill="#FFDE00"/></svg>' },
+    TW: { label: 'Đài Loan', svg: '<svg viewBox="0 0 30 20"><rect width="30" height="20" fill="#FE0000"/><rect width="15" height="10" fill="#000095"/><circle cx="7.5" cy="5" r="3" fill="#fff"/></svg>' },
+    AU: { label: 'Úc', svg: '<svg viewBox="0 0 30 20"><rect width="30" height="20" fill="#00008B"/><rect width="14" height="9" fill="#012169"/><path d="M0 0l14 9M14 0L0 9" stroke="#fff" stroke-width="1.6"/><path d="M7 0v9M0 4.5h14" stroke="#fff" stroke-width="2.4"/><path d="M7 0v9M0 4.5h14" stroke="#C8102E" stroke-width="1.3"/><circle cx="22" cy="6" r="1.1" fill="#fff"/><circle cx="24.5" cy="10" r="1.1" fill="#fff"/><circle cx="21" cy="14" r="1.2" fill="#fff"/><circle cx="7" cy="14.5" r="1.8" fill="#fff"/></svg>' },
+    CA: { label: 'Canada', svg: '<svg viewBox="0 0 30 20"><rect width="7.5" height="20" fill="#FF0000"/><rect x="7.5" width="15" height="20" fill="#ffffff"/><rect x="22.5" width="7.5" height="20" fill="#FF0000"/><polygon points="15,5 16.4,9 19.5,8.5 17.5,11.5 18.8,13.5 15.6,13.5 15.6,16 14.4,16 14.4,13.5 11.2,13.5 12.5,11.5 10.5,8.5 13.6,9" fill="#FF0000"/></svg>' },
+    ID: { label: 'Indonesia', svg: '<svg viewBox="0 0 30 20"><rect width="30" height="10" fill="#FF0000"/><rect y="10" width="30" height="10" fill="#ffffff"/></svg>' },
+    MY: { label: 'Malaysia', svg: '<svg viewBox="0 0 30 20"><rect width="30" height="20" fill="#CC0001"/><path d="M0 2.5h30M0 5.5h30M0 8.5h30M0 11.5h30M0 14.5h30M0 17.5h30" stroke="#fff" stroke-width="1.4"/><rect width="14" height="11" fill="#010066"/><circle cx="6.2" cy="5.5" r="3.2" fill="#FFCC00"/><circle cx="7.4" cy="5.5" r="2.7" fill="#010066"/></svg>' },
+    PH: { label: 'Philippines', svg: '<svg viewBox="0 0 30 20"><rect width="30" height="10" fill="#0038A8"/><rect y="10" width="30" height="10" fill="#CE1126"/><polygon points="0,0 13,10 0,20" fill="#ffffff"/><circle cx="4.8" cy="10" r="2.2" fill="#FCD116"/></svg>' },
+    RU: { label: 'Nga', svg: '<svg viewBox="0 0 30 20"><rect width="30" height="6.7" fill="#ffffff"/><rect y="6.7" width="30" height="6.7" fill="#0039A6"/><rect y="13.4" width="30" height="6.6" fill="#D52B1E"/></svg>' },
+    IT: { label: 'Ý', svg: '<svg viewBox="0 0 30 20"><rect width="10" height="20" fill="#009246"/><rect x="10" width="10" height="20" fill="#ffffff"/><rect x="20" width="10" height="20" fill="#CE2B37"/></svg>' },
+    ES: { label: 'Tây Ban Nha', svg: '<svg viewBox="0 0 30 20"><rect width="30" height="20" fill="#AA151B"/><rect y="5" width="30" height="10" fill="#F1BF00"/></svg>' },
+    BR: { label: 'Brazil', svg: '<svg viewBox="0 0 30 20"><rect width="30" height="20" fill="#009B3A"/><polygon points="15,2.5 26.5,10 15,17.5 3.5,10" fill="#FEDF00"/><circle cx="15" cy="10" r="4" fill="#002776"/></svg>' },
   };
 
-  function countryCodeToFlagEmoji(code) {
+  function renderCountryFlagSvg(code) {
     const cc = String(code || '').trim().toUpperCase();
-    if (COUNTRY_BADGE_META[cc]) return COUNTRY_BADGE_META[cc];
-    if (/^[A-Z]{2}$/.test(cc)) {
-      const flag = String.fromCodePoint(cc.charCodeAt(0) + 127397, cc.charCodeAt(1) + 127397);
-      return { flag, label: cc };
+    if (!cc) return null;
+    if (COUNTRY_BADGE_SVGS[cc]) return COUNTRY_BADGE_SVGS[cc];
+    if (/^[A-Z]{2,4}$/.test(cc)) {
+      return {
+        label: cc,
+        svg: `<svg viewBox="0 0 30 20"><rect width="30" height="20" rx="3" fill="#e2e8f0"/><text x="15" y="13.5" text-anchor="middle" fill="#334155" font-family="Inter,sans-serif" font-size="9" font-weight="800">${escapeHtml(cc)}</text></svg>`,
+      };
     }
     return null;
   }
@@ -1076,7 +1088,10 @@
   function renderVerifiedBadge(user) {
     if (!user) return '';
     let html = '';
-    if (user.is_verified) {
+    const vLevel = Number(user.is_verified || 0);
+    if (vLevel === 2) {
+      html += `<span class="verified-badge is-orange" title="Admin / Tổ chức chính thức" aria-label="Verified Admin">${ICONS.verifiedOrange}</span>`;
+    } else if (vLevel === 1) {
       html += `<span class="verified-badge" title="Verified account" aria-label="Verified">${ICONS.verified}</span>`;
     }
     const orgIcon = sanitizeSafeUrl(user.badge_org_icon || '', { allowDataImage: true });
@@ -1086,9 +1101,9 @@
     } else if (orgName) {
       html += `<span class="user-org-pill" title="${escapeHtml(orgName)}">${escapeHtml(orgName)}</span>`;
     }
-    const cMeta = countryCodeToFlagEmoji(user.badge_country);
+    const cMeta = renderCountryFlagSvg(user.badge_country);
     if (cMeta) {
-      html += `<span class="user-country-badge" title="${escapeHtml(cMeta.label)}" aria-label="${escapeHtml(cMeta.label)}">${cMeta.flag}</span>`;
+      html += `<span class="user-country-flag-svg" title="${escapeHtml(cMeta.label)}" aria-label="${escapeHtml(cMeta.label)}">${cMeta.svg}</span>`;
     }
     return html;
   }

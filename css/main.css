@@ -3547,15 +3547,24 @@ video {
   vertical-align: middle;
 }
 
-.user-country-badge {
+.user-country-flag-svg {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  margin-left: 4px;
-  font-size: 13.5px;
-  line-height: 1;
-  vertical-align: -1px;
+  width: 18px;
+  height: 12.5px;
+  margin-left: 5px;
+  border-radius: 2.5px;
+  overflow: hidden;
+  box-shadow: 0 0 0 1px rgba(15, 20, 25, 0.14);
+  vertical-align: -1.5px;
   flex-shrink: 0;
+}
+
+.user-country-flag-svg svg {
+  width: 100%;
+  height: 100%;
+  display: block;
 }
 
 .profile-name .user-org-badge,
@@ -3565,9 +3574,11 @@ video {
   border-radius: 5px;
 }
 
-.profile-name .user-country-badge,
-.account-hero-name .user-country-badge {
-  font-size: 16px;
+.profile-name .user-country-flag-svg,
+.account-hero-name .user-country-flag-svg {
+  width: 22px;
+  height: 15px;
+  border-radius: 3px;
 }
 
 .profile-actions-row {

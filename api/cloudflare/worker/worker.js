@@ -848,7 +848,7 @@ async function handleSearchUsers(request, env, q, corsHeaders) {
   const users = (rows.results || []).map((u) => ({
     ...u,
     avatar_url: u.avatar_url || DEFAULT_AVATAR_URL,
-    is_verified: Boolean(u.is_verified),
+    is_verified: Number(u.is_verified || 0),
     badge_country: u.badge_country || '',
     badge_org_name: u.badge_org_name || '',
     badge_org_icon: u.badge_org_icon || '',
@@ -2370,7 +2370,7 @@ async function handleGetUserFollows(env, currentUser, handle, mode, corsHeaders)
     name: u.name,
     avatar_url: u.avatar_url || '',
     bio: u.bio || '',
-    is_verified: Boolean(u.is_verified),
+    is_verified: Number(u.is_verified || 0),
     badge_country: u.badge_country || '',
     badge_org_name: u.badge_org_name || '',
     badge_org_icon: u.badge_org_icon || '',
