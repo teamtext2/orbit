@@ -610,6 +610,7 @@
               <button type="button" class="btn ${u.is_verified ? 'btn-secondary' : 'btn-primary'}" data-verify-handle="${esc(u.handle)}" data-user-name="${esc(u.name)}" data-next-verified="${u.is_verified ? '0' : '1'}">
                 ${u.is_verified ? 'Revoke Verified' : 'Grant Verified (Tích xanh)'}
               </button>
+              <button type="button" class="btn btn-secondary" data-set-handle="${esc(u.handle)}">Đổi @handle</button>
             </div>
           </div>`;
         }).join('');
@@ -636,6 +637,28 @@
               showError(err.message);
             } finally {
               rowBtns.forEach((b) => (b.disabled = false));
+            }
+          };
+        });
+
+        container.querySelectorAll('[data-set-handle]').forEach((btn) => {
+          btn.onclick = async () => {
+            const curHandle = btn.getAttribute('data-set-handle');
+            const nextHandle = prompt(`Nhập @username mới cho @${curHandle} (Admin có thể đặt tên bắt đầu bằng spac2):`, curHandle);
+            if (!nextHandle || nextHandle.trim().replace(/^@+/, '') === curHandle) return;
+            btn.disabled = true;
+            try {
+              const res = await adminFetch(`/api/admin/users/${encodeURIComponent(curHandle)}/handle`, {
+                method: 'POST',
+                body: JSON.stringify({ handle: nextHandle.trim() }),
+              });
+              loaded.users = false;
+              await loadUsers(true);
+              alert(`Đã đổi @${curHandle} → @${res.handle}`);
+            } catch (err) {
+              showError(err.message);
+            } finally {
+              btn.disabled = false;
             }
           };
         });

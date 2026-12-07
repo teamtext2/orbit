@@ -2175,7 +2175,10 @@ async function handleUpdateMe(env, currentUser, body, corsHeaders) {
     if (!/^[a-zA-Z0-9_.-]{3,30}$/.test(requested)) {
       return json({ error: 'Username phải từ 3–30 ký tự (chữ cái, số, _, ., -).' }, 400, corsHeaders);
     }
-    const reservedHandles = new Set(['admin', 'orbit', 'spac2', 'guest', 'system', 'support', 'moderator', 'root']);
+    if (/^spac2/i.test(requested)) {
+      return json({ error: 'Username bắt đầu bằng "spac2" chỉ được cấp bởi Admin.' }, 403, corsHeaders);
+    }
+    const reservedHandles = new Set(['admin', 'orbit', 'guest', 'system', 'support', 'moderator', 'root']);
     if (reservedHandles.has(requested.toLowerCase())) {
       return json({ error: 'Username này không khả dụng.' }, 400, corsHeaders);
     }

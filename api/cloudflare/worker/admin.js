@@ -272,6 +272,37 @@ async function handleAdminSetUserAlgo(env, handle, body, corsHeaders) {
   return json({ status: 'ok', handle: user.handle, algo_status: algoStatus }, 200, corsHeaders);
 }
 
+async function handleAdminSetUserHandle(env, handle, body, corsHeaders) {
+  const cleanCurrent = String(handle || '').replace(/^@+/, '').trim();
+  const nextHandle = String(body && body.handle || '').replace(/^@+/, '').trim();
+  if (!cleanCurrent || !/^[a-zA-Z0-9_.-]{3,30}$/.test(nextHandle)) {
+    return json({ error: 'Username mới phải từ 3–30 ký tự (chữ cái, số, _, ., -).' }, 400, corsHeaders);
+  }
+
+  const user = await env.DB.prepare(`SELECT id, handle, name, avatar_url, banner_url, bio FROM users WHERE LOWER(handle) = LOWER(?) LIMIT 1`)
+    .bind(cleanCurrent).first();
+  if (!user) return json({ error: 'User not found' }, 404, corsHeaders);
+
+  const conflict = await env.DB.prepare(
+    `SELECT id FROM users WHERE LOWER(handle) = LOWER(?) AND id != ? LIMIT 1`
+  ).bind(nextHandle, user.id).first();
+  if (conflict) {
+    return json({ error: 'Username này đã có người sử dụng.' }, 409, corsHeaders);
+  }
+
+  const now = Date.now();
+  await env.DB.batch([
+    env.DB.prepare(`UPDATE users SET handle = ?, updated_at = ? WHERE id = ?`).bind(nextHandle, now, user.id),
+    env.DB.prepare(
+      `INSERT INTO orbit_user_profiles (user_id, display_name, avatar_url, banner_url, bio, custom_handle, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(user_id) DO UPDATE SET custom_handle = excluded.custom_handle, updated_at = excluded.updated_at`
+    ).bind(user.id, user.name || nextHandle, user.avatar_url || '', user.banner_url || '', user.bio || '', nextHandle, now),
+  ]);
+
+  return json({ status: 'ok', old_handle: user.handle, handle: nextHandle }, 200, corsHeaders);
+}
+
 export async function handleAdminRoute(request, url, env, currentUser, corsHeaders) {
   if (!url.pathname.startsWith('/api/admin/')) return null;
   if (!isAdminAuthorized(request, env, currentUser)) {
@@ -324,6 +355,11 @@ export async function handleAdminRoute(request, url, env, currentUser, corsHeade
   if (adminUserAlgoMatch && request.method === 'POST') {
     const body = await request.json().catch(() => ({}));
     return await handleAdminSetUserAlgo(env, decodeURIComponent(adminUserAlgoMatch[1]), body, corsHeaders);
+  }
+  const adminUserHandleMatch = url.pathname.match(/^\/api\/admin\/users\/([^/]+)\/handle$/);
+  if (adminUserHandleMatch && request.method === 'POST') {
+    const body = await request.json().catch(() => ({}));
+    return await handleAdminSetUserHandle(env, decodeURIComponent(adminUserHandleMatch[1]), body, corsHeaders);
   }
   return json({ error: 'Not Found' }, 404, corsHeaders);
 }

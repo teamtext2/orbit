@@ -4295,6 +4295,112 @@ video {
   box-shadow: 0 0 0 3px rgba(252, 132, 36, 0.45);
 }
 
+.chat-sticker-bubble {
+  padding: 6px 4px;
+  background: transparent;
+  animation: chatStickerPop 0.24s cubic-bezier(0.22, 1.35, 0.36, 1) both;
+}
+
+.chat-emoji-sticker-bubble {
+  padding: 4px 6px;
+  font-size: 38px;
+  line-height: 1.15;
+  letter-spacing: 2px;
+  background: transparent;
+  user-select: none;
+  animation: chatStickerPop 0.24s cubic-bezier(0.22, 1.35, 0.36, 1) both;
+}
+
+.chat-emoji-sticker-bubble.is-single {
+  font-size: 50px;
+}
+
+@keyframes chatStickerPop {
+  from {
+    opacity: 0;
+    transform: scale(0.7);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.chat-sticker-panel {
+  border-top: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.96);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  padding: 8px 12px 10px;
+  flex-shrink: 0;
+}
+
+.chat-sticker-panel[hidden] {
+  display: none;
+}
+
+.chat-sticker-tabs {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding-bottom: 8px;
+}
+
+.chat-sticker-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.chat-sticker-tab {
+  padding: 5px 11px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-muted);
+  background: var(--bg-subtle);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.chat-sticker-tab.is-active {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.chat-sticker-grid {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 6px;
+  max-height: 185px;
+  overflow-y: auto;
+}
+
+.chat-sticker-grid.is-svg {
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.chat-sticker-item {
+  height: 46px;
+  border-radius: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 28px;
+  cursor: pointer;
+  transition: transform 0.14s ease, background 0.14s ease;
+}
+
+.chat-sticker-item.is-svg {
+  height: 54px;
+  padding: 4px;
+}
+
+.chat-sticker-item:hover {
+  background: var(--bg-subtle);
+  transform: scale(1.1);
+}
+
 .chat-bubble-row {
   transition: transform 0.16s ease;
 }
@@ -4670,6 +4776,112 @@ video {
   background: var(--bg);
 }
 
+.chat-sticker-bubble {
+  padding: 6px 4px;
+  background: transparent;
+  animation: chatStickerPop 0.24s cubic-bezier(0.22, 1.35, 0.36, 1) both;
+}
+
+.chat-emoji-sticker-bubble {
+  padding: 4px 6px;
+  font-size: 38px;
+  line-height: 1.15;
+  letter-spacing: 2px;
+  background: transparent;
+  user-select: none;
+  animation: chatStickerPop 0.24s cubic-bezier(0.22, 1.35, 0.36, 1) both;
+}
+
+.chat-emoji-sticker-bubble.is-single {
+  font-size: 50px;
+}
+
+@keyframes chatStickerPop {
+  from {
+    opacity: 0;
+    transform: scale(0.7);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.chat-sticker-panel {
+  border-top: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.96);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  padding: 8px 12px 10px;
+  flex-shrink: 0;
+}
+
+.chat-sticker-panel[hidden] {
+  display: none;
+}
+
+.chat-sticker-tabs {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding-bottom: 8px;
+}
+
+.chat-sticker-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.chat-sticker-tab {
+  padding: 5px 11px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-muted);
+  background: var(--bg-subtle);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.chat-sticker-tab.is-active {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.chat-sticker-grid {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 6px;
+  max-height: 185px;
+  overflow-y: auto;
+}
+
+.chat-sticker-grid.is-svg {
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.chat-sticker-item {
+  height: 46px;
+  border-radius: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 28px;
+  cursor: pointer;
+  transition: transform 0.14s ease, background 0.14s ease;
+}
+
+.chat-sticker-item.is-svg {
+  height: 54px;
+  padding: 4px;
+}
+
+.chat-sticker-item:hover {
+  background: var(--bg-subtle);
+  transform: scale(1.1);
+}
+
 .chat-bubble-row {
   display: flex;
   align-items: center;
@@ -4677,7 +4889,113 @@ video {
   max-width: 100%;
 }
 
-.chat-msg-row.is-mine .chat-bubble-row {
+.chat-msg-row.is-mine .chat-sticker-bubble {
+  padding: 6px 4px;
+  background: transparent;
+  animation: chatStickerPop 0.24s cubic-bezier(0.22, 1.35, 0.36, 1) both;
+}
+
+.chat-emoji-sticker-bubble {
+  padding: 4px 6px;
+  font-size: 38px;
+  line-height: 1.15;
+  letter-spacing: 2px;
+  background: transparent;
+  user-select: none;
+  animation: chatStickerPop 0.24s cubic-bezier(0.22, 1.35, 0.36, 1) both;
+}
+
+.chat-emoji-sticker-bubble.is-single {
+  font-size: 50px;
+}
+
+@keyframes chatStickerPop {
+  from {
+    opacity: 0;
+    transform: scale(0.7);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.chat-sticker-panel {
+  border-top: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.96);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  padding: 8px 12px 10px;
+  flex-shrink: 0;
+}
+
+.chat-sticker-panel[hidden] {
+  display: none;
+}
+
+.chat-sticker-tabs {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding-bottom: 8px;
+}
+
+.chat-sticker-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.chat-sticker-tab {
+  padding: 5px 11px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-muted);
+  background: var(--bg-subtle);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.chat-sticker-tab.is-active {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.chat-sticker-grid {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 6px;
+  max-height: 185px;
+  overflow-y: auto;
+}
+
+.chat-sticker-grid.is-svg {
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.chat-sticker-item {
+  height: 46px;
+  border-radius: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 28px;
+  cursor: pointer;
+  transition: transform 0.14s ease, background 0.14s ease;
+}
+
+.chat-sticker-item.is-svg {
+  height: 54px;
+  padding: 4px;
+}
+
+.chat-sticker-item:hover {
+  background: var(--bg-subtle);
+  transform: scale(1.1);
+}
+
+.chat-bubble-row {
   flex-direction: row-reverse;
 }
 

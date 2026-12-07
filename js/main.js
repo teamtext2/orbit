@@ -3230,111 +3230,57 @@
     }
   }
 
-  function loadCanvasImageSafe(url, handle = '') {
-    return new Promise((resolve) => {
-      const isDefaultSvg = (u) => !u || /default-avatar\.svg(?:$|\?)/i.test(String(u));
-      const decodeBlobImage = async (blob) => {
-        if (!blob || !blob.size || (blob.type && !blob.type.startsWith('image/'))) return null;
-        if (blob.type === 'image/svg+xml') return null;
-        const objUrl = URL.createObjectURL(blob);
-        return await new Promise((res) => {
-          const img = new Image();
-          img.onload = async () => {
-            try { await img.decode?.(); } catch {}
-            res((img.naturalWidth || img.width) > 0 ? img : null);
-          };
-          img.onerror = () => {
-            URL.revokeObjectURL(objUrl);
-            res(null);
-          };
-          img.src = objUrl;
-        });
-      };
-
-      const loadViaProxy = async () => {
-        if (!handle || !state.workerOnline || !state.token) return resolve(null);
-        try {
-          const proxyUrl = `${API_BASE}/api/chat/avatar-proxy?handle=${encodeURIComponent(handle)}`;
-          const resp = await fetch(proxyUrl, {
-            headers: { Authorization: `Bearer ${state.token}` },
-            cache: 'no-cache',
-          });
-          if (!resp.ok) return resolve(null);
-          const ct = String(resp.headers.get('content-type') || '').toLowerCase();
-          if (!ct.startsWith('image/') || ct.includes('svg')) return resolve(null);
-          const img = await decodeBlobImage(await resp.blob());
-          resolve(img);
-        } catch {
-          resolve(null);
-        }
-      };
-
-      if (isDefaultSvg(url)) {
-        return loadViaProxy();
-      }
-
-      let isSameOrigin = false;
-      try {
-        isSameOrigin = new URL(url, window.location.href).origin === window.location.origin;
-      } catch {}
-
-      const img = new Image();
-      if (!isSameOrigin) img.crossOrigin = 'anonymous';
-      img.onload = async () => {
-        try { await img.decode?.(); } catch {}
-        if ((img.naturalWidth || img.width) > 0) return resolve(img);
-        loadViaProxy();
-      };
-      img.onerror = async () => {
-        try {
-          const resp = await fetch(url, { mode: 'cors', cache: 'reload' });
-          if (resp.ok) {
-            const loaded = await decodeBlobImage(await resp.blob());
-            if (loaded) return resolve(loaded);
-          }
-        } catch {}
-        loadViaProxy();
-      };
-      img.src = url;
-    });
-  }
+  const STREAK_DAILY_PALETTES = [
+    { c1: '#fc8424', c2: '#fb923c', c3: '#f43f5e', bg: '#fff5eb' }, // Day 1: Sunset Tangerine
+    { c1: '#f43f5e', c2: '#ec4899', c3: '#f97316', bg: '#fff1f5' }, // Day 2: Rose Berry
+    { c1: '#8b5cf6', c2: '#a855f7', c3: '#3b82f6', bg: '#f5f3ff' }, // Day 3: Violet Aurora
+    { c1: '#06b6d4', c2: '#0ea5e9', c3: '#3b82f6', bg: '#ecfeff' }, // Day 4: Ocean Cyan
+    { c1: '#10b981', c2: '#14b8a6', c3: '#06b6d4', bg: '#ecfdf5' }, // Day 5: Emerald Mint
+    { c1: '#f59e0b', c2: '#f97316', c3: '#eab308', bg: '#fffbeb' }, // Day 6: Golden Amber
+    { c1: '#6366f1', c2: '#8b5cf6', c3: '#ec4899', bg: '#eef2ff' }, // Day 7: Electric Indigo
+    { c1: '#fb7185', c2: '#f472b6', c3: '#fb923c', bg: '#fff1f2' }, // Day 8: Coral Pink
+    { c1: '#0d9488', c2: '#06b6d4', c3: '#10b981', bg: '#f0fdfa' }, // Day 9: Tropical Teal
+    { c1: '#d946ef', c2: '#a855f7', c3: '#f43f5e', bg: '#fdf4ff' }, // Day 10: Magenta Prism
+    { c1: '#3b82f6', c2: '#38bdf8', c3: '#6366f1', bg: '#eff6ff' }, // Day 11: Sky Azure
+    { c1: '#ef4444', c2: '#f97316', c3: '#ec4899', bg: '#fef2f2' }, // Day 12: Crimson Flame
+  ];
 
   async function ensureStreakMilestoneCardEntry(msg) {
     const meta = parseStreakMilestoneMessage(msg);
     if (!meta) return null;
 
-    const days = Number(meta.days || 2);
-    const tier = getChatStreakTier(days);
-    const names = Array.isArray(meta.names) ? meta.names : ['User 1', 'User 2'];
+    const days = Math.max(1, Number(meta.days || 1));
+    const palette = STREAK_DAILY_PALETTES[(days - 1) % STREAK_DAILY_PALETTES.length];
     const handles = Array.isArray(meta.handles) ? meta.handles : ['user1', 'user2'];
-    const avatars = Array.isArray(meta.avatars) ? meta.avatars : ['', ''];
+    const rawNames = Array.isArray(meta.names) ? meta.names : handles;
 
-    const resolveLatestAvatar = (idx) => {
+    const resolveDisplayName = (idx) => {
       const h = String(handles[idx] || '').toLowerCase();
-      if (h && state.user && String(state.user.handle || '').toLowerCase() === h && state.user.avatar_url) {
-        return state.user.avatar_url;
+      if (h && state.user && String(state.user.handle || '').toLowerCase() === h && state.user.name) {
+        return state.user.name;
       }
       if (
         h &&
         state.activeChatPartner &&
         String(state.activeChatPartner.handle || '').toLowerCase() === h &&
-        state.activeChatPartner.avatar_url
+        state.activeChatPartner.name
       ) {
-        return state.activeChatPartner.avatar_url;
+        return state.activeChatPartner.name;
       }
       const threadMatch = h
         ? (state.chatThreads || []).find((t) => String((t.user || t.partner)?.handle || '').toLowerCase() === h)
         : null;
       const threadUser = threadMatch && (threadMatch.user || threadMatch.partner);
-      if (threadUser && threadUser.avatar_url) {
-        return threadUser.avatar_url;
-      }
-      return avatars[idx] || '';
+      if (threadUser && threadUser.name) return threadUser.name;
+      return rawNames[idx] || handles[idx] || `User ${idx + 1}`;
     };
 
-    const resolvedUrl1 = sanitizeSafeUrl(resolveLatestAvatar(0), { allowDataImage: true });
-    const resolvedUrl2 = sanitizeSafeUrl(resolveLatestAvatar(1), { allowDataImage: true });
-    const cacheKey = `${msg.id}|${resolvedUrl1}|${resolvedUrl2}`;
+    const name1 = String(resolveDisplayName(0)).trim();
+    const name2 = String(resolveDisplayName(1)).trim();
+    const handle1 = `@${String(handles[0] || '').replace(/^@+/, '')}`;
+    const handle2 = `@${String(handles[1] || '').replace(/^@+/, '')}`;
+
+    const cacheKey = `${msg.id}|${days}|${name1}|${name2}|${handle1}|${handle2}`;
     const cached = streakCardBlobCache.get(cacheKey);
     if (cached) return cached;
 
@@ -3343,11 +3289,11 @@
     canvas.height = 1080;
     const ctx = canvas.getContext('2d');
 
-    // Bright pearl-white background with soft ambient light orbs
+    // Vibrant pearl + daily tinted aurora background
     const bgGrad = ctx.createLinearGradient(0, 0, 1080, 1080);
     bgGrad.addColorStop(0, '#ffffff');
-    bgGrad.addColorStop(0.5, '#f6f8fc');
-    bgGrad.addColorStop(1, '#fff8f2');
+    bgGrad.addColorStop(0.55, palette.bg);
+    bgGrad.addColorStop(1, '#ffffff');
     ctx.fillStyle = bgGrad;
     ctx.fillRect(0, 0, 1080, 1080);
 
@@ -3358,120 +3304,85 @@
       ctx.fillStyle = g;
       ctx.fillRect(0, 0, 1080, 1080);
     };
-    drawOrb(220, 220, 460, tier.c1, 0.24);
-    drawOrb(860, 280, 420, tier.c2, 0.20);
-    drawOrb(540, 860, 480, tier.c3, 0.18);
+    drawOrb(190, 200, 520, palette.c1, 0.30);
+    drawOrb(890, 240, 480, palette.c2, 0.28);
+    drawOrb(260, 880, 460, palette.c3, 0.24);
+    drawOrb(840, 840, 500, palette.c1, 0.20);
 
-    // Subtle frosted glassmorphism main card
+    // Main frosted glassmorphism card
     ctx.save();
-    ctx.shadowColor = 'rgba(15, 23, 42, 0.08)';
-    ctx.shadowBlur = 56;
-    ctx.shadowOffsetY = 20;
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.76)';
+    ctx.shadowColor = `${palette.c1}26`;
+    ctx.shadowBlur = 64;
+    ctx.shadowOffsetY = 22;
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.80)';
     ctx.beginPath();
-    ctx.roundRect(84, 84, 912, 912, 64);
+    ctx.roundRect(78, 78, 924, 924, 68);
     ctx.fill();
     ctx.restore();
 
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.96)';
-    ctx.lineWidth = 3;
+    // Iridescent glass border
+    const borderGrad = ctx.createLinearGradient(78, 78, 1002, 1002);
+    borderGrad.addColorStop(0, 'rgba(255, 255, 255, 0.98)');
+    borderGrad.addColorStop(0.5, `${palette.c2}55`);
+    borderGrad.addColorStop(1, 'rgba(255, 255, 255, 0.95)');
+    ctx.strokeStyle = borderGrad;
+    ctx.lineWidth = 3.5;
     ctx.beginPath();
-    ctx.roundRect(84, 84, 912, 912, 64);
+    ctx.roundRect(78, 78, 924, 924, 68);
     ctx.stroke();
 
-    // Inner glass specular highlight
-    const sheen = ctx.createLinearGradient(84, 84, 996, 520);
-    sheen.addColorStop(0, 'rgba(255, 255, 255, 0.65)');
+    // Top specular glass highlight
+    const sheen = ctx.createLinearGradient(78, 78, 1002, 480);
+    sheen.addColorStop(0, 'rgba(255, 255, 255, 0.72)');
     sheen.addColorStop(1, 'rgba(255, 255, 255, 0)');
     ctx.fillStyle = sheen;
     ctx.beginPath();
-    ctx.roundRect(84, 84, 912, 460, [64, 64, 0, 0]);
+    ctx.roundRect(78, 78, 924, 430, [68, 68, 0, 0]);
     ctx.fill();
 
-    // Soft glass pill header
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
-    ctx.strokeStyle = 'rgba(15, 20, 25, 0.06)';
+    // Subtle 4-point sparkles
+    const drawSparkle = (sx, sy, size, color) => {
+      ctx.save();
+      ctx.translate(sx, sy);
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.moveTo(0, -size);
+      ctx.quadraticCurveTo(0, 0, size, 0);
+      ctx.quadraticCurveTo(0, 0, 0, size);
+      ctx.quadraticCurveTo(0, 0, -size, 0);
+      ctx.quadraticCurveTo(0, 0, 0, -size);
+      ctx.fill();
+      ctx.restore();
+    };
+    drawSparkle(206, 232, 16, `${palette.c1}88`);
+    drawSparkle(874, 268, 13, `${palette.c2}88`);
+    drawSparkle(846, 515, 11, `${palette.c3}77`);
+    drawSparkle(218, 505, 10, `${palette.c2}77`);
+
+    // Header pill badge
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.9)';
+    ctx.strokeStyle = `${palette.c1}33`;
     ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.roundRect(350, 146, 380, 52, 26);
+    ctx.roundRect(338, 138, 404, 54, 27);
     ctx.fill();
     ctx.stroke();
 
-    ctx.fillStyle = '#475569';
-    ctx.font = '700 22px Inter, system-ui, sans-serif';
+    ctx.fillStyle = palette.c1;
+    ctx.font = '800 22px Inter, system-ui, sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText('SPAC2 ORBIT · STREAK', 540, 180);
+    ctx.fillText('SPAC2 ORBIT · STREAK', 540, 173);
 
-    // Dual avatars with soft glowing ring & white halo (always latest DB URL + proxy fallback)
-    const [img1, img2] = await Promise.all([
-      loadCanvasImageSafe(resolvedUrl1, handles[0] || ''),
-      loadCanvasImageSafe(resolvedUrl2, handles[1] || ''),
-    ]);
-    const drawAvatarCircle = (img, cx, cy, r, fallbackLabel) => {
-      ctx.save();
-      ctx.shadowColor = `${tier.c1}44`;
-      ctx.shadowBlur = 28;
-      const ringGrad = ctx.createLinearGradient(cx - r, cy - r, cx + r, cy + r);
-      ringGrad.addColorStop(0, tier.c1);
-      ringGrad.addColorStop(0.5, tier.c2);
-      ringGrad.addColorStop(1, tier.c3);
-      ctx.fillStyle = ringGrad;
-      ctx.beginPath();
-      ctx.arc(cx, cy, r + 9, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-
-      ctx.fillStyle = '#ffffff';
-      ctx.beginPath();
-      ctx.arc(cx, cy, r + 4, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.save();
-      ctx.beginPath();
-      ctx.arc(cx, cy, r, 0, Math.PI * 2);
-      ctx.clip();
-      if (img && (img.naturalWidth || img.width) > 0) {
-        const iw = img.naturalWidth || img.width;
-        const ih = img.naturalHeight || img.height;
-        const side = Math.min(iw, ih);
-        const sx = (iw - side) / 2;
-        const sy = (ih - side) / 2;
-        ctx.drawImage(img, sx, sy, side, side, cx - r, cy - r, r * 2, r * 2);
-      } else {
-        // Vector Canvas 2D Orbit default avatar (never blank even if SVG rasterization fails)
-        const dBg = ctx.createLinearGradient(cx - r, cy - r, cx + r, cy + r);
-        dBg.addColorStop(0, '#FFF2E6');
-        dBg.addColorStop(1, '#FFE1C6');
-        ctx.fillStyle = dBg;
-        ctx.fillRect(cx - r, cy - r, r * 2, r * 2);
-
-        const dFg = ctx.createLinearGradient(cx, cy - r * 0.58, cx, cy + r * 0.85);
-        dFg.addColorStop(0, '#FC8424');
-        dFg.addColorStop(1, '#E56A0D');
-        ctx.fillStyle = dFg;
-
-        ctx.beginPath();
-        ctx.arc(cx, cy - r * 0.25, r * 0.33, 0, Math.PI * 2);
-        ctx.fill();
-
-        ctx.beginPath();
-        ctx.arc(cx, cy + r * 0.78, r * 0.61, Math.PI, 0);
-        ctx.fill();
-      }
-      ctx.restore();
-    };
-    drawAvatarCircle(img1, 430, 355, 114, names[0]);
-    drawAvatarCircle(img2, 650, 355, 114, names[1]);
-
-    // Soft translucent vector flame emblem centered between/below avatars
+    // Soft translucent vector flame + dynamic centered day count
     const drawSoftFlame = (fx, fy, scale) => {
       ctx.save();
       ctx.translate(fx, fy);
       ctx.scale(scale, scale);
       const fg = ctx.createLinearGradient(-12, -20, 14, 20);
-      fg.addColorStop(0, tier.c1);
-      fg.addColorStop(1, tier.c2);
-      ctx.globalAlpha = 0.88;
+      fg.addColorStop(0, palette.c1);
+      fg.addColorStop(0.55, palette.c2);
+      fg.addColorStop(1, palette.c3);
+      ctx.globalAlpha = 0.92;
       ctx.fillStyle = fg;
       ctx.beginPath();
       ctx.moveTo(1.5, -18);
@@ -3484,7 +3395,7 @@
       ctx.closePath();
       ctx.fill();
 
-      ctx.globalAlpha = 0.62;
+      ctx.globalAlpha = 0.68;
       ctx.fillStyle = '#ffffff';
       ctx.beginPath();
       ctx.moveTo(0, 2);
@@ -3494,31 +3405,110 @@
       ctx.fill();
       ctx.restore();
     };
-    drawSoftFlame(420, 615, 2.35);
 
-    // Crisp gradient milestone number
-    const numGrad = ctx.createLinearGradient(460, 540, 680, 670);
-    numGrad.addColorStop(0, tier.c1);
-    numGrad.addColorStop(1, tier.c2);
+    const daysText = String(days);
+    ctx.font = '900 176px Inter, system-ui, sans-serif';
+    const numWidth = ctx.measureText(daysText).width;
+    const flameGap = 24;
+    const flameWidth = 66;
+    const totalHeroWidth = flameWidth + flameGap + numWidth;
+    const heroStartX = (1080 - totalHeroWidth) / 2;
+
+    drawSoftFlame(heroStartX + flameWidth / 2, 344, 3.0);
+
+    const numGrad = ctx.createLinearGradient(heroStartX, 240, heroStartX + totalHeroWidth, 430);
+    numGrad.addColorStop(0, palette.c1);
+    numGrad.addColorStop(0.55, palette.c2);
+    numGrad.addColorStop(1, palette.c3);
+    ctx.save();
+    ctx.shadowColor = `${palette.c1}33`;
+    ctx.shadowBlur = 24;
     ctx.fillStyle = numGrad;
-    ctx.font = '900 138px Inter, system-ui, sans-serif';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'alphabetic';
-    ctx.fillText(String(days), 480, 658);
+    ctx.fillText(daysText, heroStartX + flameWidth + flameGap, 405);
+    ctx.restore();
 
     ctx.fillStyle = '#0f172a';
-    ctx.font = '800 40px Inter, system-ui, sans-serif';
+    ctx.font = '800 38px Inter, system-ui, sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText('NGÀY NHẮN TIN LIÊN TIẾP', 540, 742);
+    ctx.fillText('NGÀY NHẮN TIN LIÊN TIẾP', 540, 488);
 
-    ctx.fillStyle = '#475569';
-    ctx.font = '600 30px Inter, system-ui, sans-serif';
-    const pairLine = `@${handles[0] || ''}  ·  @${handles[1] || ''}`;
-    ctx.fillText(pairLine.slice(0, 44), 540, 812);
+    // Dual paired Name + @username glass cards (no heavy avatar images)
+    const clipText = (txt, maxW) => {
+      let s = String(txt || '');
+      if (ctx.measureText(s).width <= maxW) return s;
+      while (s.length > 1 && ctx.measureText(`${s}…`).width > maxW) {
+        s = s.slice(0, -1);
+      }
+      return `${s}…`;
+    };
+
+    const drawUserPillCard = (x, y, w, h, displayName, handleText, accentColor) => {
+      ctx.save();
+      ctx.shadowColor = `${accentColor}1f`;
+      ctx.shadowBlur = 24;
+      ctx.shadowOffsetY = 8;
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
+      ctx.beginPath();
+      ctx.roundRect(x, y, w, h, 34);
+      ctx.fill();
+      ctx.restore();
+
+      ctx.strokeStyle = `${accentColor}44`;
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.roundRect(x, y, w, h, 34);
+      ctx.stroke();
+
+      // Subtle top accent bar
+      ctx.fillStyle = accentColor;
+      ctx.beginPath();
+      ctx.roundRect(x + w / 2 - 34, y + 20, 68, 6, 3);
+      ctx.fill();
+
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#0f172a';
+      ctx.font = '800 31px Inter, system-ui, sans-serif';
+      ctx.fillText(clipText(displayName, w - 44), x + w / 2, y + 86);
+
+      ctx.fillStyle = accentColor;
+      ctx.font = '700 23px Inter, system-ui, sans-serif';
+      ctx.fillText(clipText(handleText, w - 44), x + w / 2, y + 130);
+    };
+
+    drawUserPillCard(124, 566, 382, 178, name1, handle1, palette.c1);
+    drawUserPillCard(574, 566, 382, 178, name2, handle2, palette.c2);
+
+    // Glowing center crest connecting both names
+    ctx.save();
+    ctx.shadowColor = `${palette.c2}44`;
+    ctx.shadowBlur = 20;
+    const badgeGrad = ctx.createLinearGradient(512, 627, 568, 683);
+    badgeGrad.addColorStop(0, palette.c1);
+    badgeGrad.addColorStop(1, palette.c2);
+    ctx.fillStyle = badgeGrad;
+    ctx.beginPath();
+    ctx.arc(540, 655, 30, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.arc(540, 655, 30, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '800 24px Inter, system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('✦', 540, 656);
+    ctx.textBaseline = 'alphabetic';
 
     const dateStr = new Date(Number(meta.ts || Date.now())).toLocaleDateString('vi-VN');
-    ctx.fillStyle = '#94a3b8';
-    ctx.font = '500 24px Inter, system-ui, sans-serif';
+    ctx.fillStyle = '#64748b';
+    ctx.font = '600 24px Inter, system-ui, sans-serif';
     ctx.fillText(`${dateStr}  ·  orbit.spac2.com`, 540, 916);
 
     const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png', 0.95));
@@ -3543,10 +3533,78 @@
     });
   }
 
+  const ORBIT_BADGE_STICKERS = [
+    { id: 'ok', label: 'OK!', c1: '#fc8424', c2: '#f97316', rot: -4 },
+    { id: 'love', label: 'LOVE ♥', c1: '#f43f5e', c2: '#e11d48', rot: 3 },
+    { id: 'haha', label: 'HAHA!', c1: '#f59e0b', c2: '#ea580c', rot: -3 },
+    { id: 'chill', label: 'CHILL~', c1: '#06b6d4', c2: '#0284c7', rot: 2 },
+    { id: 'fire', label: 'CHÁY 🔥', c1: '#fb7185', c2: '#fc8424', rot: -5 },
+    { id: 'miss', label: 'MISS U', c1: '#a855f7', c2: '#ec4899', rot: 4 },
+    { id: 'gg', label: 'GG ✨', c1: '#10b981', c2: '#059669', rot: -2 },
+    { id: 'hi', label: 'HI!! 👋', c1: '#3b82f6', c2: '#6366f1', rot: 5 },
+    { id: 'nooo', label: 'NOOO 😭', c1: '#64748b', c2: '#475569', rot: -3 },
+    { id: 'yay', label: 'YAY! 🎉', c1: '#ec4899', c2: '#f59e0b', rot: 3 },
+    { id: 'sleep', label: 'NGỦ NGON', c1: '#6366f1', c2: '#4338ca', rot: -2 },
+    { id: 'fight', label: 'CỐ LÊN 💪', c1: '#f97316', c2: '#dc2626', rot: 4 },
+  ];
+
+  const ORBIT_STICKER_PACKS = [
+    { id: 'orbit', label: 'Orbit 3D', type: 'svg', items: ORBIT_BADGE_STICKERS },
+    {
+      id: 'mood',
+      label: 'Cảm xúc',
+      type: 'emoji',
+      items: ['😂', '🥰', '🥺', '😭', '😡', '🤩', '🥳', '🤯', '😴', '🤔', '🫡', '🫶', '❤️‍🔥', '✨', '💯', '🙌', '🤝', '👏'],
+    },
+    {
+      id: 'pets',
+      label: 'Thú cưng',
+      type: 'emoji',
+      items: ['🐱', '🐶', '🐰', '🐻', '🐼', '🦊', '🐸', '🐥', '🐧', '🦋', '🐝', '🦄', '🐢', '🐙'],
+    },
+    {
+      id: 'life',
+      label: 'Đời sống',
+      type: 'emoji',
+      items: ['🧋', '☕', '🍕', '🍰', '🍓', '🍜', '🎮', '🎧', '🎸', '🎁', '🎈', '🎉', '🚀', '🌈'],
+    },
+  ];
+
+  function renderOrbitBadgeStickerSvg(stickerId, size = 116) {
+    const item = ORBIT_BADGE_STICKERS.find((s) => s.id === stickerId);
+    if (!item) return '';
+    const gid = `stk-${item.id}`;
+    return `<svg viewBox="0 0 180 86" width="${size}" height="${Math.round(size * 0.48)}" style="display:block;overflow:visible;filter:drop-shadow(0 6px 14px rgba(15,20,25,0.16));transform:rotate(${item.rot}deg);" aria-label="${escapeHtml(item.label)}">
+      <defs>
+        <linearGradient id="${gid}" x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stop-color="${item.c1}"/>
+          <stop offset="100%" stop-color="${item.c2}"/>
+        </linearGradient>
+      </defs>
+      <rect x="6" y="8" width="168" height="68" rx="28" fill="#ffffff"/>
+      <rect x="11" y="13" width="158" height="58" rx="23" fill="url(#${gid})"/>
+      <text x="90" y="49" text-anchor="middle" fill="#ffffff" font-family="Inter,system-ui,sans-serif" font-size="24" font-weight="900" letter-spacing="0.5">${escapeHtml(item.label)}</text>
+    </svg>`;
+  }
+
+  function isPureEmojiSticker(text) {
+    const s = String(text || '').trim();
+    if (!s || s.length > 24 || /[a-zA-Z0-9@#]/.test(s)) return 0;
+    const stripped = s.replace(/\s+/g, '');
+    if (!stripped) return 0;
+    const segs = typeof Intl !== 'undefined' && Intl.Segmenter
+      ? Array.from(new Intl.Segmenter('en', { granularity: 'grapheme' }).segment(stripped), (x) => x.segment)
+      : Array.from(stripped);
+    if (segs.length < 1 || segs.length > 3) return 0;
+    const allEmoji = segs.every((g) => /\p{Extended_Pictographic}/u.test(g));
+    return allEmoji ? segs.length : 0;
+  }
+
   function getChatMessagePreview(m) {
     if (!m || m.is_deleted) return 'Tin nhắn đã bị xóa';
     const milestone = parseStreakMilestoneMessage(m);
     if (milestone) return `🔥 Đạt cột mốc chuỗi ${milestone.days} ngày nhắn tin!`;
+    if (typeof m.content === 'string' && m.content.startsWith('__ORBIT_STICKER__:')) return '[Nhãn dán]';
     if (m.content) return String(m.content).replace(/\s+/g, ' ').trim().slice(0, 120);
     if (Array.isArray(m.media_urls) && m.media_urls.length) {
       return m.media_urls.length > 1 ? `[${m.media_urls.length} ảnh]` : '[Hình ảnh]';
@@ -3878,6 +3936,11 @@
           const callLinkMatch = m.content ? String(m.content).match(/#call\/([a-zA-Z0-9_-]+)/) : null;
           const callRoomId = callLinkMatch ? callLinkMatch[1] : '';
           const callEnded = Boolean(callRoomId && /\[ended\]/i.test(String(m.content || '')));
+          const stickerId =
+            typeof m.content === 'string' && m.content.startsWith('__ORBIT_STICKER__:')
+              ? m.content.slice('__ORBIT_STICKER__:'.length).trim()
+              : '';
+          const emojiStickerCount = !callRoomId && !stickerId ? isPureEmojiSticker(m.content) : 0;
           const bubbleHtml = callRoomId
             ? `<div class="call-invite-card ${callEnded ? 'is-ended' : ''}">
                 <div class="call-invite-head">
@@ -3893,6 +3956,10 @@
                     : `<button type="button" class="btn-primary btn-sm" data-join-call="${escapeHtml(callRoomId)}">Tham gia cuộc gọi</button>`
                 }
               </div>`
+            : stickerId
+            ? `<div class="chat-sticker-bubble">${renderOrbitBadgeStickerSvg(stickerId, 126) || escapeHtml(stickerId)}</div>`
+            : emojiStickerCount > 0
+            ? `<div class="chat-emoji-sticker-bubble ${emojiStickerCount === 1 ? 'is-single' : ''}">${escapeHtml(String(m.content).trim())}</div>`
             : m.content
             ? `<div class="chat-bubble">${formatPostText(m.content)}</div>`
             : '';
@@ -4261,6 +4328,7 @@
 
           <div class="chat-reply-preview-bar" id="chatReplyPreviewBar" hidden></div>
           <div class="chat-media-preview-bar" id="chatMediaPreviewBar" hidden></div>
+          <div class="chat-sticker-panel" id="chatStickerPanel" hidden></div>
 
           <div class="chat-composer-bar" id="chatMessageForm">
             <label class="chat-img-picker-btn" title="Chọn ảnh từ thư viện" aria-label="Chọn ảnh từ thư viện">
@@ -4269,6 +4337,9 @@
             </label>
             <button type="button" class="chat-img-picker-btn" id="chatCameraBtn" title="Chụp ảnh nhanh" aria-label="Chụp ảnh nhanh">
               ${ICONS.camera}
+            </button>
+            <button type="button" class="chat-img-picker-btn" id="chatStickerBtn" title="Nhãn dán & Sticker" aria-label="Nhãn dán">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><line x1="9" y1="9" x2="9.01" y2="9"/><line x1="15" y1="9" x2="15.01" y2="9"/></svg>
             </button>
             <textarea id="chatMessageInput" rows="1" placeholder="Write a message..." maxlength="2000" autocomplete="off" autocorrect="on" autocapitalize="sentences" spellcheck="true" enterkeyhint="send" data-lpignore="true" data-form-type="other" aria-autocomplete="none"></textarea>
             <button type="button" class="btn-primary btn-sm" id="chatSendBtn" disabled>Send</button>
@@ -4341,6 +4412,57 @@
       });
 
       const input = document.getElementById('chatMessageInput');
+      // Sticker picker panel
+      const stickerBtn = document.getElementById('chatStickerBtn');
+      const stickerPanel = document.getElementById('chatStickerPanel');
+      let activeStickerPack = 'orbit';
+      const renderStickerPanel = () => {
+        if (!stickerPanel) return;
+        const pack = ORBIT_STICKER_PACKS.find((x) => x.id === activeStickerPack) || ORBIT_STICKER_PACKS[0];
+        stickerPanel.innerHTML = `
+          <div class="chat-sticker-tabs">
+            ${ORBIT_STICKER_PACKS.map(
+              (pk) => `<button type="button" class="chat-sticker-tab ${pk.id === pack.id ? 'is-active' : ''}" data-sticker-pack="${pk.id}">${escapeHtml(pk.label)}</button>`
+            ).join('')}
+          </div>
+          <div class="chat-sticker-grid ${pack.type === 'svg' ? 'is-svg' : ''}">
+            ${
+              pack.type === 'svg'
+                ? pack.items
+                    .map(
+                      (st) => `<button type="button" class="chat-sticker-item is-svg" data-send-sticker="__ORBIT_STICKER__:${st.id}" title="${escapeHtml(st.label)}">${renderOrbitBadgeStickerSvg(st.id, 92)}</button>`
+                    )
+                    .join('')
+                : pack.items
+                    .map(
+                      (em) => `<button type="button" class="chat-sticker-item" data-send-sticker="${escapeHtml(em)}">${escapeHtml(em)}</button>`
+                    )
+                    .join('')
+            }
+          </div>
+        `;
+        stickerPanel.querySelectorAll('[data-sticker-pack]').forEach((tb) => {
+          tb.onclick = () => {
+            activeStickerPack = tb.getAttribute('data-sticker-pack');
+            renderStickerPanel();
+          };
+        });
+        stickerPanel.querySelectorAll('[data-send-sticker]').forEach((sb) => {
+          sb.onclick = () => {
+            const payload = sb.getAttribute('data-send-sticker');
+            stickerPanel.hidden = true;
+            if (payload) sendChatMessage(p.handle, payload, '', []);
+          };
+        });
+      };
+      if (stickerBtn && stickerPanel) {
+        stickerBtn.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          stickerPanel.hidden = !stickerPanel.hidden;
+          if (!stickerPanel.hidden) renderStickerPanel();
+        });
+      }
+
       const sendBtn = document.getElementById('chatSendBtn');
       if (input && sendBtn) {
         const autoResize = () => {
