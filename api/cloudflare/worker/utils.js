@@ -265,6 +265,9 @@ export function mapPostRows(rows) {
         avatar_url: r.avatar_url || DEFAULT_AVATAR_URL,
         bio: r.bio || '',
         is_verified: Boolean(r.is_verified),
+        badge_country: r.badge_country || '',
+        badge_org_name: r.badge_org_name || '',
+        badge_org_icon: r.badge_org_icon || '',
       },
     };
   });
@@ -277,7 +280,7 @@ export async function attachQuotePosts(env, posts, viewerId = -1) {
 
   const placeholders = quoteIds.map(() => '?').join(',');
   const qRes = await env.DB.prepare(
-    `SELECT p.*, u.handle, u.is_verified,
+    `SELECT p.*, u.handle, u.is_verified, u.badge_country, u.badge_org_name, u.badge_org_icon,
             COALESCE(NULLIF(op.display_name, ''), u.name) AS name,
             COALESCE(NULLIF(op.avatar_url, ''), u.avatar_url) AS avatar_url,
             COALESCE(NULLIF(op.bio, ''), u.bio) AS bio

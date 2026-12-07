@@ -59,7 +59,7 @@ export async function attachSharedPostsToMessages(env, messages, viewerId) {
 
   const placeholders = postIds.map(() => '?').join(',');
   const res = await env.DB.prepare(
-    `SELECT p.*, u.handle, u.is_verified,
+    `SELECT p.*, u.handle, u.is_verified, u.badge_country, u.badge_org_name, u.badge_org_icon,
             COALESCE(NULLIF(op.display_name, ''), u.name) AS name,
             COALESCE(NULLIF(op.avatar_url, ''), u.avatar_url) AS avatar_url,
             COALESCE(NULLIF(op.bio, ''), u.bio) AS bio
@@ -260,7 +260,7 @@ async function handleGetChatThreads(env, currentUser, corsHeaders, ctx) {
   const placeholders = partnerIds.map(() => '?').join(',');
   const [usersRes, prefsRes, streaksRes] = await Promise.all([
     env.DB.prepare(
-      `SELECT u.id, u.handle, u.is_verified,
+      `SELECT u.id, u.handle, u.is_verified, u.badge_country, u.badge_org_name, u.badge_org_icon,
               COALESCE(NULLIF(op.display_name, ''), u.name) AS name,
               COALESCE(NULLIF(op.avatar_url, ''), u.avatar_url) AS avatar_url
        FROM users u
@@ -301,6 +301,9 @@ async function handleGetChatThreads(env, currentUser, corsHeaders, ctx) {
         name: u.name,
         avatar_url: u.avatar_url || DEFAULT_AVATAR_URL,
         is_verified: Boolean(u.is_verified),
+        badge_country: u.badge_country || '',
+        badge_org_name: u.badge_org_name || '',
+        badge_org_icon: u.badge_org_icon || '',
       },
       last_message: meta.last_message,
       unread_count: meta.unread_count,
@@ -324,7 +327,7 @@ async function handleGetChatUsers(env, currentUser, q, corsHeaders) {
   if (q) {
     const likeQ = `%${q}%`;
     res = await env.DB.prepare(
-      `SELECT u.handle, u.is_verified,
+      `SELECT u.handle, u.is_verified, u.badge_country, u.badge_org_name, u.badge_org_icon,
               COALESCE(NULLIF(op.display_name, ''), u.name) AS name,
               COALESCE(NULLIF(op.avatar_url, ''), u.avatar_url) AS avatar_url,
               EXISTS(SELECT 1 FROM follows f WHERE f.follower_id = ? AND f.following_id = u.id) AS is_following
@@ -338,7 +341,7 @@ async function handleGetChatUsers(env, currentUser, q, corsHeaders) {
     ).bind(currentUser.id, currentUser.id, currentUser.id, likeQ, likeQ, likeQ).all();
   } else {
     res = await env.DB.prepare(
-      `SELECT u.handle, u.is_verified,
+      `SELECT u.handle, u.is_verified, u.badge_country, u.badge_org_name, u.badge_org_icon,
               COALESCE(NULLIF(op.display_name, ''), u.name) AS name,
               COALESCE(NULLIF(op.avatar_url, ''), u.avatar_url) AS avatar_url
        FROM follows f
@@ -357,6 +360,9 @@ async function handleGetChatUsers(env, currentUser, q, corsHeaders) {
     name: u.name,
     avatar_url: u.avatar_url || DEFAULT_AVATAR_URL,
     is_verified: Boolean(u.is_verified),
+    badge_country: u.badge_country || '',
+    badge_org_name: u.badge_org_name || '',
+    badge_org_icon: u.badge_org_icon || '',
   }));
   return json({ users }, 200, corsHeaders);
 }
@@ -489,6 +495,9 @@ function refreshStreakMilestoneContent(rawContent, currentUser, partner) {
         name: partner.name,
         avatar_url: partner.avatar_url || DEFAULT_AVATAR_URL,
         is_verified: Boolean(partner.is_verified),
+        badge_country: partner.badge_country || '',
+        badge_org_name: partner.badge_org_name || '',
+        badge_org_icon: partner.badge_org_icon || '',
       },
       messages,
       has_more: hasMore,

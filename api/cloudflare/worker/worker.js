@@ -43,7 +43,7 @@ import {
 } from './recommend.js';
 
 let schemaReadyPromise = null;
-const SCHEMA_VERSION = '20261207-d1-opt-v20';
+const SCHEMA_VERSION = '20261207-user-badges-v21';
 
 async function ensureSchema(env) {
   if (!env.DB) return;
@@ -368,6 +368,9 @@ async function ensureSchema(env) {
         `ALTER TABLE posts ADD COLUMN highlight_notified INTEGER NOT NULL DEFAULT 0`,
         `ALTER TABLE posts ADD COLUMN is_indexed INTEGER NOT NULL DEFAULT 0`,
         `ALTER TABLE users ADD COLUMN is_verified INTEGER NOT NULL DEFAULT 0`,
+        `ALTER TABLE users ADD COLUMN badge_country TEXT NOT NULL DEFAULT ''`,
+        `ALTER TABLE users ADD COLUMN badge_org_name TEXT NOT NULL DEFAULT ''`,
+        `ALTER TABLE users ADD COLUMN badge_org_icon TEXT NOT NULL DEFAULT ''`,
         `ALTER TABLE users ADD COLUMN last_active_at INTEGER NOT NULL DEFAULT 0`,
         `ALTER TABLE follows ADD COLUMN notify_mode TEXT NOT NULL DEFAULT 'all'`,
         `ALTER TABLE chat_messages ADD COLUMN is_delivered INTEGER NOT NULL DEFAULT 0`,
@@ -817,7 +820,7 @@ async function handleSearchUsers(request, env, q, corsHeaders) {
     const likeQ = `%${escapeSqlLike(q)}%`;
     rows = await env.DB.prepare(
       `SELECT u.handle,
-              u.is_verified,
+              u.is_verified, u.badge_country, u.badge_org_name, u.badge_org_icon,
               u.followers_count,
               COALESCE(NULLIF(op.display_name, ''), u.name) AS name,
               COALESCE(NULLIF(op.avatar_url, ''), u.avatar_url) AS avatar_url,
@@ -831,7 +834,7 @@ async function handleSearchUsers(request, env, q, corsHeaders) {
   } else {
     rows = await env.DB.prepare(
       `SELECT u.handle,
-              u.is_verified,
+              u.is_verified, u.badge_country, u.badge_org_name, u.badge_org_icon,
               u.followers_count,
               COALESCE(NULLIF(op.display_name, ''), u.name) AS name,
               COALESCE(NULLIF(op.avatar_url, ''), u.avatar_url) AS avatar_url,
@@ -846,6 +849,9 @@ async function handleSearchUsers(request, env, q, corsHeaders) {
     ...u,
     avatar_url: u.avatar_url || DEFAULT_AVATAR_URL,
     is_verified: Boolean(u.is_verified),
+    badge_country: u.badge_country || '',
+    badge_org_name: u.badge_org_name || '',
+    badge_org_icon: u.badge_org_icon || '',
   }));
   const payload = JSON.stringify({ users });
   if (cache) {
@@ -984,7 +990,7 @@ async function handleRealtimeSync(env, currentUser, since, postId, tab, corsHead
   let newPostsParams;
   if (tab === 'following' && currentUser) {
     newPostsSql = `
-      SELECT p.*, u.handle, u.is_verified,
+      SELECT p.*, u.handle, u.is_verified, u.badge_country, u.badge_org_name, u.badge_org_icon,
              COALESCE(NULLIF(op.display_name, ''), u.name) AS name,
              COALESCE(NULLIF(op.avatar_url, ''), u.avatar_url) AS avatar_url,
              COALESCE(NULLIF(op.bio, ''), u.bio) AS bio,
@@ -1019,7 +1025,7 @@ async function handleRealtimeSync(env, currentUser, since, postId, tab, corsHead
     newPostsParams = [viewerId, viewerId, safeSince, viewerId, viewerId, viewerId, viewerId, viewerId, viewerId, viewerId, viewerId];
   } else {
     newPostsSql = `
-      SELECT p.*, u.handle, u.is_verified,
+      SELECT p.*, u.handle, u.is_verified, u.badge_country, u.badge_org_name, u.badge_org_icon,
              COALESCE(NULLIF(op.display_name, ''), u.name) AS name,
              COALESCE(NULLIF(op.avatar_url, ''), u.avatar_url) AS avatar_url,
              COALESCE(NULLIF(op.bio, ''), u.bio) AS bio,
@@ -1045,7 +1051,7 @@ async function handleRealtimeSync(env, currentUser, since, postId, tab, corsHead
     promises.push(
       env.DB.prepare(
         `SELECT c.id, c.post_id, c.parent_id, c.reply_to_handle, c.reply_to_name, c.content, c.likes_count, c.created_at,
-                u.handle, u.is_verified,
+                u.handle, u.is_verified, u.badge_country, u.badge_org_name, u.badge_org_icon,
                 COALESCE(NULLIF(op.display_name, ''), u.name) AS name,
                 COALESCE(NULLIF(op.avatar_url, ''), u.avatar_url) AS avatar_url,
                 EXISTS(SELECT 1 FROM comment_likes cl WHERE cl.comment_id = c.id AND cl.user_id = ?) AS liked_by_me
@@ -1598,7 +1604,7 @@ async function handleServeUserOpenGraph(env, handle) {
 
   try {
     const row = await env.DB.prepare(
-      `SELECT u.handle, u.is_verified, u.followers_count, u.posts_count,
+      `SELECT u.handle, u.is_verified, u.badge_country, u.badge_org_name, u.badge_org_icon, u.followers_count, u.posts_count,
               COALESCE(NULLIF(op.display_name, ''), u.name) AS name,
               COALESCE(NULLIF(op.avatar_url, ''), u.avatar_url) AS avatar_url,
               COALESCE(NULLIF(op.banner_url, ''), u.banner_url) AS banner_url,
@@ -2109,7 +2115,7 @@ async function handleGetUserProfile(env, currentUser, handle, limit, offset, cor
   let repostRows = [];
   if (offset === 0) {
     const repostsRes = await env.DB.prepare(
-      `SELECT p.*, u.handle, u.is_verified,
+      `SELECT p.*, u.handle, u.is_verified, u.badge_country, u.badge_org_name, u.badge_org_icon,
               COALESCE(NULLIF(op.display_name, ''), u.name) AS name,
               COALESCE(NULLIF(op.avatar_url, ''), u.avatar_url) AS avatar_url,
               COALESCE(NULLIF(op.bio, ''), u.bio) AS bio,
@@ -2324,7 +2330,7 @@ async function handleGetUserFollows(env, currentUser, handle, mode, corsHeaders)
   if (!target) return json({ error: 'User not found' }, 404, corsHeaders);
 
   const query = mode === 'followers'
-    ? `SELECT u.id, u.handle, u.is_verified,
+    ? `SELECT u.id, u.handle, u.is_verified, u.badge_country, u.badge_org_name, u.badge_org_icon,
               COALESCE(NULLIF(op.display_name, ''), u.name) AS name,
               COALESCE(NULLIF(op.avatar_url, ''), u.avatar_url) AS avatar_url,
               COALESCE(NULLIF(op.bio, ''), u.bio) AS bio
@@ -2334,7 +2340,7 @@ async function handleGetUserFollows(env, currentUser, handle, mode, corsHeaders)
        WHERE f.following_id = ?
        ORDER BY f.created_at DESC
        LIMIT 100`
-    : `SELECT u.id, u.handle, u.is_verified,
+    : `SELECT u.id, u.handle, u.is_verified, u.badge_country, u.badge_org_name, u.badge_org_icon,
               COALESCE(NULLIF(op.display_name, ''), u.name) AS name,
               COALESCE(NULLIF(op.avatar_url, ''), u.avatar_url) AS avatar_url,
               COALESCE(NULLIF(op.bio, ''), u.bio) AS bio
@@ -2365,6 +2371,9 @@ async function handleGetUserFollows(env, currentUser, handle, mode, corsHeaders)
     avatar_url: u.avatar_url || '',
     bio: u.bio || '',
     is_verified: Boolean(u.is_verified),
+    badge_country: u.badge_country || '',
+    badge_org_name: u.badge_org_name || '',
+    badge_org_icon: u.badge_org_icon || '',
     is_following: myFollowingIds.has(u.id),
     follows_me: myFollowerIds.has(u.id),
   }));

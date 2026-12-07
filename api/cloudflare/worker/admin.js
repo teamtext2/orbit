@@ -2,7 +2,7 @@
  * Spac2 Orbit — Admin Moderation & Algorithm Control (/hero/)
  */
 
-import { json, mapPostRows, parseMediaUrls, extractR2Key } from './utils.js';
+import { json, mapPostRows, parseMediaUrls, extractR2Key, sanitizeStoredMediaUrl } from './utils.js';
 
 export function isAdminAuthorized(request, env, currentUser) {
   const headerKey = request.headers.get('X-Admin-Key') || '';
@@ -184,7 +184,7 @@ async function handleAdminResolveReport(env, currentUser, reportId, body, corsHe
 async function handleAdminListUsers(env, q, limit, offset, corsHeaders) {
   const likeQ = `%${q}%`;
   const sql = q
-    ? `SELECT u.id, u.handle, u.is_verified, COALESCE(u.algo_status, 0) AS algo_status, u.followers_count, u.following_count, u.posts_count, u.created_at,
+    ? `SELECT u.id, u.handle, u.is_verified, u.badge_country, u.badge_org_name, u.badge_org_icon, COALESCE(u.algo_status, 0) AS algo_status, u.followers_count, u.following_count, u.posts_count, u.created_at,
               COALESCE(NULLIF(op.display_name, ''), u.name) AS name,
               COALESCE(NULLIF(op.avatar_url, ''), u.avatar_url) AS avatar_url
        FROM users u
@@ -192,7 +192,7 @@ async function handleAdminListUsers(env, q, limit, offset, corsHeaders) {
        WHERE u.handle LIKE ? OR u.name LIKE ? OR op.display_name LIKE ?
        ORDER BY u.is_verified DESC, u.followers_count DESC, u.created_at DESC
        LIMIT ? OFFSET ?`
-    : `SELECT u.id, u.handle, u.is_verified, COALESCE(u.algo_status, 0) AS algo_status, u.followers_count, u.following_count, u.posts_count, u.created_at,
+    : `SELECT u.id, u.handle, u.is_verified, u.badge_country, u.badge_org_name, u.badge_org_icon, COALESCE(u.algo_status, 0) AS algo_status, u.followers_count, u.following_count, u.posts_count, u.created_at,
               COALESCE(NULLIF(op.display_name, ''), u.name) AS name,
               COALESCE(NULLIF(op.avatar_url, ''), u.avatar_url) AS avatar_url
        FROM users u
@@ -213,6 +213,9 @@ async function handleAdminListUsers(env, q, limit, offset, corsHeaders) {
     following_count: u.following_count || 0,
     posts_count: u.posts_count || 0,
     is_verified: Boolean(u.is_verified),
+    badge_country: u.badge_country || '',
+    badge_org_name: u.badge_org_name || '',
+    badge_org_icon: u.badge_org_icon || '',
     algo_status: Number(u.algo_status || 0),
     created_at: u.created_at,
   }));
@@ -303,6 +306,35 @@ async function handleAdminSetUserHandle(env, handle, body, corsHeaders) {
   return json({ status: 'ok', old_handle: user.handle, handle: nextHandle }, 200, corsHeaders);
 }
 
+async function handleAdminSetUserBadges(env, handle, body, corsHeaders) {
+  const cleanHandle = String(handle || '').replace(/^@+/, '').trim();
+  if (!cleanHandle) return json({ error: 'Missing handle' }, 400, corsHeaders);
+
+  const user = await env.DB.prepare(`SELECT id, handle FROM users WHERE LOWER(handle) = LOWER(?) LIMIT 1`)
+    .bind(cleanHandle).first();
+  if (!user) return json({ error: 'User not found' }, 404, corsHeaders);
+
+  const badgeCountry = String(body && body.badge_country || '').trim().toUpperCase().replace(/[^A-Z]/g, '').slice(0, 4);
+  const badgeOrgName = String(body && body.badge_org_name || '').trim().slice(0, 40);
+  const badgeOrgIcon = sanitizeStoredMediaUrl(body && body.badge_org_icon ? String(body.badge_org_icon).trim() : '');
+
+  await env.DB.prepare(
+    `UPDATE users SET badge_country = ?, badge_org_name = ?, badge_org_icon = ?, updated_at = ? WHERE id = ?`
+  ).bind(badgeCountry, badgeOrgName, badgeOrgIcon, Date.now(), user.id).run();
+
+  return json(
+    {
+      status: 'ok',
+      handle: user.handle,
+      badge_country: badgeCountry,
+      badge_org_name: badgeOrgName,
+      badge_org_icon: badgeOrgIcon,
+    },
+    200,
+    corsHeaders
+  );
+}
+
 export async function handleAdminRoute(request, url, env, currentUser, corsHeaders) {
   if (!url.pathname.startsWith('/api/admin/')) return null;
   if (!isAdminAuthorized(request, env, currentUser)) {
@@ -360,6 +392,11 @@ export async function handleAdminRoute(request, url, env, currentUser, corsHeade
   if (adminUserHandleMatch && request.method === 'POST') {
     const body = await request.json().catch(() => ({}));
     return await handleAdminSetUserHandle(env, decodeURIComponent(adminUserHandleMatch[1]), body, corsHeaders);
+  }
+  const adminUserBadgesMatch = url.pathname.match(/^\/api\/admin\/users\/([^/]+)\/badges$/);
+  if (adminUserBadgesMatch && request.method === 'POST') {
+    const body = await request.json().catch(() => ({}));
+    return await handleAdminSetUserBadges(env, decodeURIComponent(adminUserBadgesMatch[1]), body, corsHeaders);
   }
   return json({ error: 'Not Found' }, 404, corsHeaders);
 }

@@ -70,7 +70,7 @@ export async function handleGetFeed(request, env, currentUser, tab, limit, offse
 
   if (tab === 'following' && currentUser) {
     sql = `
-      SELECT p.*, u.handle, u.is_verified,
+      SELECT p.*, u.handle, u.is_verified, u.badge_country, u.badge_org_name, u.badge_org_icon,
              COALESCE(NULLIF(op.display_name, ''), u.name) AS name,
              COALESCE(NULLIF(op.avatar_url, ''), u.avatar_url) AS avatar_url,
              COALESCE(NULLIF(op.bio, ''), u.bio) AS bio,
@@ -105,7 +105,7 @@ export async function handleGetFeed(request, env, currentUser, tab, limit, offse
     params = [viewerId, viewerId, viewerId, viewerId, viewerId, viewerId, viewerId, viewerId, viewerId, viewerId, fetchLimit, offset];
   } else {
     sql = `
-      SELECT p.*, u.handle, u.is_verified,
+      SELECT p.*, u.handle, u.is_verified, u.badge_country, u.badge_org_name, u.badge_org_icon,
              COALESCE(NULLIF(op.display_name, ''), u.name) AS name,
              COALESCE(NULLIF(op.avatar_url, ''), u.avatar_url) AS avatar_url,
              COALESCE(NULLIF(op.bio, ''), u.bio) AS bio,
@@ -141,7 +141,7 @@ export async function handleGetForYouFeed(request, env, currentUser, limit, offs
   const fortyEightHoursAgo = now - 48 * 3600 * 1000;
 
   const candidateSelectSql = `
-    SELECT p.*, u.handle, u.is_verified, COALESCE(u.algo_status, 0) AS author_algo_status,
+    SELECT p.*, u.handle, u.is_verified, u.badge_country, u.badge_org_name, u.badge_org_icon, COALESCE(u.algo_status, 0) AS author_algo_status,
            COALESCE(NULLIF(op.display_name, ''), u.name) AS name,
            COALESCE(NULLIF(op.avatar_url, ''), u.avatar_url) AS avatar_url,
            COALESCE(NULLIF(op.bio, ''), u.bio) AS bio,

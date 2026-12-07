@@ -1048,9 +1048,49 @@
     return '';
   }
 
+  const COUNTRY_BADGE_META = {
+    VN: { flag: '🇻🇳', label: 'Việt Nam' },
+    US: { flag: '🇺🇸', label: 'Hoa Kỳ' },
+    JP: { flag: '🇯🇵', label: 'Nhật Bản' },
+    KR: { flag: '🇰🇷', label: 'Hàn Quốc' },
+    GB: { flag: '🇬🇧', label: 'Anh' },
+    SG: { flag: '🇸🇬', label: 'Singapore' },
+    TH: { flag: '🇹🇭', label: 'Thái Lan' },
+    FR: { flag: '🇫🇷', label: 'Pháp' },
+    DE: { flag: '🇩🇪', label: 'Đức' },
+    CN: { flag: '🇨🇳', label: 'Trung Quốc' },
+    AU: { flag: '🇦🇺', label: 'Úc' },
+    CA: { flag: '🇨🇦', label: 'Canada' },
+  };
+
+  function countryCodeToFlagEmoji(code) {
+    const cc = String(code || '').trim().toUpperCase();
+    if (COUNTRY_BADGE_META[cc]) return COUNTRY_BADGE_META[cc];
+    if (/^[A-Z]{2}$/.test(cc)) {
+      const flag = String.fromCodePoint(cc.charCodeAt(0) + 127397, cc.charCodeAt(1) + 127397);
+      return { flag, label: cc };
+    }
+    return null;
+  }
+
   function renderVerifiedBadge(user) {
-    if (!user || !user.is_verified) return '';
-    return `<span class="verified-badge" title="Verified account" aria-label="Verified">${ICONS.verified}</span>`;
+    if (!user) return '';
+    let html = '';
+    if (user.is_verified) {
+      html += `<span class="verified-badge" title="Verified account" aria-label="Verified">${ICONS.verified}</span>`;
+    }
+    const orgIcon = sanitizeSafeUrl(user.badge_org_icon || '', { allowDataImage: true });
+    const orgName = String(user.badge_org_name || '').trim();
+    if (orgIcon) {
+      html += `<span class="user-org-badge" title="${escapeHtml(orgName || 'Verified Organization')}"><img src="${escapeHtml(orgIcon)}" alt="${escapeHtml(orgName || 'Org')}" loading="lazy" /></span>`;
+    } else if (orgName) {
+      html += `<span class="user-org-pill" title="${escapeHtml(orgName)}">${escapeHtml(orgName)}</span>`;
+    }
+    const cMeta = countryCodeToFlagEmoji(user.badge_country);
+    if (cMeta) {
+      html += `<span class="user-country-badge" title="${escapeHtml(cMeta.label)}" aria-label="${escapeHtml(cMeta.label)}">${cMeta.flag}</span>`;
+    }
+    return html;
   }
 
   function formatPostText(text) {
