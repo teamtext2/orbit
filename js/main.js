@@ -4443,7 +4443,7 @@
             <button type="button" class="chat-img-picker-btn" id="chatStickerBtn" title="Nhãn dán & Sticker" aria-label="Nhãn dán">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><line x1="9" y1="9" x2="9.01" y2="9"/><line x1="15" y1="9" x2="15.01" y2="9"/></svg>
             </button>
-            <textarea id="chatMessageInput" rows="1" placeholder="Write a message..." maxlength="2000" autocomplete="off" autocorrect="on" autocapitalize="sentences" spellcheck="true" enterkeyhint="send" data-lpignore="true" data-form-type="other" aria-autocomplete="none"></textarea>
+            <textarea id="chatMessageInput" rows="1" placeholder="message..." maxlength="2000" autocomplete="off" autocorrect="on" autocapitalize="sentences" spellcheck="true" enterkeyhint="send" data-lpignore="true" data-form-type="other" aria-autocomplete="none"></textarea>
             <button type="button" class="btn-primary btn-sm" id="chatSendBtn" disabled>Send</button>
           </div>
         </div>
@@ -5772,7 +5772,7 @@
       <div class="comment-composer">
         ${renderAvatar(state.user || { name: 'G' }, 'avatar-sm')}
         <input type="text" id="commentInput" class="comment-input" placeholder="${
-          state.replyingTo ? `Reply to @${escapeHtml(state.replyingTo.handle)}...` : 'Write a comment...'
+          state.replyingTo ? `Reply to @${escapeHtml(state.replyingTo.handle)}...` : 'Write comment...'
         }" maxlength="500" />
         <button type="button" class="btn-primary btn-sm" id="commentSubmitBtn">Send</button>
       </div>
