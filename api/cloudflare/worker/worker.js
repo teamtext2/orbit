@@ -1180,7 +1180,7 @@ async function handleRealtimeSync(env, currentUser, since, postId, tab, corsHead
             sender_handle: m.sender_handle,
             sender_name: m.sender_name,
             sender_avatar: m.sender_avatar || DEFAULT_AVATAR_URL,
-            sender_verified: Boolean(m.sender_verified),
+            sender_verified: Number(m.sender_verified || 0),
             receiver_handle: m.receiver_handle,
             partner_handle: m.sender_id === currentUser.id ? m.receiver_handle : m.sender_handle,
             created_at: m.created_at,
@@ -1206,7 +1206,7 @@ async function handleRealtimeSync(env, currentUser, since, postId, tab, corsHead
         likes_count: c.likes_count || 0,
         liked_by_me: Boolean(c.liked_by_me),
         created_at: c.created_at,
-        user: { handle: c.handle, name: c.name, avatar_url: c.avatar_url, is_verified: Boolean(c.is_verified) },
+        user: { handle: c.handle, name: c.name, avatar_url: c.avatar_url, is_verified: Number(c.is_verified || 0), badge_country: c.badge_country || '', badge_org_name: c.badge_org_name || '', badge_org_icon: c.badge_org_icon || '' },
       })),
       new_notifications: notifsRes.results || [],
       unread_chat_count: unreadChatCount,
@@ -1735,7 +1735,7 @@ async function handleGetPostDetail(env, currentUser, postId, corsHeaders) {
     likes_count: c.likes_count || 0,
     liked_by_me: Boolean(c.liked_by_me),
     created_at: c.created_at,
-    user: { handle: c.handle, name: c.name, avatar_url: c.avatar_url, is_verified: Boolean(c.is_verified) },
+    user: { handle: c.handle, name: c.name, avatar_url: c.avatar_url, is_verified: Number(c.is_verified || 0), badge_country: c.badge_country || '', badge_org_name: c.badge_org_name || '', badge_org_icon: c.badge_org_icon || '' },
   }));
 
   return json({ post }, 200, corsHeaders);
@@ -2034,7 +2034,10 @@ async function handleAddComment(env, currentUser, postId, body, corsHeaders, ctx
           handle: currentUser.handle,
           name: currentUser.name,
           avatar_url: currentUser.avatar_url,
-          is_verified: Boolean(currentUser.is_verified),
+          is_verified: Number(currentUser.is_verified || 0),
+          badge_country: currentUser.badge_country || '',
+          badge_org_name: currentUser.badge_org_name || '',
+          badge_org_icon: currentUser.badge_org_icon || '',
         },
       },
     },

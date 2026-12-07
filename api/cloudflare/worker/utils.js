@@ -123,7 +123,7 @@ export async function mergeOrbitProfile(env, user) {
   const baseUser = {
     ...user,
     avatar_url: user.avatar_url || DEFAULT_AVATAR_URL,
-    is_verified: Boolean(user.is_verified),
+    is_verified: Number(user.is_verified || 0),
   };
   const custom = await env.DB.prepare(
     `SELECT display_name, avatar_url, banner_url, bio, custom_handle FROM orbit_user_profiles WHERE user_id = ? LIMIT 1`
@@ -264,7 +264,7 @@ export function mapPostRows(rows) {
         name: r.name,
         avatar_url: r.avatar_url || DEFAULT_AVATAR_URL,
         bio: r.bio || '',
-        is_verified: Boolean(r.is_verified),
+        is_verified: Number(r.is_verified || 0),
         badge_country: r.badge_country || '',
         badge_org_name: r.badge_org_name || '',
         badge_org_icon: r.badge_org_icon || '',

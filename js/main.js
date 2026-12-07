@@ -1091,7 +1091,7 @@
     const cc = String(user.badge_country || '').trim().toUpperCase();
     if (/^[A-Z]{2,4}$/.test(cc)) {
       const label = COUNTRY_BADGE_LABELS[cc] || cc;
-      html += `<span class="user-country-tag" title="${escapeHtml(label)}" aria-label="${escapeHtml(label)}">${escapeHtml(cc)}</span>`;
+      html += `<span class="user-country-tag" title="${escapeHtml(label)}" aria-label="${escapeHtml(label)}">${escapeHtml(cc.toLowerCase())}</span>`;
     }
     return html;
   }
