@@ -147,8 +147,7 @@ export async function handleGetForYouFeed(request, env, currentUser, limit, offs
            COALESCE(NULLIF(op.bio, ''), u.bio) AS bio,
            EXISTS(SELECT 1 FROM likes l WHERE l.post_id = p.id AND l.user_id = ?) AS liked_by_me,
            EXISTS(SELECT 1 FROM reposts r WHERE r.post_id = p.id AND r.user_id = ?) AS reposted_by_me,
-           (SELECT pi.created_at FROM post_impressions pi WHERE pi.post_id = p.id AND pi.viewer_key = ? LIMIT 1) AS seen_at,
-           (SELECT COUNT(*) FROM post_impressions pi WHERE pi.post_id = p.id) AS impressions_count
+           (SELECT pi.created_at FROM post_impressions pi WHERE pi.post_id = p.id AND pi.viewer_key = ? LIMIT 1) AS seen_at
     FROM posts p
     JOIN users u ON u.id = p.user_id
     LEFT JOIN orbit_user_profiles op ON op.user_id = u.id
@@ -365,9 +364,10 @@ export async function handleGetForYouFeed(request, env, currentUser, limit, offs
     }
   }
 
-  // 3. Unique engaged users & recent comment activity per candidate post (chunked for D1 100-param limit)
+  // 3. Unique engaged users, impression counts & recent comment activity (chunked to eliminate ~200 correlated subqueries)
   const postIds = candidates.map((c) => c.id);
   const engagedMap = new Map();
+  const impressionsMap = new Map();
   const commentActivityMap = new Map();
   let totalEngaged = 0;
   let totalImpressions = 0;
@@ -376,6 +376,7 @@ export async function handleGetForYouFeed(request, env, currentUser, limit, offs
     const CHUNK_SIZE = 30; // 30 * 3 = 90 bound params <= 100 D1 limit
     const chunkPromises = [];
     const commentPromises = [];
+    const impressionPromises = [];
     for (let i = 0; i < postIds.length; i += CHUNK_SIZE) {
       const chunk = postIds.slice(i, i + CHUNK_SIZE);
       const placeholders = chunk.map(() => '?').join(',');
@@ -400,10 +401,19 @@ export async function handleGetForYouFeed(request, env, currentUser, limit, offs
            GROUP BY post_id`
         ).bind(fortyEightHoursAgo, ...chunk).all()
       );
+      impressionPromises.push(
+        env.DB.prepare(
+          `SELECT post_id, COUNT(*) AS cnt
+           FROM post_impressions
+           WHERE post_id IN (${placeholders})
+           GROUP BY post_id`
+        ).bind(...chunk).all()
+      );
     }
-    const [chunkResults, commentResults] = await Promise.all([
+    const [chunkResults, commentResults, impressionResults] = await Promise.all([
       Promise.all(chunkPromises),
       Promise.all(commentPromises).catch(() => []),
+      Promise.all(impressionPromises).catch(() => []),
     ]);
     for (const res of chunkResults) {
       for (const row of res.results || []) {
@@ -419,15 +429,19 @@ export async function handleGetForYouFeed(request, env, currentUser, limit, offs
         });
       }
     }
+    for (const res of impressionResults) {
+      for (const row of res.results || []) {
+        const cnt = Number(row.cnt || 0);
+        impressionsMap.set(row.post_id, cnt);
+        totalImpressions += cnt;
+      }
+    }
   } catch {
     for (const c of candidates) {
       const approx = (c.likes_count || 0) + (c.comments_count || 0) + (c.reposts_count || 0);
       engagedMap.set(c.id, approx);
       totalEngaged += approx;
     }
-  }
-  for (const c of candidates) {
-    totalImpressions += c.impressions_count || 0;
   }
   const orbitAvgRate = totalImpressions > 0 ? Math.min(1, totalEngaged / totalImpressions) : 0.05;
 
@@ -440,7 +454,7 @@ export async function handleGetForYouFeed(request, env, currentUser, limit, offs
       : interacted30dIds.has(c.user_id)
       ? 0.5
       : 0.0;
-    const impressions = c.impressions_count || 0;
+    const impressions = impressionsMap.get(c.id) || 0;
     const engaged = engagedMap.get(c.id) || 0;
     const smoothedRate = (engaged + 20 * orbitAvgRate) / (impressions + 20);
     const rawPopularity = Number(c.likes_count || 0) + Number(c.comments_count || 0) * 2 + Number(c.reposts_count || 0) * 2;
@@ -556,14 +570,18 @@ export async function handleGetForYouFeed(request, env, currentUser, limit, offs
   // Fix 1: Freeze ordered IDs into feed_sessions on initial load (offset === 0) or when renewing an expired session
   if ((offset === 0 || sessionExpired) && sessionKey && ordered.length) {
     const orderedIdsJson = JSON.stringify(ordered.map((r) => r.id));
-    await env.DB.batch([
+    const writes = [
       env.DB.prepare(
         `INSERT INTO feed_sessions (session_key, post_ids, created_at)
          VALUES (?, ?, ?)
          ON CONFLICT(session_key) DO UPDATE SET post_ids = excluded.post_ids, created_at = excluded.created_at`
       ).bind(sessionKey, orderedIdsJson, now),
-      env.DB.prepare(`DELETE FROM feed_sessions WHERE created_at < ?`).bind(now - FEED_SESSION_TTL_MS),
-    ]).catch(() => null);
+    ];
+    // Run expired session cleanup ~10% of the time to cut D1 write volume by ~90%
+    if (Math.random() < 0.1) {
+      writes.push(env.DB.prepare(`DELETE FROM feed_sessions WHERE created_at < ?`).bind(now - FEED_SESSION_TTL_MS));
+    }
+    await env.DB.batch(writes).catch(() => null);
   }
 
   const effectiveOffset = sessionExpired ? 0 : offset;

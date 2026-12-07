@@ -43,7 +43,7 @@ import {
 } from './recommend.js';
 
 let schemaReadyPromise = null;
-const SCHEMA_VERSION = '20261207-recommend-v19';
+const SCHEMA_VERSION = '20261207-d1-opt-v20';
 
 async function ensureSchema(env) {
   if (!env.DB) return;
@@ -75,6 +75,7 @@ async function ensureSchema(env) {
         )`,
         `CREATE UNIQUE INDEX IF NOT EXISTS idx_users_handle ON users(handle)`,
         `CREATE UNIQUE INDEX IF NOT EXISTS idx_users_spac2_id ON users(spac2_user_id)`,
+        `CREATE INDEX IF NOT EXISTS idx_users_handle_lower ON users(LOWER(handle))`,
         `CREATE INDEX IF NOT EXISTS idx_users_email ON users(email)`,
         `CREATE INDEX IF NOT EXISTS idx_users_created_at ON users(created_at DESC)`,
 
@@ -96,6 +97,7 @@ async function ensureSchema(env) {
           FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
         )`,
         `CREATE INDEX IF NOT EXISTS idx_posts_feed_latest ON posts(visibility, created_at DESC)`,
+        `CREATE INDEX IF NOT EXISTS idx_posts_created_at ON posts(created_at DESC)`,
         `CREATE INDEX IF NOT EXISTS idx_posts_user_timeline ON posts(user_id, created_at DESC)`,
         `CREATE INDEX IF NOT EXISTS idx_posts_user_media ON posts(user_id, media_url, created_at DESC)`,
 
@@ -114,6 +116,7 @@ async function ensureSchema(env) {
         )`,
         `CREATE INDEX IF NOT EXISTS idx_comments_post ON comments(post_id, created_at ASC)`,
         `CREATE INDEX IF NOT EXISTS idx_comments_user ON comments(user_id, created_at DESC)`,
+        `CREATE INDEX IF NOT EXISTS idx_comments_created_post ON comments(created_at DESC, post_id)`,
 
         // 4. Likes
         `CREATE TABLE IF NOT EXISTS likes (
@@ -214,6 +217,7 @@ async function ensureSchema(env) {
           post_ids TEXT NOT NULL,
           created_at INTEGER NOT NULL
         )`,
+        `CREATE INDEX IF NOT EXISTS idx_feed_sessions_created ON feed_sessions(created_at)`,
 
         // 12. Hidden Posts (explicit negative feedback)
         `CREATE TABLE IF NOT EXISTS hidden_posts (
@@ -685,8 +689,24 @@ export default {
         return json({ status: 'unsubscribed' }, 200, corsHeaders);
       }
 
-      // Trending Hashtags
+      // Trending Hashtags (edge-cached 90s to keep D1 reads near zero)
       if (url.pathname === '/api/trends' && request.method === 'GET') {
+        const cache = typeof caches !== 'undefined' ? caches.default : null;
+        const cacheKey = new Request('https://orbit-trends-cache.local/trends');
+        if (cache) {
+          const cachedResp = await cache.match(cacheKey);
+          if (cachedResp) {
+            return new Response(cachedResp.body, {
+              status: 200,
+              headers: {
+                'Content-Type': 'application/json; charset=utf-8',
+                'Cache-Control': 'public, max-age=90',
+                ...corsHeaders,
+              },
+            });
+          }
+        }
+
         const rows = await env.DB.prepare(
           `SELECT content, likes_count, comments_count, reposts_count, created_at
            FROM posts
@@ -717,7 +737,11 @@ export default {
           .slice(0, 6)
           .map(({ tag, count }) => ({ tag, count }));
 
-        return json({ trends }, 200, corsHeaders);
+        const resp = json({ trends }, 200, { 'Cache-Control': 'public, max-age=90', ...corsHeaders });
+        if (cache) {
+          ctx?.waitUntil?.(cache.put(cacheKey, resp.clone()));
+        }
+        return resp;
       }
 
       // Search (separated: type=posts | type=users, rate-limited + edge-cached + LIKE-escaped)
