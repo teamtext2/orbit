@@ -288,13 +288,13 @@
 
     .hero-flag-svg {
       display: inline-flex;
-      width: 19px;
-      height: 13px;
-      border-radius: 2.5px;
+      width: 16px;
+      height: 16px;
+      border-radius: 4px;
       overflow: hidden;
-      box-shadow: 0 0 0 1px rgba(15, 20, 25, 0.14);
-      vertical-align: -2px;
-      margin-left: 5px;
+      border: 1px solid rgba(15, 20, 25, 0.14);
+      vertical-align: -3px;
+      margin-left: 4px;
     }
 
     .hero-flag-svg svg { width: 100%; height: 100%; display: block; }
@@ -697,7 +697,7 @@
           BR: '<svg viewBox="0 0 30 20"><rect width="30" height="20" fill="#009B3A"/><polygon points="15,2.5 26.5,10 15,17.5 3.5,10" fill="#FEDF00"/><circle cx="15" cy="10" r="4" fill="#002776"/></svg>',
         };
         const renderFlagSvg = (cc) => flagSvgMap[cc]
-          ? `<span class="hero-flag-svg" title="${esc(cc)}">${flagSvgMap[cc]}</span>`
+          ? `<span class="hero-flag-svg" title="${esc(cc)}">${flagSvgMap[cc].replace('<svg ', '<svg preserveAspectRatio="xMidYMid slice" ')}</span>`
           : (cc ? `<span class="pill" style="margin-left:4px;">${esc(cc)}</span>` : '');
 
         container.innerHTML = users.map((u) => {

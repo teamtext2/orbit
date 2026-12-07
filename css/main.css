@@ -3511,7 +3511,8 @@ video {
 }
 
 /* X-style Organization Affiliate Icon & Country Flag Badge */
-.user-org-badge {
+.user-org-badge,
+.user-country-flag-svg {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -3520,13 +3521,14 @@ video {
   margin-left: 4px;
   border-radius: 4px;
   overflow: hidden;
-  border: 1px solid var(--border);
+  border: 1px solid rgba(15, 20, 25, 0.12);
   background: var(--bg);
   vertical-align: -2px;
   flex-shrink: 0;
 }
 
-.user-org-badge img {
+.user-org-badge img,
+.user-country-flag-svg svg {
   width: 100%;
   height: 100%;
   object-fit: cover;
@@ -3547,38 +3549,13 @@ video {
   vertical-align: middle;
 }
 
-.user-country-flag-svg {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 18px;
-  height: 12.5px;
-  margin-left: 5px;
-  border-radius: 2.5px;
-  overflow: hidden;
-  box-shadow: 0 0 0 1px rgba(15, 20, 25, 0.14);
-  vertical-align: -1.5px;
-  flex-shrink: 0;
-}
-
-.user-country-flag-svg svg {
-  width: 100%;
-  height: 100%;
-  display: block;
-}
-
 .profile-name .user-org-badge,
-.account-hero-name .user-org-badge {
+.account-hero-name .user-org-badge,
+.profile-name .user-country-flag-svg,
+.account-hero-name .user-country-flag-svg {
   width: 18px;
   height: 18px;
   border-radius: 5px;
-}
-
-.profile-name .user-country-flag-svg,
-.account-hero-name .user-country-flag-svg {
-  width: 22px;
-  height: 15px;
-  border-radius: 3px;
 }
 
 .profile-actions-row {

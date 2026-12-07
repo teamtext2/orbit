@@ -1103,7 +1103,8 @@
     }
     const cMeta = renderCountryFlagSvg(user.badge_country);
     if (cMeta) {
-      html += `<span class="user-country-flag-svg" title="${escapeHtml(cMeta.label)}" aria-label="${escapeHtml(cMeta.label)}">${cMeta.svg}</span>`;
+      const squareSvg = cMeta.svg.replace('<svg ', '<svg preserveAspectRatio="xMidYMid slice" ');
+      html += `<span class="user-country-flag-svg" title="${escapeHtml(cMeta.label)}" aria-label="${escapeHtml(cMeta.label)}">${squareSvg}</span>`;
     }
     return html;
   }
