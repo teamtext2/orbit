@@ -4147,13 +4147,6 @@
                     }</button>`;
                   })()}
                 </div>
-                ${
-                  !m._sending
-                    ? `<button type="button" class="chat-heart-btn ${m.liked_by_me ? 'is-liked' : ''}" data-chat-like="${escapeHtml(m.id)}" aria-label="Bày tỏ cảm xúc" title="Bày tỏ cảm xúc">
-                        ${m.my_reaction ? `<span style="font-size:15px; line-height:1;">${m.my_reaction}</span>` : ICONS.heart}
-                      </button>`
-                    : ''
-                }
               </div>
               <div class="chat-msg-time">${formatRelativeTime(m.created_at)}${m.is_pinned ? ' · 📌 Đã ghim' : ''}${statusHtml}</div>
             </div>`;
