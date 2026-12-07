@@ -696,9 +696,9 @@
           ES: '<svg viewBox="0 0 30 20"><rect width="30" height="20" fill="#AA151B"/><rect y="5" width="30" height="10" fill="#F1BF00"/></svg>',
           BR: '<svg viewBox="0 0 30 20"><rect width="30" height="20" fill="#009B3A"/><polygon points="15,2.5 26.5,10 15,17.5 3.5,10" fill="#FEDF00"/><circle cx="15" cy="10" r="4" fill="#002776"/></svg>',
         };
-        const renderFlagSvg = (cc) => flagSvgMap[cc]
-          ? `<span class="hero-flag-svg" title="${esc(cc)}">${flagSvgMap[cc].replace('<svg ', '<svg preserveAspectRatio="xMidYMid slice" ')}</span>`
-          : (cc ? `<span class="pill" style="margin-left:4px;">${esc(cc)}</span>` : '');
+        const renderFlagSvg = (cc) => cc
+          ? `<span class="pill" style="margin-left:4px;font-weight:800;letter-spacing:0.04em;">${esc(cc)}</span>`
+          : '';
 
         container.innerHTML = users.map((u) => {
           const algo = Number(u.algo_status || 0);
