@@ -489,6 +489,13 @@ export default {
         return await handleResolveVideoUrl(body, corsHeaders);
       }
 
+      // Resolve Open Graph metadata for external links (SSRF-safe + Edge cached)
+      if (url.pathname === '/api/og/preview' && request.method === 'POST') {
+        if (!currentUser) return json({ error: 'Unauthorized' }, 401, corsHeaders);
+        const body = await request.json().catch(() => ({}));
+        return await handleResolveOpenGraphPreview(body, corsHeaders, ctx);
+      }
+
       // Media Upload to R2
       if (url.pathname === '/api/media/upload' && request.method === 'POST') {
         if (!currentUser) return json({ error: 'Unauthorized' }, 401, corsHeaders);
@@ -1356,15 +1363,50 @@ function isSupportedVideoEmbedUrl(rawUrl) {
 
 async function handleCreatePost(env, currentUser, body, corsHeaders, ctx) {
   const content = String(body.content || '').trim().slice(0, 10000);
-  const rawUrls = Array.isArray(body.media_urls)
-    ? body.media_urls.map((u) => sanitizeStoredMediaUrl(u)).filter(Boolean)
-    : [];
-  const singleUrl = sanitizeStoredMediaUrl(body.media_url);
-  const mediaUrls = rawUrls.length ? rawUrls : (singleUrl ? [singleUrl] : []);
-  const storedMediaUrl = mediaUrls.length > 1 ? JSON.stringify(mediaUrls) : (mediaUrls[0] || '');
-  const mediaType = String(body.media_type || (mediaUrls.length ? 'image' : '')).trim();
-  if (mediaType === 'video_embed' && (!mediaUrls[0] || !isSupportedVideoEmbedUrl(mediaUrls[0]))) {
-    return json({ error: 'Only YouTube, Facebook, TikTok, and X video links are supported.' }, 400, corsHeaders);
+  const requestedType = String(body.media_type || '').trim();
+  let mediaUrls = [];
+  let storedMediaUrl = '';
+  let mediaType = requestedType;
+
+  if (requestedType === 'link_preview') {
+    let rawMeta = null;
+    try {
+      rawMeta = typeof body.media_url === 'string' ? JSON.parse(body.media_url) : body.media_url;
+    } catch {
+      rawMeta = null;
+    }
+    const safeLinkUrl = isSafePublicHttpUrl(rawMeta && rawMeta.url);
+    if (!safeLinkUrl) {
+      return json({ error: 'Invalid link preview URL.' }, 400, corsHeaders);
+    }
+    let domain = '';
+    try {
+      domain = new URL(safeLinkUrl).hostname.replace(/^www\./i, '');
+    } catch {
+      domain = '';
+    }
+    const safeImg = isSafePublicHttpUrl(rawMeta && rawMeta.image);
+    const cleanPreview = {
+      url: safeLinkUrl,
+      domain,
+      title: String((rawMeta && rawMeta.title) || domain || safeLinkUrl).replace(/\s+/g, ' ').trim().slice(0, 200),
+      description: String((rawMeta && rawMeta.description) || '').replace(/\s+/g, ' ').trim().slice(0, 300),
+      image: safeImg || '',
+      site_name: String((rawMeta && rawMeta.site_name) || domain).replace(/\s+/g, ' ').trim().slice(0, 80),
+    };
+    storedMediaUrl = JSON.stringify(cleanPreview);
+    mediaUrls = [storedMediaUrl];
+  } else {
+    const rawUrls = Array.isArray(body.media_urls)
+      ? body.media_urls.map((u) => sanitizeStoredMediaUrl(u)).filter(Boolean)
+      : [];
+    const singleUrl = sanitizeStoredMediaUrl(body.media_url);
+    mediaUrls = rawUrls.length ? rawUrls : (singleUrl ? [singleUrl] : []);
+    storedMediaUrl = mediaUrls.length > 1 ? JSON.stringify(mediaUrls) : (mediaUrls[0] || '');
+    mediaType = String(requestedType || (mediaUrls.length ? 'image' : '')).trim();
+    if (mediaType === 'video_embed' && (!mediaUrls[0] || !isSupportedVideoEmbedUrl(mediaUrls[0]))) {
+      return json({ error: 'Only YouTube, Facebook, TikTok, and X video links are supported.' }, 400, corsHeaders);
+    }
   }
   const visibility = ['public', 'friends', 'followers', 'private'].includes(body.visibility) ? body.visibility : 'public';
   const isNsfw = body.is_nsfw ? 1 : 0;
@@ -1590,6 +1632,267 @@ async function handleServePostOpenGraph(env, postId) {
       'Cache-Control': 'public, max-age=120',
     },
   });
+}
+
+function isSafePublicHttpUrl(rawUrl) {
+  const raw = String(rawUrl || '').trim();
+  if (!raw || raw.length > 1200) return '';
+  let parsed;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    return '';
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return '';
+  if (parsed.username || parsed.password) return '';
+  if (
+    parsed.port &&
+    !((parsed.protocol === 'http:' && parsed.port === '80') || (parsed.protocol === 'https:' && parsed.port === '443'))
+  ) {
+    return '';
+  }
+  const host = String(parsed.hostname || '').toLowerCase().replace(/\.+$/, '');
+  if (!host) return '';
+  if (
+    host === 'localhost' ||
+    host.endsWith('.localhost') ||
+    host.endsWith('.local') ||
+    host.endsWith('.internal') ||
+    host.endsWith('.localdomain') ||
+    host.endsWith('.arpa')
+  ) {
+    return '';
+  }
+  if (host.startsWith('[') || host.includes(':')) {
+    const bare = host.replace(/^\[|\]$/g, '');
+    if (
+      bare === '::1' ||
+      bare === '::' ||
+      bare.startsWith('fe80:') ||
+      bare.startsWith('fc') ||
+      bare.startsWith('fd') ||
+      bare.includes('::ffff:')
+    ) {
+      return '';
+    }
+  }
+  const ipv4Match = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (ipv4Match) {
+    const a = Number(ipv4Match[1]);
+    const b = Number(ipv4Match[2]);
+    if (a > 255 || b > 255 || Number(ipv4Match[3]) > 255 || Number(ipv4Match[4]) > 255) return '';
+    if (
+      a === 0 ||
+      a === 10 ||
+      a === 127 ||
+      (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168) ||
+      (a === 100 && b >= 64 && b <= 127) ||
+      a >= 224
+    ) {
+      return '';
+    }
+  }
+  return parsed.toString();
+}
+
+function decodeOgEntities(str) {
+  return String(str || '')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;|&#x27;/gi, "'")
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&#(\d{1,6});/g, (_, n) => {
+      const code = Number(n);
+      return code >= 32 && code <= 0x10ffff ? String.fromCodePoint(code) : '';
+    })
+    .replace(/&#x([0-9a-f]{1,6});/gi, (_, hex) => {
+      const code = parseInt(hex, 16);
+      return code >= 32 && code <= 0x10ffff ? String.fromCodePoint(code) : '';
+    });
+}
+
+function extractOpenGraphMeta(html, finalUrl) {
+  const metaMap = {};
+  const metaRegex = /<meta\s+[^>]*>/gi;
+  let match;
+  while ((match = metaRegex.exec(html)) !== null) {
+    const tag = match[0];
+    const keyMatch = tag.match(/(?:property|name)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i);
+    const valMatch = tag.match(/content\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i);
+    if (!keyMatch || !valMatch) continue;
+    const key = String(keyMatch[1] ?? keyMatch[2] ?? keyMatch[3] ?? '').trim().toLowerCase();
+    const val = decodeOgEntities(String(valMatch[1] ?? valMatch[2] ?? valMatch[3] ?? '').trim());
+    if (key && val && !metaMap[key]) {
+      metaMap[key] = val;
+    }
+  }
+
+  let titleTag = '';
+  const titleMatch = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+  if (titleMatch && titleMatch[1]) {
+    titleTag = decodeOgEntities(titleMatch[1].replace(/\s+/g, ' ').trim());
+  }
+
+  let domain = '';
+  try {
+    domain = new URL(finalUrl).hostname.replace(/^www\./i, '');
+  } catch {
+    domain = '';
+  }
+
+  const rawTitle = metaMap['og:title'] || metaMap['twitter:title'] || titleTag || domain;
+  const rawDesc = metaMap['og:description'] || metaMap['twitter:description'] || metaMap['description'] || '';
+  const rawSiteName = metaMap['og:site_name'] || domain;
+  const rawImage =
+    metaMap['og:image'] ||
+    metaMap['og:image:secure_url'] ||
+    metaMap['twitter:image'] ||
+    metaMap['twitter:image:src'] ||
+    '';
+
+  let resolvedImage = '';
+  if (rawImage) {
+    try {
+      const absImg = new URL(rawImage, finalUrl).toString();
+      resolvedImage = isSafePublicHttpUrl(absImg);
+    } catch {
+      resolvedImage = '';
+    }
+  }
+
+  return {
+    url: finalUrl,
+    domain,
+    title: String(rawTitle || domain).replace(/\s+/g, ' ').trim().slice(0, 200),
+    description: String(rawDesc || '').replace(/\s+/g, ' ').trim().slice(0, 300),
+    image: resolvedImage,
+    site_name: String(rawSiteName || domain).replace(/\s+/g, ' ').trim().slice(0, 80),
+  };
+}
+
+async function handleResolveOpenGraphPreview(body, corsHeaders, ctx) {
+  const safeInitialUrl = isSafePublicHttpUrl(body && body.url);
+  if (!safeInitialUrl) {
+    return json({ error: 'Invalid or unsupported URL.' }, 400, corsHeaders);
+  }
+
+  const cache = caches.default;
+  const cacheKey = new Request(`https://og-cache.internal/v1?u=${encodeURIComponent(safeInitialUrl)}`);
+  try {
+    const cached = await cache.match(cacheKey);
+    if (cached) {
+      const cachedPayload = await cached.json().catch(() => null);
+      if (cachedPayload && cachedPayload.preview) {
+        return json(cachedPayload, 200, corsHeaders);
+      }
+    }
+  } catch {
+    // Ignore cache read error
+  }
+
+  let currentUrl = safeInitialUrl;
+  let resp = null;
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 4500);
+
+  try {
+    for (let hop = 0; hop < 4; hop += 1) {
+      const r = await fetch(currentUrl, {
+        method: 'GET',
+        redirect: 'manual',
+        signal: controller.signal,
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (compatible; Spac2OrbitBot/1.0; +https://orbit.spac2.com)',
+          Accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.8',
+          'Accept-Language': 'vi,en-US;q=0.9,en;q=0.8',
+        },
+      });
+      if (r.status >= 300 && r.status < 400) {
+        const loc = r.headers.get('location');
+        if (!loc) {
+          resp = r;
+          break;
+        }
+        let nextUrl = '';
+        try {
+          nextUrl = isSafePublicHttpUrl(new URL(loc, currentUrl).toString());
+        } catch {
+          nextUrl = '';
+        }
+        if (!nextUrl) {
+          return json({ error: 'Unsafe redirect target.' }, 400, corsHeaders);
+        }
+        currentUrl = nextUrl;
+        continue;
+      }
+      resp = r;
+      break;
+    }
+
+    if (!resp) {
+      return json({ error: 'Too many redirects.' }, 400, corsHeaders);
+    }
+
+    const finalUrl = isSafePublicHttpUrl(resp.url || currentUrl) || currentUrl;
+    const contentType = String(resp.headers.get('content-type') || '').toLowerCase();
+    let preview;
+
+    if (resp.ok && (contentType.includes('text/html') || contentType.includes('application/xhtml+xml') || !contentType)) {
+      let html = '';
+      if (resp.body && typeof resp.body.getReader === 'function') {
+        const reader = resp.body.getReader();
+        const decoder = new TextDecoder('utf-8', { fatal: false });
+        let bytesRead = 0;
+        const maxBytes = 65536;
+        while (bytesRead < maxBytes) {
+          const { done, value } = await reader.read();
+          if (done || !value) break;
+          bytesRead += value.byteLength;
+          html += decoder.decode(value, { stream: true });
+          if (html.toLowerCase().includes('</head>')) break;
+        }
+        try {
+          await reader.cancel();
+        } catch {}
+      } else {
+        html = (await resp.text()).slice(0, 65536);
+      }
+      preview = extractOpenGraphMeta(html, finalUrl);
+    } else {
+      let domain = '';
+      try {
+        domain = new URL(finalUrl).hostname.replace(/^www\./i, '');
+      } catch {}
+      preview = {
+        url: finalUrl,
+        domain,
+        title: domain || finalUrl,
+        description: '',
+        image: '',
+        site_name: domain,
+      };
+    }
+
+    const payload = { ok: true, preview };
+    const cacheResp = new Response(JSON.stringify(payload), {
+      headers: {
+        'Content-Type': 'application/json',
+        'Cache-Control': 'public, max-age=3600',
+      },
+    });
+    if (ctx && typeof ctx.waitUntil === 'function') {
+      ctx.waitUntil(cache.put(cacheKey, cacheResp).catch(() => {}));
+    }
+    return json(payload, 200, corsHeaders);
+  } catch (err) {
+    return json({ error: 'Could not fetch link preview.' }, 502, corsHeaders);
+  } finally {
+    clearTimeout(timeoutId);
+  }
 }
 
 async function handleServeUserOpenGraph(env, handle) {

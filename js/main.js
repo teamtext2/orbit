@@ -1106,7 +1106,7 @@
         const trailing = rawUrl.slice(clean.length);
         const token = `\u0000L${linkTokens.length}\u0000`;
         linkTokens.push(
-          `<a href="${clean}" class="post-ext-link" target="_blank" rel="nofollow ugc noopener noreferrer" onclick="event.stopPropagation()">${clean}</a>`
+          `<a href="${clean}" class="post-ext-link" target="_blank" rel="nofollow ugc noopener noreferrer" referrerpolicy="no-referrer" onclick="event.stopPropagation()">${clean}</a>`
         );
         return `${token}${trailing}`;
       }
@@ -1840,17 +1840,63 @@
     `;
   }
 
+  function parseLinkPreviewMeta(raw) {
+    if (!raw) return null;
+    let obj = raw;
+    if (typeof raw === 'string') {
+      try {
+        obj = JSON.parse(raw);
+      } catch {
+        return null;
+      }
+    }
+    if (!obj || typeof obj !== 'object') return null;
+    const safeUrl = sanitizeSafeUrl(obj.url || '');
+    if (!safeUrl || !/^https?:\/\//i.test(safeUrl)) return null;
+    let domain = String(obj.domain || '').trim();
+    if (!domain) {
+      try {
+        domain = new URL(safeUrl).hostname.replace(/^www\./i, '');
+      } catch {
+        domain = '';
+      }
+    }
+    const safeImage = sanitizeSafeUrl(obj.image || '');
+    return {
+      url: safeUrl,
+      domain,
+      title: String(obj.title || domain || safeUrl).trim(),
+      description: String(obj.description || '').trim(),
+      image: safeImage && /^https?:\/\//i.test(safeImage) ? safeImage : '',
+      site_name: String(obj.site_name || domain).trim(),
+    };
+  }
+
+  function renderLinkPreviewCard(meta, isCompose = false) {
+    const parsed = parseLinkPreviewMeta(meta);
+    if (!parsed) return '';
+    return `
+      <a class="post-og-card${isCompose ? ' is-compose' : ''}" href="${escapeHtml(parsed.url)}" target="_blank" rel="nofollow ugc noopener noreferrer" referrerpolicy="no-referrer" onclick="event.stopPropagation()">
+        ${
+          parsed.image
+            ? `<div class="post-og-thumb"><img src="${escapeHtml(parsed.image)}" alt="${escapeHtml(parsed.title)}" loading="lazy" referrerpolicy="no-referrer" /></div>`
+            : ''
+        }
+        <div class="post-og-body">
+          <div class="post-og-domain">${escapeHtml(parsed.site_name || parsed.domain)} · ${escapeHtml(parsed.domain)}</div>
+          <div class="post-og-title">${escapeHtml(parsed.title)}</div>
+          ${parsed.description ? `<div class="post-og-desc">${escapeHtml(parsed.description)}</div>` : ''}
+        </div>
+      </a>
+    `;
+  }
+
   function renderPostMedia(post) {
     const rawMediaUrls = Array.isArray(post.media_urls) && post.media_urls.length
       ? post.media_urls
       : post.media_url
       ? [post.media_url]
       : [];
-    const mediaUrls = rawMediaUrls
-      .map((u) => sanitizeSafeUrl(u, { allowDataImage: true, allowBlob: true }))
-      .filter(Boolean);
-    if (!mediaUrls.length) return '';
-
     const isLockedNsfw = Boolean(post.is_nsfw && !state.revealedNsfwPosts.has(post.id));
     const nsfwOverlayHtml = isLockedNsfw
       ? `<div class="nsfw-overlay">
@@ -1860,6 +1906,19 @@
          </div>`
       : '';
     const nsfwClass = isLockedNsfw ? ' is-nsfw-locked' : '';
+
+    if (post.media_type === 'link_preview') {
+      const ogMeta = parseLinkPreviewMeta(rawMediaUrls[0] || post.media_url);
+      if (ogMeta) {
+        return `<div class="post-media post-media-og${nsfwClass}">${renderLinkPreviewCard(ogMeta, false)}${nsfwOverlayHtml}</div>`;
+      }
+      return '';
+    }
+
+    const mediaUrls = rawMediaUrls
+      .map((u) => sanitizeSafeUrl(u, { allowDataImage: true, allowBlob: true }))
+      .filter(Boolean);
+    if (!mediaUrls.length) return '';
 
     if (post.media_type === 'video_embed' || (post.media_type === 'video' && parseSupportedVideoUrl(mediaUrls[0]))) {
       const embedHtml = renderVideoEmbedHtml(mediaUrls[0], false);
@@ -6987,6 +7046,9 @@
         if (mediaItems.length) {
           finalUrls = await Promise.all(
             mediaItems.map(async (item) => {
+              if (item.type === 'link_preview') {
+                return JSON.stringify(item.meta || {});
+              }
               if (item.type === 'video_embed') {
                 return item.originalUrl || item.previewUrl;
               }
@@ -7314,7 +7376,13 @@
     }
 
     box.hidden = false;
-    if (state.modalMediaItems[0].type === 'video_embed') {
+    if (state.modalMediaItems[0].type === 'link_preview') {
+      box.className = 'compose-media-preview';
+      box.innerHTML = `
+        ${renderLinkPreviewCard(state.modalMediaItems[0].meta, true)}
+        <button type="button" class="media-remove-btn" data-remove-modal-media="0" aria-label="Remove media">×</button>
+      `;
+    } else if (state.modalMediaItems[0].type === 'video_embed') {
       box.className = 'compose-media-preview';
       box.innerHTML = `
         ${renderVideoEmbedHtml(state.modalMediaItems[0].originalUrl, true)}
@@ -8777,15 +8845,50 @@
       });
     }
 
-    // Auto-extract video link when pasting or dragging into Compose Modal
+    // Auto-extract video link or Open Graph preview when pasting into Compose Modal
+    const attachLinkPreviewFromUrl = async (rawUrl) => {
+      if (state.modalMediaItems.length > 0 || !state.token) return;
+      const cleanUrl = String(rawUrl || '').trim().replace(/[.,!?;:)\]]+$/, '');
+      if (!/^https?:\/\/[^\s<>"']+$/i.test(cleanUrl)) return;
+      try {
+        const res = await apiFetch('/api/og/preview', {
+          method: 'POST',
+          body: JSON.stringify({ url: cleanUrl }),
+        });
+        if (!res || !res.preview || state.modalMediaItems.length > 0) return;
+        const meta = parseLinkPreviewMeta(res.preview);
+        if (!meta) return;
+        state.modalMediaItems = [
+          {
+            type: 'link_preview',
+            originalUrl: meta.url,
+            previewUrl: JSON.stringify(meta),
+            meta,
+          },
+        ];
+        updateComposeModalMedia();
+        updateComposeCounter();
+      } catch {
+        // Silent fallback: normal clickable link still renders in post text
+      }
+    };
+
     const composeTextareaEl = document.getElementById('composeTextarea');
     if (composeTextareaEl) {
       composeTextareaEl.addEventListener('paste', (e) => {
         if (state.modalMediaItems.length > 0) return;
         const pasted = e.clipboardData ? e.clipboardData.getData('text/plain') : '';
-        if (pasted && parseSupportedVideoUrl(pasted)) {
+        if (!pasted) return;
+        if (parseSupportedVideoUrl(pasted)) {
           setTimeout(() => {
             attachVideoFromRawInput(pasted, { silentError: true });
+          }, 0);
+          return;
+        }
+        const urlMatch = pasted.match(/https?:\/\/[^\s<>"']+/i);
+        if (urlMatch && urlMatch[0]) {
+          setTimeout(() => {
+            attachLinkPreviewFromUrl(urlMatch[0]);
           }, 0);
         }
       });
