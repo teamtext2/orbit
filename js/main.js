@@ -65,6 +65,7 @@
     feedCache: {},
     feedLoading: true,
     feedHasMore: false,
+    feedCursor: 0,
     feedLoadingMore: false,
     feedVisibleCount: 10,
     profileTab: 'posts',
@@ -513,7 +514,8 @@
         if (data && Array.isArray(data.posts)) {
           state.posts = data.posts;
           state.feedHasMore = Boolean(data.has_more);
-          state.feedCache[state.feedTab] = { posts: data.posts, hasMore: state.feedHasMore };
+          state.feedCursor = Number.isFinite(Number(data.next_offset)) ? Number(data.next_offset) : data.posts.length;
+          state.feedCache[state.feedTab] = { posts: data.posts, hasMore: state.feedHasMore, cursor: state.feedCursor };
           if (state.feedTab === 'foryou') rememberForYouPosts(data.posts);
         }
       } catch {
@@ -1337,23 +1339,26 @@
     if (cached && Array.isArray(cached.posts) && cached.posts.length > 0) {
       state.posts = cached.posts;
       state.feedHasMore = Boolean(cached.hasMore);
+      state.feedCursor = Number.isFinite(Number(cached.cursor)) ? Number(cached.cursor) : cached.posts.length;
       state.feedLoading = false;
       renderFeedView();
     } else {
       state.feedLoading = true;
       state.posts = [];
+      state.feedCursor = 0;
       renderFeedView();
     }
     try {
       const data = await fetchFeedWithFallback(tab, 10, 0);
       state.workerOnline = true;
-      if (Array.isArray(data.reposts) && offset === 0) {
+      if (Array.isArray(data.reposts)) {
         state.profileReposts = data.reposts;
       }
       if (Array.isArray(data.posts)) {
         state.posts = data.posts;
         state.feedHasMore = Boolean(data.has_more);
-        state.feedCache[tab] = { posts: data.posts, hasMore: state.feedHasMore };
+        state.feedCursor = Number.isFinite(Number(data.next_offset)) ? Number(data.next_offset) : data.posts.length;
+        state.feedCache[tab] = { posts: data.posts, hasMore: state.feedHasMore, cursor: state.feedCursor };
         if (tab === 'foryou') rememberForYouPosts(data.posts);
       }
     } catch {
@@ -1380,7 +1385,8 @@
       if (Array.isArray(data.posts)) {
         state.posts = data.posts;
         state.feedHasMore = Boolean(data.has_more);
-        state.feedCache[state.feedTab] = { posts: data.posts, hasMore: state.feedHasMore };
+        state.feedCursor = Number.isFinite(Number(data.next_offset)) ? Number(data.next_offset) : data.posts.length;
+        state.feedCache[state.feedTab] = { posts: data.posts, hasMore: state.feedHasMore, cursor: state.feedCursor };
         if (state.feedTab === 'foryou') rememberForYouPosts(data.posts);
         if (state.view === 'feed') renderFeedView();
       }
@@ -1405,17 +1411,29 @@
       slot.innerHTML = `<div class="loading-more-row"><span class="mini-spinner" aria-hidden="true"></span><span>Loading more posts...</span></div>`;
     }
     try {
-      const data = await fetchFeedWithFallback(state.feedTab, 10, state.posts.length);
-      if (Array.isArray(data.posts) && data.posts.length) {
+      const reqOffset = Number.isFinite(Number(state.feedCursor)) && state.feedCursor > 0
+        ? Number(state.feedCursor)
+        : state.posts.length;
+      const data = await fetchFeedWithFallback(state.feedTab, 10, reqOffset);
+      if (data && data.session_expired) {
+        rotateForYouSeed(data.posts || state.posts);
+        showToast('Bắt đầu lượt lướt mới.');
+      }
+      if (Array.isArray(data.posts)) {
         const existingIds = new Set(state.posts.map((p) => p.id));
         const fresh = data.posts.filter((p) => !existingIds.has(p.id));
-        state.posts = [...state.posts, ...fresh];
-        state.feedHasMore = fresh.length > 0 && Boolean(data.has_more);
-        state.feedCache[state.feedTab] = { posts: state.posts, hasMore: state.feedHasMore };
-        if (slot && fresh.length && state.view === 'feed') {
-          slot.insertAdjacentHTML('beforebegin', fresh.map(renderPostCard).join(''));
-          observePostImpressions();
+        if (fresh.length) {
+          state.posts = [...state.posts, ...fresh];
+          if (slot && state.view === 'feed') {
+            slot.insertAdjacentHTML('beforebegin', fresh.map(renderPostCard).join(''));
+            observePostImpressions();
+          }
         }
+        state.feedCursor = Number.isFinite(Number(data.next_offset))
+          ? Number(data.next_offset)
+          : reqOffset + data.posts.length;
+        state.feedHasMore = Boolean(data.has_more);
+        state.feedCache[state.feedTab] = { posts: state.posts, hasMore: state.feedHasMore, cursor: state.feedCursor };
       } else {
         state.feedHasMore = false;
       }
@@ -1888,6 +1906,19 @@
 
     const menuOpen = state.openMenuPostId === post.id;
     const repostMenuOpen = state.openRepostMenuPostId === post.id;
+    const postImageUrls =
+      post.media_type !== 'video' &&
+      post.media_type !== 'video_embed' &&
+      !(post.is_nsfw && !state.revealedNsfwPosts.has(post.id))
+        ? (Array.isArray(post.media_urls) && post.media_urls.length
+            ? post.media_urls
+            : post.media_url
+            ? [post.media_url]
+            : []
+          )
+            .map((mu) => sanitizeSafeUrl(mu, { allowDataImage: true, allowBlob: true }))
+            .filter(Boolean)
+        : [];
     const quotedHtml = (post.quoted_post || post.quote_post_id)
       ? renderQuotedPostCard(post.quoted_post, post.quote_post_id, false)
       : '';
@@ -1925,6 +1956,18 @@
                 menuOpen
                   ? `<div class="post-dropdown">
                       <button type="button" data-copy-link="${escapeHtml(post.id)}">Copy link</button>
+                      ${
+                        rawContent.trim()
+                          ? `<button type="button" data-copy-post-text="${escapeHtml(post.id)}">Sao chép nội dung</button>`
+                          : ''
+                      }
+                      ${
+                        postImageUrls.length
+                          ? `<button type="button" data-download-post-images="${escapeHtml(post.id)}">${
+                              postImageUrls.length > 1 ? `Tải ${postImageUrls.length} ảnh về` : 'Tải ảnh về'
+                            }</button>`
+                          : ''
+                      }
                       ${
                         isOwner
                           ? `<button type="button" class="danger" data-delete-post="${escapeHtml(post.id)}">Delete post</button>`
@@ -8174,6 +8217,51 @@
         state.openMenuPostId = null;
         showToast('Post link copied.');
         renderActiveView();
+        return;
+      }
+
+      const copyTextBtn = e.target.closest('[data-copy-post-text]');
+      if (copyTextBtn) {
+        e.stopPropagation();
+        const pid = copyTextBtn.getAttribute('data-copy-post-text');
+        const post =
+          state.posts.find((p) => p.id === pid) ||
+          state.profilePosts.find((p) => p.id === pid) ||
+          (state.profileReposts || []).find((p) => p.id === pid) ||
+          (state.searchResults || []).find((p) => p.id === pid);
+        state.openMenuPostId = null;
+        renderActiveView();
+        if (post && post.content) {
+          await copyToClipboard(String(post.content));
+          showToast('Đã sao chép nội dung bài viết.');
+        }
+        return;
+      }
+
+      const dlImagesBtn = e.target.closest('[data-download-post-images]');
+      if (dlImagesBtn) {
+        e.stopPropagation();
+        const pid = dlImagesBtn.getAttribute('data-download-post-images');
+        const post =
+          state.posts.find((p) => p.id === pid) ||
+          state.profilePosts.find((p) => p.id === pid) ||
+          (state.profileReposts || []).find((p) => p.id === pid) ||
+          (state.searchResults || []).find((p) => p.id === pid);
+        state.openMenuPostId = null;
+        renderActiveView();
+        if (post) {
+          const urls = (Array.isArray(post.media_urls) && post.media_urls.length
+            ? post.media_urls
+            : post.media_url
+            ? [post.media_url]
+            : []
+          )
+            .map((u) => sanitizeSafeUrl(u, { allowDataImage: true, allowBlob: true }))
+            .filter(Boolean);
+          if (urls.length) {
+            saveOrbitImagesToDevice(urls, `orbit-${pid.slice(0, 8)}`);
+          }
+        }
         return;
       }
 
