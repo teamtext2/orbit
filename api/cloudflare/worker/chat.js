@@ -323,39 +323,110 @@ async function handleGetChatThreads(env, currentUser, corsHeaders, ctx) {
 }
 
 async function handleGetChatUsers(env, currentUser, q, corsHeaders) {
-  let res;
+  let rows = [];
   if (q) {
     const likeQ = `%${q}%`;
-    res = await env.DB.prepare(
+    const res = await env.DB.prepare(
       `SELECT u.handle, u.is_verified, u.badge_country, u.badge_org_name, u.badge_org_icon,
               COALESCE(NULLIF(op.display_name, ''), u.name) AS name,
               COALESCE(NULLIF(op.avatar_url, ''), u.avatar_url) AS avatar_url,
-              EXISTS(SELECT 1 FROM follows f WHERE f.follower_id = ? AND f.following_id = u.id) AS is_following
+              EXISTS(SELECT 1 FROM follows f WHERE f.follower_id = ? AND f.following_id = u.id) AS is_following,
+              EXISTS(SELECT 1 FROM follows f2 WHERE f2.follower_id = u.id AND f2.following_id = ?) AS follows_me
        FROM users u
        LEFT JOIN orbit_user_profiles op ON op.user_id = u.id
        WHERE u.id != ?
          AND u.id NOT IN (SELECT blocked_id FROM blocks WHERE blocker_id = ?)
          AND (u.handle LIKE ? OR u.name LIKE ? OR op.display_name LIKE ?)
-       ORDER BY is_following DESC, u.followers_count DESC, u.created_at DESC
-       LIMIT 6`
-    ).bind(currentUser.id, currentUser.id, currentUser.id, likeQ, likeQ, likeQ).all();
+       ORDER BY (is_following AND follows_me) DESC, is_following DESC, u.followers_count DESC, u.created_at DESC
+       LIMIT 8`
+    ).bind(currentUser.id, currentUser.id, currentUser.id, currentUser.id, likeQ, likeQ, likeQ).all();
+    rows = res.results || [];
   } else {
-    res = await env.DB.prepare(
-      `SELECT u.handle, u.is_verified, u.badge_country, u.badge_org_name, u.badge_org_icon,
-              COALESCE(NULLIF(op.display_name, ''), u.name) AS name,
-              COALESCE(NULLIF(op.avatar_url, ''), u.avatar_url) AS avatar_url
-       FROM follows f
-       JOIN users u ON u.id = f.following_id
-       LEFT JOIN orbit_user_profiles op ON op.user_id = u.id
-       WHERE f.follower_id = ?
-         AND u.id != ?
-         AND u.id NOT IN (SELECT blocked_id FROM blocks WHERE blocker_id = ?)
-       ORDER BY f.created_at DESC, u.followers_count DESC
-       LIMIT 5`
-    ).bind(currentUser.id, currentUser.id, currentUser.id).all();
+    const [msgRes, followingRes, followersRes, blockedRes] = await Promise.all([
+      env.DB.prepare(
+        `SELECT sender_id, receiver_id, created_at
+         FROM chat_messages
+         WHERE sender_id = ? OR receiver_id = ?
+         ORDER BY created_at DESC
+         LIMIT 200`
+      ).bind(currentUser.id, currentUser.id).all(),
+      env.DB.prepare(
+        `SELECT following_id AS uid, created_at FROM follows WHERE follower_id = ? ORDER BY created_at DESC LIMIT 80`
+      ).bind(currentUser.id).all(),
+      env.DB.prepare(
+        `SELECT follower_id AS uid FROM follows WHERE following_id = ? LIMIT 120`
+      ).bind(currentUser.id).all(),
+      env.DB.prepare(
+        `SELECT blocked_id AS uid FROM blocks WHERE blocker_id = ?
+         UNION
+         SELECT blocker_id AS uid FROM blocks WHERE blocked_id = ?`
+      ).bind(currentUser.id, currentUser.id).all(),
+    ]);
+
+    const blockedSet = new Set((blockedRes.results || []).map((r) => r.uid));
+    const followingMap = new Map();
+    for (const r of followingRes.results || []) {
+      if (r.uid && r.uid !== currentUser.id && !blockedSet.has(r.uid)) {
+        followingMap.set(r.uid, Number(r.created_at || 0));
+      }
+    }
+    const followerSet = new Set(
+      (followersRes.results || []).map((r) => r.uid).filter((uid) => uid && uid !== currentUser.id && !blockedSet.has(uid))
+    );
+
+    const chatStats = new Map();
+    for (const m of msgRes.results || []) {
+      const partnerId = m.sender_id === currentUser.id ? m.receiver_id : m.sender_id;
+      if (!partnerId || partnerId === currentUser.id || blockedSet.has(partnerId)) continue;
+      const ts = Number(m.created_at || 0);
+      const prev = chatStats.get(partnerId);
+      if (prev) {
+        prev.count += 1;
+        if (ts > prev.lastAt) prev.lastAt = ts;
+      } else {
+        chatStats.set(partnerId, { count: 1, lastAt: ts });
+      }
+    }
+
+    const candidateIds = new Set([...chatStats.keys(), ...followingMap.keys()]);
+    if (candidateIds.size > 0) {
+      const idList = Array.from(candidateIds).slice(0, 60);
+      const placeholders = idList.map(() => '?').join(',');
+      const usersRes = await env.DB.prepare(
+        `SELECT u.id, u.handle, u.is_verified, u.badge_country, u.badge_org_name, u.badge_org_icon, u.followers_count,
+                COALESCE(NULLIF(op.display_name, ''), u.name) AS name,
+                COALESCE(NULLIF(op.avatar_url, ''), u.avatar_url) AS avatar_url
+         FROM users u
+         LEFT JOIN orbit_user_profiles op ON op.user_id = u.id
+         WHERE u.id IN (${placeholders})`
+      ).bind(...idList).all();
+
+      const scored = (usersRes.results || []).map((u) => {
+        const chat = chatStats.get(u.id);
+        const chatCount = chat ? chat.count : 0;
+        const lastChatAt = chat ? chat.lastAt : 0;
+        const isFollowing = followingMap.has(u.id);
+        const isMutual = isFollowing && followerSet.has(u.id);
+        const followAt = followingMap.get(u.id) || 0;
+        const score =
+          (chatCount > 0 ? 1000 : 0) +
+          Math.min(chatCount, 100) * 15 +
+          (isMutual ? 500 : isFollowing ? 150 : 0);
+        return { u, score, lastChatAt, followAt };
+      });
+
+      scored.sort((a, b) => {
+        if (b.score !== a.score) return b.score - a.score;
+        if (b.lastChatAt !== a.lastChatAt) return b.lastChatAt - a.lastChatAt;
+        if (b.followAt !== a.followAt) return b.followAt - a.followAt;
+        return Number(b.u.followers_count || 0) - Number(a.u.followers_count || 0);
+      });
+
+      rows = scored.slice(0, 10).map((item) => item.u);
+    }
   }
 
-  const users = (res.results || []).map((u) => ({
+  const users = rows.map((u) => ({
     handle: u.handle,
     name: u.name,
     avatar_url: u.avatar_url || DEFAULT_AVATAR_URL,
