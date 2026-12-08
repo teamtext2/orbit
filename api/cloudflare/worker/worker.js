@@ -45,7 +45,7 @@ import {
 } from './recommend.js';
 
 let schemaReadyPromise = null;
-const SCHEMA_VERSION = '20261208-comment-media-v23';
+const SCHEMA_VERSION = '20261208-comment-reply-quote-v24';
 
 async function ensureSchema(env) {
   if (!env.DB) return;
@@ -109,8 +109,11 @@ async function ensureSchema(env) {
           post_id TEXT NOT NULL,
           user_id INTEGER NOT NULL,
           parent_id TEXT NOT NULL DEFAULT '',
+          reply_to_id TEXT NOT NULL DEFAULT '',
           reply_to_handle TEXT NOT NULL DEFAULT '',
           reply_to_name TEXT NOT NULL DEFAULT '',
+          reply_to_preview TEXT NOT NULL DEFAULT '',
+          reply_to_media TEXT NOT NULL DEFAULT '',
           content TEXT NOT NULL,
           media_url TEXT NOT NULL DEFAULT '',
           created_at INTEGER NOT NULL,
@@ -408,6 +411,15 @@ async function ensureSchema(env) {
       ).run().catch(() => null);
       await env.DB.prepare(
         `ALTER TABLE comments ADD COLUMN media_url TEXT NOT NULL DEFAULT ''`
+      ).run().catch(() => null);
+      await env.DB.prepare(
+        `ALTER TABLE comments ADD COLUMN reply_to_id TEXT NOT NULL DEFAULT ''`
+      ).run().catch(() => null);
+      await env.DB.prepare(
+        `ALTER TABLE comments ADD COLUMN reply_to_preview TEXT NOT NULL DEFAULT ''`
+      ).run().catch(() => null);
+      await env.DB.prepare(
+        `ALTER TABLE comments ADD COLUMN reply_to_media TEXT NOT NULL DEFAULT ''`
       ).run().catch(() => null);
 
       await env.DB.prepare(
@@ -1147,7 +1159,7 @@ async function handleRealtimeSync(env, currentUser, since, postId, tab, corsHead
   if (postId && scope !== 'personal') {
     promises.push(
       env.DB.prepare(
-        `SELECT c.id, c.post_id, c.parent_id, c.reply_to_handle, c.reply_to_name, c.content, c.media_url, c.likes_count, c.created_at,
+        `SELECT c.id, c.post_id, c.parent_id, c.reply_to_id, c.reply_to_handle, c.reply_to_name, c.reply_to_preview, c.reply_to_media, c.content, c.media_url, c.likes_count, c.created_at,
                 u.handle, u.is_verified, u.badge_country, u.badge_org_name, u.badge_org_icon,
                 COALESCE(NULLIF(op.display_name, ''), u.name) AS name,
                 COALESCE(NULLIF(op.avatar_url, ''), u.avatar_url) AS avatar_url,
@@ -1311,8 +1323,11 @@ async function handleRealtimeSync(env, currentUser, since, postId, tab, corsHead
       new_comments: (commentsRes.results || []).map((c) => ({
         id: c.id,
         parent_id: c.parent_id || '',
+        reply_to_id: c.reply_to_id || '',
         reply_to_handle: c.reply_to_handle || '',
         reply_to_name: c.reply_to_name || '',
+        reply_to_preview: c.reply_to_preview || '',
+        reply_to_media: c.reply_to_media || '',
         content: c.content,
         media_url: c.media_url || '',
         likes_count: c.likes_count || 0,
@@ -2123,7 +2138,7 @@ async function handleGetPostDetail(env, currentUser, postId, corsHeaders) {
   }
 
   const commentsRes = await env.DB.prepare(
-    `SELECT c.id, c.post_id, c.parent_id, c.reply_to_handle, c.reply_to_name, c.content, c.media_url, c.likes_count, c.created_at,
+    `SELECT c.id, c.post_id, c.parent_id, c.reply_to_id, c.reply_to_handle, c.reply_to_name, c.reply_to_preview, c.reply_to_media, c.content, c.media_url, c.likes_count, c.created_at,
             u.handle, u.is_verified,
             COALESCE(NULLIF(op.display_name, ''), u.name) AS name,
             COALESCE(NULLIF(op.avatar_url, ''), u.avatar_url) AS avatar_url,
@@ -2138,8 +2153,11 @@ async function handleGetPostDetail(env, currentUser, postId, corsHeaders) {
   post.comments = (commentsRes.results || []).map((c) => ({
     id: c.id,
     parent_id: c.parent_id || '',
+    reply_to_id: c.reply_to_id || '',
     reply_to_handle: c.reply_to_handle || '',
     reply_to_name: c.reply_to_name || '',
+    reply_to_preview: c.reply_to_preview || '',
+    reply_to_media: c.reply_to_media || '',
     content: c.content,
     media_url: c.media_url || '',
     likes_count: c.likes_count || 0,
@@ -2349,19 +2367,29 @@ async function handleAddComment(env, currentUser, postId, body, corsHeaders, ctx
   if (!post) return json({ error: 'Post not found' }, 404, corsHeaders);
 
   let parentId = String(body.parent_id || '').trim();
+  let replyToId = '';
   let replyToHandle = '';
   let replyToName = '';
+  let replyToPreview = '';
+  let replyToMedia = '';
   let parentAuthorId = null;
 
   if (parentId) {
     const parentRow = await env.DB.prepare(
-      `SELECT c.id, c.parent_id, c.user_id, u.handle, u.name
+      `SELECT c.id, c.parent_id, c.user_id, c.content, c.media_url, u.handle, u.name
        FROM comments c JOIN users u ON u.id = c.user_id
        WHERE c.id = ? AND c.post_id = ? LIMIT 1`
     ).bind(parentId, postId).first();
     if (parentRow) {
+      replyToId = parentRow.id;
       replyToHandle = parentRow.handle || '';
       replyToName = parentRow.name || '';
+      replyToPreview = parentRow.content
+        ? String(parentRow.content).replace(/\s+/g, ' ').trim().slice(0, 90)
+        : parentRow.media_url
+        ? '[Hình ảnh]'
+        : '';
+      replyToMedia = parentRow.media_url || '';
       parentAuthorId = parentRow.user_id;
       // Keep thread depth at 1 level (attach replies of replies to the root parent)
       if (parentRow.parent_id) {
@@ -2376,9 +2404,9 @@ async function handleAddComment(env, currentUser, postId, body, corsHeaders, ctx
   const now = Date.now();
   const batch = [
     env.DB.prepare(
-      `INSERT INTO comments (id, post_id, user_id, parent_id, reply_to_handle, reply_to_name, content, media_url, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    ).bind(id, postId, currentUser.id, parentId, replyToHandle, replyToName, content, mediaUrl, now),
+      `INSERT INTO comments (id, post_id, user_id, parent_id, reply_to_id, reply_to_handle, reply_to_name, reply_to_preview, reply_to_media, content, media_url, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).bind(id, postId, currentUser.id, parentId, replyToId, replyToHandle, replyToName, replyToPreview, replyToMedia, content, mediaUrl, now),
     env.DB.prepare(`UPDATE posts SET comments_count = comments_count + 1 WHERE id = ?`).bind(postId),
   ];
 
@@ -2471,8 +2499,11 @@ async function handleAddComment(env, currentUser, postId, body, corsHeaders, ctx
       comment: {
         id,
         parent_id: parentId,
+        reply_to_id: replyToId,
         reply_to_handle: replyToHandle,
         reply_to_name: replyToName,
+        reply_to_preview: replyToPreview,
+        reply_to_media: replyToMedia,
         content,
         media_url: mediaUrl,
         created_at: now,

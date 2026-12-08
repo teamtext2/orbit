@@ -5141,18 +5141,25 @@
           <div class="chat-sticker-panel" id="chatStickerPanel" hidden></div>
 
           <div class="chat-composer-bar" id="chatMessageForm">
-            <label class="chat-img-picker-btn" title="Chọn ảnh từ thư viện" aria-label="Chọn ảnh từ thư viện">
-              <input type="file" id="chatImageInput" accept="image/*" multiple hidden />
-              ${ICONS.image}
-            </label>
-            <button type="button" class="chat-img-picker-btn" id="chatCameraBtn" title="Chụp ảnh nhanh" aria-label="Chụp ảnh nhanh">
-              ${ICONS.camera}
-            </button>
-            <button type="button" class="chat-img-picker-btn" id="chatStickerBtn" title="Nhãn dán & Sticker" aria-label="Nhãn dán">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><line x1="9" y1="9" x2="9.01" y2="9"/><line x1="15" y1="9" x2="15.01" y2="9"/></svg>
+            <div class="chat-composer-tools" id="chatComposerTools">
+              <label class="chat-img-picker-btn" title="Chọn ảnh từ thư viện" aria-label="Chọn ảnh từ thư viện">
+                <input type="file" id="chatImageInput" accept="image/*" multiple hidden />
+                ${ICONS.image}
+              </label>
+              <button type="button" class="chat-img-picker-btn" id="chatCameraBtn" title="Chụp ảnh nhanh" aria-label="Chụp ảnh nhanh">
+                ${ICONS.camera}
+              </button>
+              <button type="button" class="chat-img-picker-btn" id="chatStickerBtn" title="Nhãn dán & Sticker" aria-label="Nhãn dán">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><line x1="9" y1="9" x2="9.01" y2="9"/><line x1="15" y1="9" x2="15.01" y2="9"/></svg>
+              </button>
+            </div>
+            <button type="button" class="chat-composer-expand-btn" id="chatComposerExpandBtn" title="Mở công cụ" aria-label="Mở công cụ" hidden>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
             </button>
             <textarea id="chatMessageInput" rows="1" placeholder="message..." maxlength="2000" autocomplete="off" autocorrect="on" autocapitalize="sentences" spellcheck="true" enterkeyhint="send" data-lpignore="true" data-form-type="other" aria-autocomplete="none"></textarea>
-            <button type="button" class="btn-primary btn-sm" id="chatSendBtn" disabled>Send</button>
+            <button type="button" class="chat-send-icon-btn" id="chatSendBtn" title="Gửi tin nhắn" aria-label="Gửi tin nhắn" disabled>
+              <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z"/></svg>
+            </button>
           </div>
         </div>
       `;
@@ -5274,10 +5281,28 @@
       }
 
       const sendBtn = document.getElementById('chatSendBtn');
+      const formBar = document.getElementById('chatMessageForm');
+      const expandToolsBtn = document.getElementById('chatComposerExpandBtn');
+      let toolsExpandedManually = false;
+      const syncComposerExpandState = () => {
+        if (!formBar || !input) return;
+        const hasText = input.value.trim().length > 0;
+        const collapsed = hasText && !toolsExpandedManually;
+        formBar.classList.toggle('is-typing', collapsed);
+        if (expandToolsBtn) expandToolsBtn.hidden = !collapsed;
+      };
+      if (expandToolsBtn) {
+        expandToolsBtn.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          toolsExpandedManually = true;
+          syncComposerExpandState();
+          input?.focus({ preventScroll: true });
+        });
+      }
       if (input && sendBtn) {
         const autoResize = () => {
           input.style.height = 'auto';
-          input.style.height = `${Math.min(110, input.scrollHeight)}px`;
+          input.style.height = `${Math.min(132, input.scrollHeight)}px`;
         };
         const syncSendBtn = () => {
           sendBtn.disabled = (!input.value.trim() && state.chatPendingImages.length === 0) || state.chatSending;
@@ -5287,17 +5312,24 @@
           const mediaToSend = [...state.chatPendingImages];
           if ((!val && !mediaToSend.length) || state.chatSending) return;
           input.value = '';
+          toolsExpandedManually = false;
           state.chatPendingImages = [];
           autoResize();
           updateChatMediaPreviewBar();
           syncSendBtn();
+          syncComposerExpandState();
           input.focus({ preventScroll: true });
           sendChatMessage(p.handle, val, '', mediaToSend);
         };
-        input.addEventListener('input', () => {
+        const handleInputChange = () => {
+          toolsExpandedManually = false;
           autoResize();
           syncSendBtn();
-        });
+          syncComposerExpandState();
+        };
+        input.addEventListener('input', handleInputChange);
+        input.addEventListener('compositionupdate', handleInputChange);
+        syncComposerExpandState();
         input.addEventListener('paste', (e) => {
           if (e.clipboardData && e.clipboardData.files && e.clipboardData.files.length) {
             const imgs = Array.from(e.clipboardData.files).filter((f) => f.type && f.type.startsWith('image/'));
@@ -6431,8 +6463,34 @@
       const commentImgUrl = c.media_url
         ? sanitizeSafeUrl(c.media_url, { allowDataImage: true, allowBlob: true })
         : '';
+      const targetCmt = isReply ? comments.find((x) => x.id === (c.reply_to_id || c.parent_id)) : null;
+      const quotePreview = isReply
+        ? (c.reply_to_preview ||
+            (targetCmt
+              ? targetCmt.content
+                ? String(targetCmt.content).replace(/\s+/g, ' ').trim().slice(0, 90)
+                : targetCmt.media_url
+                ? '[Hình ảnh]'
+                : ''
+              : ''))
+        : '';
+      const quoteMediaRaw = isReply ? (c.reply_to_media || (targetCmt && targetCmt.media_url) || '') : '';
+      const quoteMediaSafe = quoteMediaRaw
+        ? sanitizeSafeUrl(quoteMediaRaw, { allowDataImage: true, allowBlob: true })
+        : '';
+      const quoteTargetId = c.reply_to_id || c.parent_id || '';
+      const replyQuoteHtml =
+        isReply && (quotePreview || quoteMediaSafe)
+          ? `<div class="comment-reply-quote${quoteMediaSafe ? ' has-thumb' : ''}" data-scroll-comment="${escapeHtml(quoteTargetId)}">
+               ${quoteMediaSafe ? `<img class="comment-reply-thumb" src="${escapeHtml(quoteMediaSafe)}" alt="Ảnh bình luận gốc" loading="lazy" />` : ''}
+               <div class="comment-reply-quote-text">
+                 <strong>Trả lời @${escapeHtml(c.reply_to_handle || (targetCmt && targetCmt.user ? targetCmt.user.handle : ''))}</strong>
+                 ${quotePreview ? `<span>${escapeHtml(quotePreview)}</span>` : ''}
+               </div>
+             </div>`
+          : '';
       return `
-      <div class="comment-item">
+      <div class="comment-item" data-comment-id="${escapeHtml(c.id)}">
         ${renderAvatar(c.user, 'avatar-sm')}
         <div class="post-body">
           <div class="post-author-line">
@@ -6440,10 +6498,11 @@
             <span class="post-handle">@${escapeHtml(c.user.handle)}</span>
             <span class="post-time">· ${formatRelativeTime(c.created_at)}</span>
           </div>
+          ${replyQuoteHtml}
           ${
-            c.content || (isReply && c.reply_to_handle)
+            c.content || (isReply && !replyQuoteHtml && c.reply_to_handle)
               ? `<p class="post-text">${
-                  isReply && c.reply_to_handle
+                  isReply && !replyQuoteHtml && c.reply_to_handle
                     ? `<span class="comment-reply-mention">@${escapeHtml(c.reply_to_handle)}</span>`
                     : ''
                 }${c.content ? formatPostText(c.content) : ''}</p>`
@@ -6486,7 +6545,17 @@
       ${
         state.replyingTo
           ? `<div class="replying-banner">
-               <span>Replying to @${escapeHtml(state.replyingTo.handle)}</span>
+               <div class="replying-banner-info">
+                 ${
+                   state.replyingTo.mediaUrl
+                     ? `<img class="replying-banner-thumb" src="${escapeHtml(sanitizeSafeUrl(state.replyingTo.mediaUrl, { allowDataImage: true, allowBlob: true }))}" alt="" />`
+                     : ''
+                 }
+                 <div class="replying-banner-text">
+                   <strong>Đang trả lời @${escapeHtml(state.replyingTo.handle)}</strong>
+                   ${state.replyingTo.preview ? `<span>${escapeHtml(state.replyingTo.preview)}</span>` : ''}
+                 </div>
+               </div>
                <button type="button" class="text-btn" id="cancelReplyBtn" aria-label="Cancel reply">×</button>
              </div>`
           : ''
@@ -6564,10 +6633,31 @@
         const name = btn.getAttribute('data-reply-name');
         const targetComment = comments.find((c) => c.id === cid);
         const rootParentId = targetComment && targetComment.parent_id ? targetComment.parent_id : cid;
-        state.replyingTo = { id: cid, rootParentId, handle, name };
+        const preview = targetComment
+          ? targetComment.content
+            ? String(targetComment.content).replace(/\s+/g, ' ').trim().slice(0, 90)
+            : targetComment.media_url
+            ? '[Hình ảnh]'
+            : ''
+          : '';
+        const mediaUrl = targetComment && targetComment.media_url ? targetComment.media_url : '';
+        state.replyingTo = { id: cid, rootParentId, handle, name, preview, mediaUrl };
         renderPostDetailView();
         const input = document.getElementById('commentInput');
         if (input) input.focus();
+      });
+    });
+
+    el.querySelectorAll('[data-scroll-comment]').forEach((qEl) => {
+      qEl.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const targetId = qEl.getAttribute('data-scroll-comment');
+        if (!targetId) return;
+        const row = el.querySelector(`.comment-item[data-comment-id="${CSS.escape(targetId)}"]`);
+        if (!row) return;
+        row.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        row.classList.add('is-highlighted');
+        setTimeout(() => row.classList.remove('is-highlighted'), 1500);
       });
     });
 
@@ -6678,8 +6768,11 @@
       const newComment = {
         id: `c-${Date.now()}`,
         parent_id: parentId,
+        reply_to_id: replyTarget ? replyTarget.id : '',
         reply_to_handle: replyTarget ? replyTarget.handle : '',
         reply_to_name: replyTarget ? replyTarget.name : '',
+        reply_to_preview: replyTarget ? (replyTarget.preview || '') : '',
+        reply_to_media: replyTarget ? (replyTarget.mediaUrl || '') : '',
         user: {
           handle: state.user.handle,
           name: state.user.name,
