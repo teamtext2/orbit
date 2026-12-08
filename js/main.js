@@ -268,7 +268,19 @@
   let topLoaderTimer = null;
   let topLoaderPulseTimer = null;
 
+  function isPwaStandaloneMode() {
+    try {
+      return (
+        (typeof window.matchMedia === 'function' && window.matchMedia('(display-mode: standalone)').matches) ||
+        window.navigator.standalone === true
+      );
+    } catch {
+      return false;
+    }
+  }
+
   function startTopLoader() {
+    if (isPwaStandaloneMode()) return;
     topLoaderCount += 1;
     const bar = document.getElementById('orbitTopLoader');
     if (!bar) return;
@@ -636,10 +648,11 @@
     return Boolean(state.token && state.user && state.user.ws_enabled);
   }
 
-  function applyIncomingChatMessages(list) {
+  function applyIncomingChatMessages(list, clientIdHint = '') {
     if (!Array.isArray(list) || !list.length) return;
     const existingMids = new Set(state.chatMessages.map((m) => m.id));
     let appendedToActive = false;
+    let updatedExisting = false;
     let latestIncomingOther = null;
     for (const m of list) {
       if (!m || !m.id) continue;
@@ -649,6 +662,25 @@
         m.partner_handle &&
         m.partner_handle.toLowerCase() === state.chatActiveHandle.toLowerCase();
       if (isInThisRoom) {
+        if (m.is_mine && !existingMids.has(m.id)) {
+          const pendingIdx = state.chatMessages.findIndex(
+            (x) =>
+              x.is_mine &&
+              x._sending &&
+              ((clientIdHint && x.id === clientIdHint) ||
+                (!clientIdHint && x.content === m.content && (x.shared_post_id || '') === (m.shared_post_id || '')))
+          );
+          if (pendingIdx !== -1) {
+            const oldTmpId = state.chatMessages[pendingIdx].id;
+            const domNode = document.querySelector(`#chatMessagesList > [data-chat-msg-id="${CSS.escape(oldTmpId)}"]`);
+            if (domNode) domNode.setAttribute('data-chat-msg-id', m.id);
+            state.chatMessages[pendingIdx] = m;
+            existingMids.delete(oldTmpId);
+            existingMids.add(m.id);
+            updatedExisting = true;
+            continue;
+          }
+        }
         if (!existingMids.has(m.id)) {
           state.chatMessages.push(m);
           existingMids.add(m.id);
@@ -683,10 +715,10 @@
     }
     if (state.view === 'chat' && !state.chatActiveHandle) {
       loadChatThreads();
-    } else if (appendedToActive) {
+    } else if (appendedToActive || updatedExisting) {
       renderChatView();
-      scrollChatToBottom(false, true);
-      if (state.chatActiveHandle && !document.hidden) {
+      if (appendedToActive) scrollChatToBottom(false, true);
+      if (appendedToActive && state.chatActiveHandle && !document.hidden) {
         apiFetch(`/api/chat/messages/${encodeURIComponent(state.chatActiveHandle)}?limit=1`, { silent: true }).catch(() => null);
       }
     }
@@ -904,7 +936,7 @@
           state.chatActiveStreak = payload.streak;
         }
         const incoming = payload.milestone_message ? [payload.message, payload.milestone_message] : [payload.message];
-        applyIncomingChatMessages(incoming);
+        applyIncomingChatMessages(incoming, payload.client_id || '');
         if (!payload.message.is_mine && !(state.view === 'chat' && state.chatActiveHandle && payload.message.partner_handle?.toLowerCase() === state.chatActiveHandle.toLowerCase())) {
           state.chatUnreadCount = Number(state.chatUnreadCount || 0) + 1;
           updateChatBadges();
@@ -3468,8 +3500,9 @@
     updateChatReplyPreviewBar();
 
     state.chatSending = true;
+    const clientMsgId = `tmp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     const optimisticMsg = {
-      id: `tmp-${Date.now()}`,
+      id: clientMsgId,
       content: cleanText,
       shared_post_id: sharedPostId,
       shared_post: null,
@@ -3504,6 +3537,7 @@
             const upRes = await apiFetch('/api/chat/media/upload', {
               method: 'POST',
               body: fd,
+              silent: true,
             });
             if (!upRes || !upRes.url) throw new Error('Image upload failed');
             if (item.previewUrl) {
@@ -3516,7 +3550,9 @@
 
       const res = await apiFetch('/api/chat/messages', {
         method: 'POST',
+        silent: true,
         body: JSON.stringify({
+          client_id: clientMsgId,
           to_handle: toHandle,
           content: cleanText,
           shared_post_id: sharedPostId,
@@ -3527,8 +3563,18 @@
         }),
       });
       if (res && res.message) {
-        state.chatMessages = state.chatMessages.map((m) => (m.id === optimisticMsg.id ? res.message : m));
-        if (res.milestone_message) {
+        const realId = res.message.id;
+        const domNode = document.querySelector(`#chatMessagesList > [data-chat-msg-id="${CSS.escape(optimisticMsg.id)}"]`);
+        if (domNode) domNode.setAttribute('data-chat-msg-id', realId);
+        const alreadyUpgraded = state.chatMessages.some((m) => m.id === realId);
+        if (alreadyUpgraded) {
+          state.chatMessages = state.chatMessages
+            .filter((m) => m.id !== optimisticMsg.id)
+            .map((m) => (m.id === realId ? res.message : m));
+        } else {
+          state.chatMessages = state.chatMessages.map((m) => (m.id === optimisticMsg.id ? res.message : m));
+        }
+        if (res.milestone_message && !state.chatMessages.some((m) => m.id === res.milestone_message.id)) {
           state.chatMessages = [...state.chatMessages, res.milestone_message];
         }
         if (res.streak) {
@@ -4419,18 +4465,13 @@
     }
   }
 
-  function getChatMessageSig(m, isLastMine) {
+  function getChatMessageBodySig(m) {
     const rxSig = Array.isArray(m.reactions)
       ? m.reactions.map((r) => `${r.emoji}:${r.count}`).join(',')
       : '';
     const mediaLen = Array.isArray(m.media_urls) ? m.media_urls.length : 0;
     return [
-      m.id,
       m.is_mine ? 1 : 0,
-      isLastMine ? 1 : 0,
-      m._sending ? 1 : 0,
-      m.is_read ? 1 : 0,
-      m.is_delivered ? 1 : 0,
       m.is_pinned ? 1 : 0,
       m.is_deleted ? 1 : 0,
       m.likes_count || 0,
@@ -4443,8 +4484,18 @@
     ].join('|');
   }
 
-  function buildSingleChatMessageHtml(m, isLastMine) {
-    const msgSig = escapeHtml(getChatMessageSig(m, isLastMine));
+  function getChatMessageSig(m, isLastMine) {
+    return [
+      m.id,
+      isLastMine ? 1 : 0,
+      m._sending ? 1 : 0,
+      m.is_read ? 1 : 0,
+      m.is_delivered ? 1 : 0,
+      getChatMessageBodySig(m),
+    ].join('|');
+  }
+
+  function buildChatMsgTimeInnerHtml(m, isLastMine) {
     let statusHtml = '';
     if (m.is_mine) {
       if (m._sending) {
@@ -4463,6 +4514,14 @@
           : ` <span class="chat-msg-status" title="Đã gửi">✓</span>`;
       }
     }
+    if (m.is_deleted) return formatRelativeTime(m.created_at);
+    return `${formatRelativeTime(m.created_at)}${m.is_pinned ? ' · 📌 Đã ghim' : ''}${statusHtml}`;
+  }
+
+  function buildSingleChatMessageHtml(m, isLastMine) {
+    const msgSig = escapeHtml(getChatMessageSig(m, isLastMine));
+    const bodySig = escapeHtml(getChatMessageBodySig(m));
+    const timeInnerHtml = buildChatMsgTimeInnerHtml(m, isLastMine);
     const milestoneMeta = !m.is_deleted ? parseStreakMilestoneMessage(m) : null;
     if (milestoneMeta) {
       const cachedCard = streakCardBlobCache.get(m.id);
@@ -4572,7 +4631,7 @@
               </div>`
       : '';
     return `
-            <div class="chat-msg-row ${m.is_mine ? 'is-mine' : 'is-theirs'}" data-chat-msg-id="${escapeHtml(m.id)}" data-msg-sig="${msgSig}">
+            <div class="chat-msg-row ${m.is_mine ? 'is-mine' : 'is-theirs'}" data-chat-msg-id="${escapeHtml(m.id)}" data-msg-sig="${msgSig}" data-body-sig="${bodySig}">
               <div class="chat-bubble-row">
                 <div class="chat-bubble-wrap" data-chat-dbl-like="${escapeHtml(m.id)}">
                   ${replyQuoteHtml}
@@ -4598,7 +4657,7 @@
                   })()}
                 </div>
               </div>
-              <div class="chat-msg-time">${formatRelativeTime(m.created_at)}${m.is_pinned ? ' · 📌 Đã ghim' : ''}${statusHtml}</div>
+              <div class="chat-msg-time">${timeInnerHtml}</div>
             </div>`;
   }
 
@@ -4674,6 +4733,15 @@
 
       if (existingNode && existingNode.getAttribute('data-msg-sig') === sig) {
         continue;
+      }
+
+      if (existingNode && existingNode.getAttribute('data-body-sig') === getChatMessageBodySig(m)) {
+        const timeEl = existingNode.querySelector('.chat-msg-time');
+        if (timeEl) {
+          timeEl.innerHTML = buildChatMsgTimeInnerHtml(m, isLastMine);
+          existingNode.setAttribute('data-msg-sig', sig);
+          continue;
+        }
       }
 
       const tmpWrap = document.createElement('div');

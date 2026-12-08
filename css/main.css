@@ -6537,3 +6537,9 @@ body.is-call-view .floating-compose-fab {
     transform: translateY(0) scale(1);
   }
 }
+
+@media (display-mode: standalone) {
+  #orbitTopLoader {
+    display: none !important;
+  }
+}

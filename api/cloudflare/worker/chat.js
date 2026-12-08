@@ -750,6 +750,7 @@ async function handleSendChatMessage(env, currentUser, body, corsHeaders, ctx) {
     currentUser.id,
     {
       type: 'chat_message',
+      client_id: String((body && body.client_id) || '').slice(0, 80),
       message: { ...message, ...socketMeta, is_mine: true, partner_handle: partner.handle },
       milestone_message: streakResult.milestoneMessage
         ? { ...streakResult.milestoneMessage, ...socketMeta, is_mine: true, partner_handle: partner.handle }
