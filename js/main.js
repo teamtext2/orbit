@@ -785,7 +785,7 @@
         handle: latest.actor_handle,
         text: latest.message || '',
         onClick: () => {
-          if (latest.post_id) navigate('post', { postId: latest.post_id });
+          if (latest.post_id) navigate('post', { postId: latest.post_id, commentId: latest.comment_id || '' });
           else if (latest.actor_handle) navigate('profile', { profileHandle: latest.actor_handle });
         },
       });
@@ -1094,7 +1094,7 @@
               handle: latest.actor_handle,
               text: latest.message || '',
               onClick: () => {
-                if (latest.post_id) navigate('post', { postId: latest.post_id });
+                if (latest.post_id) navigate('post', { postId: latest.post_id, commentId: latest.comment_id || '' });
                 else if (latest.actor_handle) navigate('profile', { profileHandle: latest.actor_handle });
               },
             });
@@ -1698,6 +1698,8 @@
     state.view = view;
     if (opts.profileHandle !== undefined) state.profileHandle = opts.profileHandle;
     if (opts.postId !== undefined) state.activePostId = opts.postId;
+    if (opts.commentId !== undefined) state.targetCommentId = opts.commentId || null;
+    else if (view !== 'post') state.targetCommentId = null;
     if (opts.followTab !== undefined) state.followTab = opts.followTab;
     if (opts.followTargetHandle !== undefined) state.followTargetHandle = opts.followTargetHandle;
     if (opts.chatHandle !== undefined) state.chatActiveHandle = opts.chatHandle;
@@ -1707,7 +1709,11 @@
     // Update URL hash without reload (skip pushState when triggered by popstate/hashchange)
     let hash = `#${view}`;
     if (view === 'profile' && state.profileHandle) hash = `#profile/${state.profileHandle}`;
-    if (view === 'post' && state.activePostId) hash = `#post/${state.activePostId}`;
+    if (view === 'post' && state.activePostId) {
+      hash = state.targetCommentId
+        ? `#post/${state.activePostId}?comment=${encodeURIComponent(state.targetCommentId)}`
+        : `#post/${state.activePostId}`;
+    }
     if (view === 'chat' && state.chatActiveHandle) hash = `#chat/${state.chatActiveHandle}`;
     if (view === 'call' && state.callRoomId) hash = `#call/${state.callRoomId}`;
     if (view === 'notifications') {
@@ -2086,7 +2092,8 @@
       }
       const queryPost = (params.get('p') || params.get('post') || '').trim();
       if (queryPost) {
-        return navigate('post', { postId: queryPost, fromHistory });
+        const queryComment = (params.get('comment') || params.get('c') || '').trim();
+        return navigate('post', { postId: queryPost, commentId: queryComment || null, fromHistory });
       }
     }
     if (!hash || hash === 'feed') return navigate('feed', { fromHistory });
@@ -2118,7 +2125,12 @@
       return navigate('profile', { profileHandle: state.user ? state.user.handle : null, fromHistory });
     }
     if (hash.startsWith('post/')) {
-      return navigate('post', { postId: hash.slice('post/'.length), fromHistory });
+      const rawPostPart = hash.slice('post/'.length);
+      const qIdx = rawPostPart.indexOf('?');
+      const postId = qIdx !== -1 ? rawPostPart.slice(0, qIdx) : rawPostPart;
+      const cParams = qIdx !== -1 ? new URLSearchParams(rawPostPart.slice(qIdx + 1)) : null;
+      const commentId = cParams ? (cParams.get('comment') || cParams.get('c') || '').trim() : '';
+      return navigate('post', { postId, commentId: commentId || null, fromHistory });
     }
     if (hash.startsWith('call/')) {
       const rid = hash.slice('call/'.length).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
@@ -2975,7 +2987,7 @@
                     n.type === 'message'
                       ? `data-open-chat="${escapeHtml(n.actor_handle)}"`
                       : n.post_id
-                      ? `data-open-post="${escapeHtml(n.post_id)}"`
+                      ? `data-open-post="${escapeHtml(n.post_id)}"${n.comment_id ? ` data-open-comment="${escapeHtml(n.comment_id)}"` : ''}`
                       : `data-open-profile="${escapeHtml(n.actor_handle)}"`
                   }>
             ${renderAvatar({ name: n.actor_name, handle: n.actor_handle, avatar_url: n.actor_avatar || '' }, 'avatar-md')}
@@ -6540,7 +6552,7 @@
               : ''
           }
           <div class="comment-actions-row">
-            <span class="comment-time-label">${formatRelativeTime(c.created_at)}</span>
+            <a class="comment-time-link" href="#post/${escapeHtml(post.id)}?comment=${escapeHtml(c.id)}" data-comment-permalink="${escapeHtml(c.id)}" title="Sao chép liên kết bình luận">${formatRelativeTime(c.created_at)}</a>
             <button type="button" class="comment-like-btn ${c.liked_by_me ? 'is-liked' : ''}" data-like-comment="${escapeHtml(c.id)}" aria-label="Like comment">
               ${c.liked_by_me ? ICONS.heartFilled : ICONS.heart}
               <span>${c.likes_count || ''}</span>
@@ -6609,6 +6621,44 @@
         }
       </div>
     `;
+
+    el.querySelectorAll('[data-comment-permalink]').forEach((linkEl) => {
+      linkEl.addEventListener('click', async (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const cid = linkEl.getAttribute('data-comment-permalink');
+        if (!cid) return;
+        const nextHash = `#post/${post.id}?comment=${encodeURIComponent(cid)}`;
+        const fullUrl = `${window.location.origin}/${nextHash}`;
+        if (window.location.hash !== nextHash) {
+          history.replaceState({ view: 'post', hash: nextHash }, '', nextHash);
+        }
+        const row = el.querySelector(`.comment-item[data-comment-id="${CSS.escape(cid)}"]`);
+        if (row) {
+          row.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          row.classList.add('is-highlighted');
+          setTimeout(() => row.classList.remove('is-highlighted'), 1600);
+        }
+        try {
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            await navigator.clipboard.writeText(fullUrl);
+            showToast('Đã sao chép liên kết bình luận!');
+          }
+        } catch {}
+      });
+    });
+
+    if (state.targetCommentId) {
+      const targetRow = el.querySelector(`.comment-item[data-comment-id="${CSS.escape(state.targetCommentId)}"]`);
+      if (targetRow) {
+        state.targetCommentId = null;
+        requestAnimationFrame(() => {
+          targetRow.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          targetRow.classList.add('is-highlighted');
+          setTimeout(() => targetRow.classList.remove('is-highlighted'), 2000);
+        });
+      }
+    }
 
     const cancelReplyBtn = document.getElementById('cancelReplyBtn');
     if (cancelReplyBtn) {
@@ -10035,7 +10085,10 @@
 
       const openPostEl = e.target.closest('[data-open-post]');
       if (openPostEl) {
-        navigate('post', { postId: openPostEl.getAttribute('data-open-post') });
+        navigate('post', {
+          postId: openPostEl.getAttribute('data-open-post'),
+          commentId: openPostEl.getAttribute('data-open-comment') || null,
+        });
         return;
       }
 

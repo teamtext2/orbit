@@ -45,7 +45,7 @@ import {
 } from './recommend.js';
 
 let schemaReadyPromise = null;
-const SCHEMA_VERSION = '20261208-comment-reply-quote-v24';
+const SCHEMA_VERSION = '20261208-comment-permalink-v25';
 
 async function ensureSchema(env) {
   if (!env.DB) return;
@@ -179,6 +179,7 @@ async function ensureSchema(env) {
           actor_id INTEGER NOT NULL,
           type TEXT NOT NULL,
           post_id TEXT DEFAULT '',
+          comment_id TEXT NOT NULL DEFAULT '',
           message TEXT NOT NULL,
           is_read INTEGER NOT NULL DEFAULT 0,
           created_at INTEGER NOT NULL,
@@ -420,6 +421,9 @@ async function ensureSchema(env) {
       ).run().catch(() => null);
       await env.DB.prepare(
         `ALTER TABLE comments ADD COLUMN reply_to_media TEXT NOT NULL DEFAULT ''`
+      ).run().catch(() => null);
+      await env.DB.prepare(
+        `ALTER TABLE notifications ADD COLUMN comment_id TEXT NOT NULL DEFAULT ''`
       ).run().catch(() => null);
 
       await env.DB.prepare(
@@ -2417,8 +2421,8 @@ async function handleAddComment(env, currentUser, postId, body, corsHeaders, ctx
     const replyNotifId = crypto.randomUUID();
     batch.push(
       env.DB.prepare(
-        `INSERT INTO notifications (id, user_id, actor_id, type, post_id, message, created_at) VALUES (?, ?, ?, 'reply', ?, ?, ?)`
-      ).bind(replyNotifId, parentAuthorId, currentUser.id, postId, 'replied to your comment.', now)
+        `INSERT INTO notifications (id, user_id, actor_id, type, post_id, comment_id, message, created_at) VALUES (?, ?, ?, 'reply', ?, ?, ?, ?)`
+      ).bind(replyNotifId, parentAuthorId, currentUser.id, postId, id, 'replied to your comment.', now)
     );
     wsNotifs.push({
       targetUserId: parentAuthorId,
@@ -2426,6 +2430,7 @@ async function handleAddComment(env, currentUser, postId, body, corsHeaders, ctx
         id: replyNotifId,
         type: 'reply',
         post_id: postId,
+        comment_id: id,
         message: 'replied to your comment.',
         actor_handle: currentUser.handle,
         actor_name: currentUser.name,
@@ -2438,9 +2443,9 @@ async function handleAddComment(env, currentUser, postId, body, corsHeaders, ctx
       userIds: [parentAuthorId],
       payload: {
         title: `${currentUser.name} replied to your comment`,
-        body: content.slice(0, 120),
+        body: content ? content.slice(0, 120) : 'Đã gửi một hình ảnh',
         icon: currentUser.avatar_url || '',
-        url: `/#post/${postId}`,
+        url: `/#post/${postId}?comment=${encodeURIComponent(id)}`,
         tag: `reply-${postId}`,
       },
     });
@@ -2450,8 +2455,8 @@ async function handleAddComment(env, currentUser, postId, body, corsHeaders, ctx
     const commentNotifId = crypto.randomUUID();
     batch.push(
       env.DB.prepare(
-        `INSERT INTO notifications (id, user_id, actor_id, type, post_id, message, created_at) VALUES (?, ?, ?, 'comment', ?, ?, ?)`
-      ).bind(commentNotifId, post.user_id, currentUser.id, postId, 'commented on your post.', now)
+        `INSERT INTO notifications (id, user_id, actor_id, type, post_id, comment_id, message, created_at) VALUES (?, ?, ?, 'comment', ?, ?, ?, ?)`
+      ).bind(commentNotifId, post.user_id, currentUser.id, postId, id, 'commented on your post.', now)
     );
     wsNotifs.push({
       targetUserId: post.user_id,
@@ -2459,6 +2464,7 @@ async function handleAddComment(env, currentUser, postId, body, corsHeaders, ctx
         id: commentNotifId,
         type: 'comment',
         post_id: postId,
+        comment_id: id,
         message: 'commented on your post.',
         actor_handle: currentUser.handle,
         actor_name: currentUser.name,
@@ -2471,9 +2477,9 @@ async function handleAddComment(env, currentUser, postId, body, corsHeaders, ctx
       userIds: [post.user_id],
       payload: {
         title: `${currentUser.name} commented on your post`,
-        body: content.slice(0, 120),
+        body: content ? content.slice(0, 120) : 'Đã gửi một hình ảnh',
         icon: currentUser.avatar_url || '',
-        url: `/#post/${postId}`,
+        url: `/#post/${postId}?comment=${encodeURIComponent(id)}`,
         tag: `comment-${postId}`,
       },
     });

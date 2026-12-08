@@ -2142,9 +2142,16 @@ video {
   margin: 0;
 }
 
-.comment-time-label {
+.comment-time-label,
+.comment-time-link {
   font-size: 12px;
   color: var(--text-soft, #65676b);
+  text-decoration: none;
+}
+
+.comment-time-link:hover {
+  text-decoration: underline;
+  color: var(--accent, #FC8424);
 }
 
 /* Notifications */
