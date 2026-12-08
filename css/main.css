@@ -5111,6 +5111,77 @@ video {
   display: inline-flex;
   flex-direction: column;
   max-width: 100%;
+  transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+}
+
+.chat-bubble-wrap.is-pressing {
+  transform: scale(0.95);
+}
+
+.chat-bubble-wrap.is-popping {
+  animation: chatBubblePop 0.32s cubic-bezier(0.22, 1.35, 0.36, 1);
+}
+
+@keyframes chatBubblePop {
+  0% { transform: scale(0.94); }
+  55% { transform: scale(1.035); }
+  100% { transform: scale(1); }
+}
+
+.chat-msg-row.is-entering {
+  animation: chatMsgEnterTelegram 0.28s cubic-bezier(0.22, 1.14, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+.chat-msg-row.is-mine.is-entering {
+  transform-origin: bottom right;
+}
+
+.chat-msg-row.is-theirs.is-entering {
+  transform-origin: bottom left;
+}
+
+@keyframes chatMsgEnterTelegram {
+  0% {
+    opacity: 0;
+    transform: translateY(16px) scale(0.96);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.chat-heart-burst {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  font-size: 32px;
+  line-height: 1;
+  pointer-events: none;
+  z-index: 12;
+  filter: drop-shadow(0 4px 12px rgba(224, 36, 94, 0.38));
+  animation: chatHeartBurstFloat 0.62s cubic-bezier(0.22, 1.28, 0.36, 1) forwards;
+}
+
+@keyframes chatHeartBurstFloat {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -40%) scale(0.25) rotate(-10deg);
+  }
+  28% {
+    opacity: 1;
+    transform: translate(-50%, -65%) scale(1.38) rotate(6deg);
+  }
+  58% {
+    opacity: 1;
+    transform: translate(-50%, -92%) scale(1.06) rotate(-3deg);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -132%) scale(0.85) rotate(0deg);
+  }
 }
 
 .chat-bubble-wrap:has(.chat-heart-pill) {
@@ -5266,6 +5337,18 @@ video {
   line-height: 1.2;
   color: var(--text);
   z-index: 2;
+  animation: chatHeartPillPop 0.26s cubic-bezier(0.22, 1.32, 0.36, 1) both;
+}
+
+@keyframes chatHeartPillPop {
+  0% {
+    opacity: 0;
+    transform: scale(0.55);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
 }
 
 .chat-msg-row.is-mine .chat-heart-pill {
@@ -6115,4 +6198,143 @@ body.is-call-view .floating-compose-fab {
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
+}
+
+/* --- iOS-Style Save Media Processing Popup --- */
+.ios-save-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 980;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(15, 20, 25, 0.34);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  animation: iosSaveFadeIn 0.18s ease-out both;
+}
+
+.ios-save-modal-backdrop.is-closing {
+  opacity: 0;
+  transition: opacity 0.16s ease;
+}
+
+.ios-save-modal-card {
+  width: 100%;
+  max-width: 310px;
+  padding: 22px 20px 18px;
+  border-radius: 26px;
+  background: rgba(255, 255, 255, 0.94);
+  backdrop-filter: blur(28px) saturate(180%);
+  -webkit-backdrop-filter: blur(28px) saturate(180%);
+  border: 1px solid rgba(255, 255, 255, 0.85);
+  box-shadow: 0 22px 54px rgba(15, 20, 25, 0.24), 0 4px 12px rgba(15, 20, 25, 0.08);
+  text-align: center;
+  animation: iosSaveSpring 0.22s cubic-bezier(0.22, 1.2, 0.36, 1) both;
+}
+
+@keyframes iosSaveFadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes iosSaveSpring {
+  from { opacity: 0; transform: scale(0.88) translateY(8px); }
+  to { opacity: 1; transform: scale(1) translateY(0); }
+}
+
+.ios-save-modal-icon {
+  width: 48px;
+  height: 48px;
+  margin: 0 auto 12px;
+  border-radius: 16px;
+  background: rgba(252, 132, 36, 0.12);
+  display: grid;
+  place-items: center;
+}
+
+.ios-save-spinner {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 2.5px solid rgba(252, 132, 36, 0.25);
+  border-top-color: var(--accent, #FC8424);
+  animation: iosSaveSpin 0.75s linear infinite;
+}
+
+@keyframes iosSaveSpin {
+  to { transform: rotate(360deg); }
+}
+
+.ios-save-badge {
+  width: 48px;
+  height: 48px;
+  border-radius: 16px;
+  display: grid;
+  place-items: center;
+  font-size: 22px;
+  font-weight: 800;
+}
+
+.ios-save-badge.is-done {
+  background: rgba(22, 163, 74, 0.14);
+  color: #16a34a;
+}
+
+.ios-save-badge.is-ready {
+  background: rgba(252, 132, 36, 0.16);
+  color: var(--accent, #FC8424);
+}
+
+.ios-save-badge.is-error {
+  background: rgba(217, 48, 37, 0.14);
+  color: #d93025;
+}
+
+.ios-save-modal-title {
+  margin: 0 0 6px;
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--text, #0f1419);
+  letter-spacing: -0.01em;
+}
+
+.ios-save-modal-sub {
+  margin: 0 0 16px;
+  font-size: 13.5px;
+  line-height: 1.4;
+  color: var(--text-muted, #536471);
+}
+
+.ios-save-modal-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ios-save-btn {
+  width: 100%;
+  padding: 11px 16px;
+  border-radius: 14px;
+  font-size: 14.5px;
+  font-weight: 700;
+  cursor: pointer;
+  border: none;
+  transition: transform 0.12s ease, opacity 0.12s ease;
+}
+
+.ios-save-btn:active {
+  transform: scale(0.97);
+}
+
+.ios-save-btn.is-primary {
+  background: var(--accent, #FC8424);
+  color: #fff;
+  box-shadow: 0 6px 18px rgba(252, 132, 36, 0.28);
+}
+
+.ios-save-btn.is-secondary {
+  background: rgba(15, 20, 25, 0.06);
+  color: var(--text, #0f1419);
 }

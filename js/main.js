@@ -771,7 +771,7 @@
           loadChatThreads();
         } else if (appendedToActive) {
           renderChatView();
-          scrollChatToBottom(false);
+          scrollChatToBottom(false, true);
           if (state.chatActiveHandle && !document.hidden) {
             apiFetch(`/api/chat/messages/${encodeURIComponent(state.chatActiveHandle)}?limit=1`, { silent: true }).catch(() => null);
           }
@@ -4253,6 +4253,7 @@
     }
 
     const lastMineIdx = state.chatMessages.map((x) => x.is_mine).lastIndexOf(true);
+    let appendedNew = false;
     for (let idx = 0; idx < state.chatMessages.length; idx += 1) {
       const m = state.chatMessages[idx];
       const mid = String(m.id);
@@ -4285,11 +4286,15 @@
         if (anchorNode) {
           existingList.insertBefore(newNode, anchorNode);
         } else {
+          appendedNew = true;
+          newNode.classList.add('is-entering');
+          newNode.addEventListener('animationend', () => newNode.classList.remove('is-entering'), { once: true });
           existingList.appendChild(newNode);
         }
         existingNodesMap.set(mid, newNode);
       }
     }
+    return appendedNew;
   }
 
   function bindChatMessagesEvents(chatListEl) {
@@ -4388,12 +4393,48 @@
       const bubbleEl = row.querySelector('.chat-bubble');
       const dblWrap = row.querySelector('[data-chat-dbl-like]');
 
+      const triggerPopBounce = () => {
+        if (!dblWrap) return;
+        dblWrap.classList.remove('is-pressing', 'is-popping');
+        void dblWrap.offsetWidth;
+        dblWrap.classList.add('is-popping');
+        dblWrap.addEventListener('animationend', () => dblWrap.classList.remove('is-popping'), { once: true });
+      };
+
+      const spawnHeartBurst = () => {
+        if (!dblWrap) return;
+        const burst = document.createElement('span');
+        burst.className = 'chat-heart-burst';
+        burst.setAttribute('aria-hidden', 'true');
+        burst.textContent = '❤️';
+        dblWrap.appendChild(burst);
+        setTimeout(() => burst.remove(), 660);
+      };
+
       const triggerHeartLike = () => {
         clearTimeout(clickTimer);
         clickTimer = null;
         closeChatMessageMenu();
+        triggerPopBounce();
+        spawnHeartBurst();
         toggleChatMessageLike(mid, '❤️');
       };
+
+      const openMenuWithBounce = (x, y) => {
+        triggerPopBounce();
+        openChatMessageMenu(msg, { x, y });
+      };
+
+      if (dblWrap) {
+        const clearPress = () => dblWrap.classList.remove('is-pressing');
+        dblWrap.addEventListener('pointerdown', (e) => {
+          if (e.target.closest('a, button, [data-chat-like]')) return;
+          dblWrap.classList.add('is-pressing');
+        }, { passive: true });
+        dblWrap.addEventListener('pointerup', clearPress, { passive: true });
+        dblWrap.addEventListener('pointercancel', clearPress, { passive: true });
+        dblWrap.addEventListener('pointerleave', clearPress, { passive: true });
+      }
 
       if (bubbleEl) {
         bubbleEl.addEventListener('click', (e) => {
@@ -4409,7 +4450,7 @@
           const cy = e.clientY;
           clickTimer = setTimeout(() => {
             clickTimer = null;
-            openChatMessageMenu(msg, { x: cx, y: cy });
+            openMenuWithBounce(cx, cy);
           }, 230);
         });
       }
@@ -4430,12 +4471,15 @@
         currentDx = 0;
         moved = false;
         swiping = false;
+        if (dblWrap && !e.target.closest('a, button, [data-chat-like]')) {
+          dblWrap.classList.add('is-pressing');
+        }
         pressTimer = setTimeout(() => {
           pressTimer = null;
           clearTimeout(clickTimer);
           clickTimer = null;
           try { window.getSelection()?.removeAllRanges?.(); } catch {}
-          openChatMessageMenu(msg, { x: startX, y: startY });
+          openMenuWithBounce(startX, startY);
         }, 430);
       }, { passive: true });
 
@@ -4447,6 +4491,7 @@
           moved = true;
           clearTimeout(pressTimer);
           pressTimer = null;
+          dblWrap?.classList.remove('is-pressing');
         }
         if (msg.is_mine) {
           if (dx < -12 && Math.abs(dx) > Math.abs(dy) * 1.2) {
@@ -4541,7 +4586,7 @@
         const prevTop = existingList.scrollTop;
         const prevHeight = existingList.scrollHeight;
         const wasNearBottom = prevHeight - prevTop - existingList.clientHeight < 140;
-        syncChatMessagesDom(existingList, p);
+        const appendedNew = syncChatMessagesDom(existingList, p);
         updateChatPinnedBar();
         const headerUser = el.querySelector('.chat-room-header-user');
         const st = state.chatActiveStreak;
@@ -4567,7 +4612,11 @@
           });
         }
         if (wasNearBottom) {
-          existingList.scrollTop = existingList.scrollHeight;
+          if (appendedNew && typeof existingList.scrollTo === 'function') {
+            existingList.scrollTo({ top: existingList.scrollHeight, behavior: 'smooth' });
+          } else {
+            existingList.scrollTop = existingList.scrollHeight;
+          }
         } else {
           existingList.scrollTop = prevTop;
         }
@@ -8264,12 +8313,56 @@
     };
   }
 
-  async function fetchImageAsFile(url, filenameBase = 'orbit-photo') {
-    const res = await fetch(url);
-    const blob = await res.blob();
-    const ext = blob.type.includes('png') ? 'png' : blob.type.includes('webp') ? 'webp' : 'jpg';
+  function isIOSDevice() {
+    if (typeof navigator === 'undefined') return false;
+    return (
+      /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+      (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
+    );
+  }
+
+  function inferImageMimeFromUrl(url) {
+    const clean = String(url || '').split('?')[0].toLowerCase();
+    if (clean.endsWith('.png')) return 'image/png';
+    if (clean.endsWith('.webp')) return 'image/webp';
+    if (clean.endsWith('.gif')) return 'image/gif';
+    if (clean.endsWith('.heic')) return 'image/heic';
+    return 'image/jpeg';
+  }
+
+  async function fetchImageAsFile(url, filenameBase = 'orbit-photo', signal = undefined) {
+    const safeUrl = String(url || '').trim();
+    if (!safeUrl) throw new Error('Empty URL');
+    let sameOrigin = false;
+    try {
+      const parsed = new URL(safeUrl, window.location.origin);
+      sameOrigin = parsed.origin === window.location.origin;
+    } catch {
+      sameOrigin = safeUrl.startsWith('/');
+    }
+    const res = await fetch(safeUrl, {
+      mode: safeUrl.startsWith('data:') || safeUrl.startsWith('blob:') ? 'same-origin' : 'cors',
+      credentials: sameOrigin ? 'same-origin' : 'omit',
+      signal,
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const rawBlob = await res.blob();
+    if (!rawBlob || rawBlob.size === 0) throw new Error('Empty image');
+    const mimeType =
+      rawBlob.type && rawBlob.type.startsWith('image/') && !rawBlob.type.includes('svg')
+        ? rawBlob.type
+        : inferImageMimeFromUrl(safeUrl);
+    const ext = mimeType.includes('png')
+      ? 'png'
+      : mimeType.includes('webp')
+      ? 'webp'
+      : mimeType.includes('gif')
+      ? 'gif'
+      : 'jpg';
     const fileName = `${filenameBase}.${ext}`;
-    return { blob, fileName, file: new File([blob], fileName, { type: blob.type || 'image/jpeg' }) };
+    const normalizedBlob = rawBlob.type === mimeType ? rawBlob : new Blob([rawBlob], { type: mimeType });
+    const file = new File([normalizedBlob], fileName, { type: mimeType });
+    return { blob: normalizedBlob, fileName, file };
   }
 
   function triggerBlobDownload(blob, fileName) {
@@ -8277,36 +8370,198 @@
     const a = document.createElement('a');
     a.href = url;
     a.download = fileName;
+    a.rel = 'noopener';
     document.body.appendChild(a);
     a.click();
     a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 4000);
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+  }
+
+  function openSaveMediaPopup() {
+    document.getElementById('orbitSaveMediaModal')?.remove();
+    const backdrop = document.createElement('div');
+    backdrop.id = 'orbitSaveMediaModal';
+    backdrop.className = 'ios-save-modal-backdrop';
+    backdrop.innerHTML = `
+      <div class="ios-save-modal-card" role="dialog" aria-modal="true" aria-label="Lưu hình ảnh">
+        <div class="ios-save-modal-icon" id="iosSaveModalIcon">
+          <span class="ios-save-spinner" aria-hidden="true"></span>
+        </div>
+        <h3 class="ios-save-modal-title" id="iosSaveModalTitle">Đang xử lý ảnh...</h3>
+        <p class="ios-save-modal-sub" id="iosSaveModalSub">Vui lòng chờ trong giây lát</p>
+        <div class="ios-save-modal-actions" id="iosSaveModalActions">
+          <button type="button" class="ios-save-btn is-secondary" id="iosSaveCancelBtn">Hủy</button>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(backdrop);
+
+    return {
+      backdrop,
+      iconEl: document.getElementById('iosSaveModalIcon'),
+      titleEl: document.getElementById('iosSaveModalTitle'),
+      subEl: document.getElementById('iosSaveModalSub'),
+      actionsEl: document.getElementById('iosSaveModalActions'),
+      cancelBtn: document.getElementById('iosSaveCancelBtn'),
+      close() {
+        backdrop.classList.add('is-closing');
+        setTimeout(() => backdrop.remove(), 180);
+      },
+    };
   }
 
   async function saveOrbitImagesToDevice(urlList, baseName = 'orbit-photo') {
     const list = (Array.isArray(urlList) ? urlList : [urlList]).filter(Boolean);
     if (!list.length) return;
-    showToast(list.length > 1 ? `Đang chuẩn bị ${list.length} ảnh...` : 'Đang lưu ảnh...');
+
+    const controller = new AbortController();
+    let cancelled = false;
+    const popup = openSaveMediaPopup();
+    const handleCancel = () => {
+      cancelled = true;
+      controller.abort();
+      popup.close();
+    };
+    popup.cancelBtn?.addEventListener('click', handleCancel);
+    popup.backdrop.addEventListener('click', (e) => {
+      if (e.target === popup.backdrop && !popup.actionsEl?.querySelector('#iosSaveTriggerBtn')) {
+        handleCancel();
+      }
+    });
+
+    const isIOS = isIOSDevice();
+    popup.subEl.textContent =
+      list.length > 1 ? `Đang chuẩn bị 0/${list.length} ảnh...` : 'Đang tải dữ liệu hình ảnh...';
+
     try {
-      const items = await Promise.all(
-        list.map((u, idx) => fetchImageAsFile(u, list.length > 1 ? `${baseName}-${idx + 1}` : baseName))
+      let doneCount = 0;
+      const settled = await Promise.allSettled(
+        list.map(async (u, idx) => {
+          const item = await fetchImageAsFile(
+            u,
+            list.length > 1 ? `${baseName}-${idx + 1}` : baseName,
+            controller.signal
+          );
+          doneCount += 1;
+          if (!cancelled && popup.subEl) {
+            popup.subEl.textContent =
+              list.length > 1 ? `Đã chuẩn bị ${doneCount}/${list.length} ảnh` : 'Đã chuẩn bị xong ảnh';
+          }
+          return item;
+        })
       );
-      const files = items.map((i) => i.file);
-      // On iOS Safari / PWA, navigator.share({ files }) opens the native Share Sheet with "Save Image / Save X Images" to Photos
-      if (typeof navigator !== 'undefined' && navigator.share && navigator.canShare && navigator.canShare({ files })) {
-        await navigator.share({ files });
+
+      if (cancelled) return;
+
+      const items = settled.filter((r) => r.status === 'fulfilled' && r.value).map((r) => r.value);
+      if (!items.length) {
+        if (popup.iconEl) {
+          popup.iconEl.innerHTML = `<span class="ios-save-badge is-error">!</span>`;
+        }
+        if (popup.titleEl) popup.titleEl.textContent = 'Không thể tải ảnh';
+        if (popup.subEl) popup.subEl.textContent = 'Ảnh này bị chặn truy cập hoặc liên kết không hợp lệ.';
+        if (popup.actionsEl) {
+          popup.actionsEl.innerHTML = `
+            <button type="button" class="ios-save-btn is-primary" id="iosSaveOpenTabBtn">Mở ảnh gốc</button>
+            <button type="button" class="ios-save-btn is-secondary" id="iosSaveCloseBtn">Đóng</button>
+          `;
+          document.getElementById('iosSaveOpenTabBtn')?.addEventListener('click', () => {
+            window.open(list[0], '_blank', 'noopener,noreferrer');
+            popup.close();
+          });
+          document.getElementById('iosSaveCloseBtn')?.addEventListener('click', () => popup.close());
+        }
         return;
       }
+
+      const files = items.map((i) => i.file);
+      const canNativeShare =
+        typeof navigator !== 'undefined' &&
+        typeof navigator.share === 'function' &&
+        (!navigator.canShare || navigator.canShare({ files }));
+
+      if (isIOS) {
+        if (canNativeShare) {
+          try {
+            await navigator.share({ files });
+            popup.close();
+            showToast(items.length > 1 ? `Đã lưu ${items.length} ảnh!` : 'Đã lưu ảnh!');
+            return;
+          } catch (shareErr) {
+            if (shareErr && shareErr.name === 'AbortError') {
+              popup.close();
+              return;
+            }
+            // iOS user activation expired after async fetch: show 1-tap iOS action button
+          }
+
+          if (popup.iconEl) {
+            popup.iconEl.innerHTML = `<span class="ios-save-badge is-ready">↓</span>`;
+          }
+          if (popup.titleEl) popup.titleEl.textContent = 'Thêm vào Thư viện';
+          if (popup.subEl) {
+            popup.subEl.textContent =
+              items.length > 1
+                ? `Đã sẵn sàng ${items.length} ảnh. Chạm bên dưới để lưu vào Ảnh (Photos).`
+                : 'Ảnh đã sẵn sàng. Chạm bên dưới để lưu vào Ảnh (Photos).';
+          }
+          if (popup.actionsEl) {
+            popup.actionsEl.innerHTML = `
+              <button type="button" class="ios-save-btn is-primary" id="iosSaveTriggerBtn">Thêm vào Thư viện (${items.length})</button>
+              <button type="button" class="ios-save-btn is-secondary" id="iosSaveCloseBtn">Đóng</button>
+            `;
+            document.getElementById('iosSaveTriggerBtn')?.addEventListener('click', async () => {
+              try {
+                await navigator.share({ files });
+                popup.close();
+                showToast(items.length > 1 ? `Đã lưu ${items.length} ảnh!` : 'Đã lưu ảnh!');
+              } catch (err2) {
+                if (err2 && err2.name === 'AbortError') {
+                  popup.close();
+                  return;
+                }
+                triggerBlobDownload(items[0].blob, items[0].fileName);
+                popup.close();
+              }
+            });
+            document.getElementById('iosSaveCloseBtn')?.addEventListener('click', () => popup.close());
+          }
+          return;
+        }
+      }
+
+      // Android & Desktop: direct file download
       for (let i = 0; i < items.length; i += 1) {
         triggerBlobDownload(items[i].blob, items[i].fileName);
         if (i < items.length - 1) {
-          await new Promise((r) => setTimeout(r, 260));
+          await new Promise((r) => setTimeout(r, 240));
         }
       }
-      showToast(list.length > 1 ? `Đã tải ${list.length} ảnh!` : 'Đã lưu ảnh!');
+      if (popup.iconEl) {
+        popup.iconEl.innerHTML = `<span class="ios-save-badge is-done">✓</span>`;
+      }
+      if (popup.titleEl) {
+        popup.titleEl.textContent = items.length > 1 ? `Đã tải ${items.length} ảnh!` : 'Đã tải ảnh xuống!';
+      }
+      if (popup.subEl) popup.subEl.textContent = 'Kiểm tra trong thư mục Tải xuống trên thiết bị của bạn.';
+      if (popup.actionsEl) {
+        popup.actionsEl.innerHTML = `<button type="button" class="ios-save-btn is-secondary" id="iosSaveCloseBtn">Đóng</button>`;
+        document.getElementById('iosSaveCloseBtn')?.addEventListener('click', () => popup.close());
+      }
+      setTimeout(() => {
+        if (document.body.contains(popup.backdrop)) popup.close();
+      }, 1250);
     } catch (err) {
-      if (err && err.name === 'AbortError') return;
-      showToast('Không thể lưu ảnh.');
+      if (cancelled || (err && err.name === 'AbortError')) return;
+      if (popup.iconEl) {
+        popup.iconEl.innerHTML = `<span class="ios-save-badge is-error">!</span>`;
+      }
+      if (popup.titleEl) popup.titleEl.textContent = 'Không thể lưu ảnh';
+      if (popup.subEl) popup.subEl.textContent = 'Đã xảy ra lỗi khi tải hình ảnh.';
+      if (popup.actionsEl) {
+        popup.actionsEl.innerHTML = `<button type="button" class="ios-save-btn is-secondary" id="iosSaveCloseBtn">Đóng</button>`;
+        document.getElementById('iosSaveCloseBtn')?.addEventListener('click', () => popup.close());
+      }
     }
   }
 
