@@ -180,27 +180,3 @@ CREATE TABLE IF NOT EXISTS call_signals (
 );
 
 CREATE INDEX IF NOT EXISTS idx_call_signals_room ON call_signals(room_id, created_at ASC);
-
--- 11. Scheduled Posts (per-user country & timezone scheduling)
-CREATE TABLE IF NOT EXISTS scheduled_posts (
-  id TEXT PRIMARY KEY,
-  user_id INTEGER NOT NULL,
-  content TEXT NOT NULL DEFAULT '',
-  media_url TEXT DEFAULT '',
-  media_type TEXT DEFAULT '',
-  visibility TEXT NOT NULL DEFAULT 'public',
-  is_nsfw INTEGER NOT NULL DEFAULT 0,
-  quote_post_id TEXT DEFAULT '',
-  scheduled_at INTEGER NOT NULL,
-  timezone TEXT NOT NULL DEFAULT 'Asia/Ho_Chi_Minh',
-  country_code TEXT NOT NULL DEFAULT 'VN',
-  status TEXT NOT NULL DEFAULT 'scheduled', -- 'scheduled' | 'publishing' | 'published' | 'failed'
-  published_post_id TEXT DEFAULT '',
-  error_message TEXT DEFAULT '',
-  created_at INTEGER NOT NULL,
-  updated_at INTEGER NOT NULL,
-  FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
-);
-
-CREATE INDEX IF NOT EXISTS idx_scheduled_posts_due ON scheduled_posts(status, scheduled_at ASC);
-CREATE INDEX IF NOT EXISTS idx_scheduled_posts_user ON scheduled_posts(user_id, status, scheduled_at ASC);

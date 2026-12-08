@@ -124,11 +124,9 @@ export async function mergeOrbitProfile(env, user) {
     ...user,
     avatar_url: user.avatar_url || DEFAULT_AVATAR_URL,
     is_verified: Number(user.is_verified || 0),
-    timezone: user.timezone || '',
-    country_code: user.country_code || '',
   };
   const custom = await env.DB.prepare(
-    `SELECT display_name, avatar_url, banner_url, bio, custom_handle, timezone, country_code FROM orbit_user_profiles WHERE user_id = ? LIMIT 1`
+    `SELECT display_name, avatar_url, banner_url, bio, custom_handle FROM orbit_user_profiles WHERE user_id = ? LIMIT 1`
   ).bind(user.id).first();
   if (!custom) return baseUser;
   return {
@@ -138,8 +136,6 @@ export async function mergeOrbitProfile(env, user) {
     avatar_url: custom.avatar_url || user.avatar_url || DEFAULT_AVATAR_URL,
     banner_url: custom.banner_url || user.banner_url,
     bio: custom.bio !== '' ? custom.bio : user.bio,
-    timezone: custom.timezone || '',
-    country_code: custom.country_code || '',
   };
 }
 

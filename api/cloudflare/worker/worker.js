@@ -45,7 +45,7 @@ import {
 } from './recommend.js';
 
 let schemaReadyPromise = null;
-const SCHEMA_VERSION = '20261208-scheduled-posts-v26';
+const SCHEMA_VERSION = '20261208-comment-permalink-v25';
 
 async function ensureSchema(env) {
   if (!env.DB) return;
@@ -360,29 +360,6 @@ async function ensureSchema(env) {
           FOREIGN KEY (min_user_id) REFERENCES users(id) ON DELETE CASCADE,
           FOREIGN KEY (max_user_id) REFERENCES users(id) ON DELETE CASCADE
         )`,
-
-        // Scheduled Posts (per-user country & timezone scheduling)
-        `CREATE TABLE IF NOT EXISTS scheduled_posts (
-          id TEXT PRIMARY KEY,
-          user_id INTEGER NOT NULL,
-          content TEXT NOT NULL DEFAULT '',
-          media_url TEXT DEFAULT '',
-          media_type TEXT DEFAULT '',
-          visibility TEXT NOT NULL DEFAULT 'public',
-          is_nsfw INTEGER NOT NULL DEFAULT 0,
-          quote_post_id TEXT DEFAULT '',
-          scheduled_at INTEGER NOT NULL,
-          timezone TEXT NOT NULL DEFAULT 'Asia/Ho_Chi_Minh',
-          country_code TEXT NOT NULL DEFAULT 'VN',
-          status TEXT NOT NULL DEFAULT 'scheduled',
-          published_post_id TEXT DEFAULT '',
-          error_message TEXT DEFAULT '',
-          created_at INTEGER NOT NULL,
-          updated_at INTEGER NOT NULL,
-          FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
-        )`,
-        `CREATE INDEX IF NOT EXISTS idx_scheduled_posts_due ON scheduled_posts(status, scheduled_at ASC)`,
-        `CREATE INDEX IF NOT EXISTS idx_scheduled_posts_user ON scheduled_posts(user_id, status, scheduled_at ASC)`,
       ];
 
       await env.DB.batch(statements.map((sql) => env.DB.prepare(sql)));
@@ -414,8 +391,6 @@ async function ensureSchema(env) {
         `ALTER TABLE chat_messages ADD COLUMN reply_to_sender TEXT NOT NULL DEFAULT ''`,
         `ALTER TABLE chat_messages ADD COLUMN deleted_at INTEGER DEFAULT 0`,
         `ALTER TABLE orbit_user_profiles ADD COLUMN custom_handle TEXT NOT NULL DEFAULT ''`,
-        `ALTER TABLE orbit_user_profiles ADD COLUMN timezone TEXT NOT NULL DEFAULT ''`,
-        `ALTER TABLE orbit_user_profiles ADD COLUMN country_code TEXT NOT NULL DEFAULT ''`,
         `ALTER TABLE posts ADD COLUMN algo_status INTEGER NOT NULL DEFAULT 0`,
         `ALTER TABLE users ADD COLUMN algo_status INTEGER NOT NULL DEFAULT 0`,
       ];
@@ -579,7 +554,6 @@ export default {
 
       // Feed (10 posts per page by default)
       if (url.pathname === '/api/feed' && request.method === 'GET') {
-        await maybePublishDueScheduledPosts(env, ctx);
         const tab = url.searchParams.get('tab') || 'latest';
         const limit = Math.min(50, Math.max(1, Number(url.searchParams.get('limit') || 10)));
         const offset = Math.max(0, Number(url.searchParams.get('offset') || 0));
@@ -610,35 +584,6 @@ export default {
         if (!currentUser) return json({ error: 'Unauthorized' }, 401, corsHeaders);
         const body = await request.json().catch(() => ({}));
         return await handleCreatePost(env, currentUser, body, corsHeaders, ctx);
-      }
-
-      // Scheduled Posts
-      if (url.pathname === '/api/scheduled-posts' && request.method === 'GET') {
-        if (!currentUser) return json({ error: 'Unauthorized' }, 401, corsHeaders);
-        return await handleListScheduledPosts(env, currentUser, corsHeaders, ctx);
-      }
-
-      if (url.pathname === '/api/scheduled-posts' && request.method === 'POST') {
-        if (!currentUser) return json({ error: 'Unauthorized' }, 401, corsHeaders);
-        const body = await request.json().catch(() => ({}));
-        return await handleCreateScheduledPost(env, currentUser, body, corsHeaders);
-      }
-
-      const scheduledMatch = url.pathname.match(/^\/api\/scheduled-posts\/([^/]+)(?:\/(publish-now))?$/);
-      if (scheduledMatch) {
-        if (!currentUser) return json({ error: 'Unauthorized' }, 401, corsHeaders);
-        const schedId = decodeURIComponent(scheduledMatch[1]);
-        const schedAction = scheduledMatch[2] || '';
-        if (schedAction === 'publish-now' && request.method === 'POST') {
-          return await handlePublishScheduledPostNow(env, currentUser, schedId, corsHeaders, ctx);
-        }
-        if (!schedAction && request.method === 'PATCH') {
-          const body = await request.json().catch(() => ({}));
-          return await handleUpdateScheduledPost(env, currentUser, schedId, body, corsHeaders);
-        }
-        if (!schedAction && request.method === 'DELETE') {
-          return await handleDeleteScheduledPost(env, currentUser, schedId, corsHeaders);
-        }
       }
 
       // Post Detail / Delete / Like / Repost / Hide / Report / Comments
@@ -881,15 +826,6 @@ export default {
       return json({ error: 'Not Found' }, 404, corsHeaders);
     } catch (err) {
       return json({ error: err.message || 'Internal Server Error' }, 500, corsHeaders);
-    }
-  },
-
-  async scheduled(event, env, ctx) {
-    try {
-      await ensureSchema(env);
-      await publishDueScheduledPosts(env, ctx);
-    } catch (err) {
-      console.error('Scheduled cron error:', err);
     }
   },
 };
@@ -1550,18 +1486,7 @@ function isSupportedVideoEmbedUrl(rawUrl) {
   }
 }
 
-function validateIanaTimezone(rawTz) {
-  const tz = String(rawTz || '').trim().slice(0, 80);
-  if (!tz) return '';
-  try {
-    Intl.DateTimeFormat(undefined, { timeZone: tz });
-    return tz;
-  } catch {
-    return '';
-  }
-}
-
-function normalizePostBodyInput(body) {
+async function handleCreatePost(env, currentUser, body, corsHeaders, ctx) {
   const content = String(body.content || '').trim().slice(0, 10000);
   const requestedType = String(body.media_type || '').trim();
   let mediaUrls = [];
@@ -1577,7 +1502,7 @@ function normalizePostBodyInput(body) {
     }
     const safeLinkUrl = isSafePublicHttpUrl(rawMeta && rawMeta.url);
     if (!safeLinkUrl) {
-      return { error: 'Invalid link preview URL.' };
+      return json({ error: 'Invalid link preview URL.' }, 400, corsHeaders);
     }
     let domain = '';
     try {
@@ -1605,7 +1530,7 @@ function normalizePostBodyInput(body) {
     storedMediaUrl = mediaUrls.length > 1 ? JSON.stringify(mediaUrls) : (mediaUrls[0] || '');
     mediaType = String(requestedType || (mediaUrls.length ? 'image' : '')).trim();
     if (mediaType === 'video_embed' && (!mediaUrls[0] || !isSupportedVideoEmbedUrl(mediaUrls[0]))) {
-      return { error: 'Only YouTube, Facebook, TikTok, and X video links are supported.' };
+      return json({ error: 'Only YouTube, Facebook, TikTok, and X video links are supported.' }, 400, corsHeaders);
     }
   }
   const visibility = ['public', 'friends', 'followers', 'private'].includes(body.visibility) ? body.visibility : 'public';
@@ -1613,51 +1538,40 @@ function normalizePostBodyInput(body) {
   const quotePostId = String(body.quote_post_id || '').trim();
 
   if (!content && mediaUrls.length === 0 && !quotePostId) {
-    return { error: 'Post cannot be empty' };
+    return json({ error: 'Post cannot be empty' }, 400, corsHeaders);
   }
 
-  return {
-    content,
-    mediaUrls,
-    storedMediaUrl,
-    mediaType,
-    visibility,
-    isNsfw,
-    quotePostId,
-  };
-}
+  let quotedPostRecord = null;
+  if (quotePostId) {
+    quotedPostRecord = await env.DB.prepare(`SELECT id, user_id FROM posts WHERE id = ? LIMIT 1`).bind(quotePostId).first();
+    if (!quotedPostRecord) {
+      return json({ error: 'Quoted post not found' }, 404, corsHeaders);
+    }
+  }
 
-async function insertAndNotifyPost(env, author, parsed, ctx, now = Date.now()) {
   const id = crypto.randomUUID();
+  const now = Date.now();
+
   const batch = [
     env.DB.prepare(
       `INSERT INTO posts (id, user_id, content, media_url, media_type, visibility, is_nsfw, quote_post_id, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    ).bind(
-      id,
-      author.id,
-      parsed.content,
-      parsed.storedMediaUrl,
-      parsed.mediaType,
-      parsed.visibility,
-      parsed.isNsfw,
-      parsed.quotePostId,
-      now
-    ),
-    env.DB.prepare(`UPDATE users SET posts_count = posts_count + 1 WHERE id = ?`).bind(author.id),
+    ).bind(id, currentUser.id, content, storedMediaUrl, mediaType, visibility, isNsfw, quotePostId, now),
+    env.DB.prepare(`UPDATE users SET posts_count = posts_count + 1 WHERE id = ?`).bind(currentUser.id),
   ];
 
-  if (parsed.quotePostId) {
+  if (quotePostId) {
     batch.push(
-      env.DB.prepare(`UPDATE posts SET reposts_count = reposts_count + 1 WHERE id = ?`).bind(parsed.quotePostId)
+      env.DB.prepare(`UPDATE posts SET reposts_count = reposts_count + 1 WHERE id = ?`).bind(quotePostId)
     );
   }
 
+  // Notify followers who opted into 'all' posts when posting public/followers post
   let followerIds = [];
-  if (parsed.visibility !== 'private') {
+  if (visibility !== 'private') {
     const followersRes = await env.DB.prepare(
       `SELECT follower_id FROM follows WHERE following_id = ? AND follower_id != ? AND COALESCE(notify_mode, 'all') = 'all' LIMIT 500`
-    ).bind(author.id, author.id).all();
+    ).bind(currentUser.id, currentUser.id).all();
     followerIds = (followersRes.results || []).map((r) => r.follower_id);
 
     if (followerIds.length) {
@@ -1668,7 +1582,7 @@ async function insertAndNotifyPost(env, author, parsed, ctx, now = Date.now()) {
            FROM follows
            WHERE following_id = ? AND follower_id != ? AND COALESCE(notify_mode, 'all') = 'all'
            LIMIT 500`
-        ).bind(author.id, id, now, author.id, author.id)
+        ).bind(currentUser.id, id, now, currentUser.id, currentUser.id)
       );
     }
   }
@@ -1676,32 +1590,32 @@ async function insertAndNotifyPost(env, author, parsed, ctx, now = Date.now()) {
   await env.DB.batch(batch);
 
   if (followerIds.length && ctx && typeof ctx.waitUntil === 'function') {
-    const preview = parsed.content ? parsed.content.slice(0, 120) : 'Shared new media on Orbit.';
+    const preview = content ? content.slice(0, 120) : 'Shared new media on Orbit.';
     ctx.waitUntil(
       sendPushToUsers(env, followerIds, {
-        title: `${author.name} posted on Orbit`,
+        title: `${currentUser.name} posted on Orbit`,
         body: preview,
-        icon: author.avatar_url || '',
+        icon: currentUser.avatar_url || '',
         url: `/#post/${id}`,
         tag: `post-${id}`,
       })
     );
   }
 
-  if (parsed.visibility !== 'private' && parsed.content) {
-    const notifyTask = notifyMentionedUsers(env, author, parsed.content, id, 'post', followerIds, ctx);
+  if (visibility !== 'private' && content) {
+    const notifyTask = notifyMentionedUsers(env, currentUser, content, id, 'post', followerIds, ctx);
     if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(notifyTask);
   }
 
   const createdPost = {
     id,
-    content: parsed.content,
-    media_url: parsed.mediaUrls[0] || '',
-    media_urls: parsed.mediaUrls,
-    media_type: parsed.mediaType,
-    visibility: parsed.visibility,
-    is_nsfw: Boolean(parsed.isNsfw),
-    quote_post_id: parsed.quotePostId,
+    content,
+    media_url: mediaUrls[0] || '',
+    media_urls: mediaUrls,
+    media_type: mediaType,
+    visibility,
+    is_nsfw: Boolean(isNsfw),
+    quote_post_id: quotePostId,
     quoted_post: null,
     likes_count: 0,
     comments_count: 0,
@@ -1710,285 +1624,23 @@ async function insertAndNotifyPost(env, author, parsed, ctx, now = Date.now()) {
     reposted_by_me: false,
     created_at: now,
     user: {
-      handle: author.handle,
-      name: author.name,
-      avatar_url: author.avatar_url,
-      bio: author.bio,
+      handle: currentUser.handle,
+      name: currentUser.name,
+      avatar_url: currentUser.avatar_url,
+      bio: currentUser.bio,
     },
   };
-  if (parsed.quotePostId) {
-    await attachQuotePosts(env, [createdPost], author.id);
-  }
-  return createdPost;
-}
-
-async function handleCreatePost(env, currentUser, body, corsHeaders, ctx) {
-  const parsed = normalizePostBodyInput(body);
-  if (parsed.error) {
-    return json({ error: parsed.error }, 400, corsHeaders);
+  if (quotePostId) {
+    await attachQuotePosts(env, [createdPost], currentUser.id);
   }
 
-  if (parsed.quotePostId) {
-    const quotedPostRecord = await env.DB.prepare(`SELECT id, user_id FROM posts WHERE id = ? LIMIT 1`).bind(parsed.quotePostId).first();
-    if (!quotedPostRecord) {
-      return json({ error: 'Quoted post not found' }, 404, corsHeaders);
-    }
-  }
-
-  const createdPost = await insertAndNotifyPost(env, currentUser, parsed, ctx, Date.now());
-  return json({ post: createdPost }, 201, corsHeaders);
-}
-
-let lastScheduledPublishCheckAt = 0;
-
-async function maybePublishDueScheduledPosts(env, ctx) {
-  const now = Date.now();
-  if (now - lastScheduledPublishCheckAt < 15000) return;
-  lastScheduledPublishCheckAt = now;
-  await publishDueScheduledPosts(env, ctx).catch(() => {});
-}
-
-async function publishSingleScheduledRow(env, row, ctx) {
-  const now = Date.now();
-  const claim = await env.DB.prepare(
-    `UPDATE scheduled_posts SET status = 'publishing', updated_at = ? WHERE id = ? AND status = 'scheduled'`
-  ).bind(now, row.id).run();
-  if (!claim || !claim.meta || claim.meta.changes === 0) {
-    return null;
-  }
-
-  try {
-    const rawUser = await env.DB.prepare(`SELECT * FROM users WHERE id = ? LIMIT 1`).bind(row.user_id).first();
-    if (!rawUser) {
-      await env.DB.prepare(
-        `UPDATE scheduled_posts SET status = 'failed', error_message = 'Author not found', updated_at = ? WHERE id = ?`
-      ).bind(Date.now(), row.id).run();
-      return null;
-    }
-    const author = await mergeOrbitProfile(env, rawUser);
-    const mediaUrls = parseMediaUrls(row.media_url);
-    const parsed = {
-      content: String(row.content || ''),
-      mediaUrls,
-      storedMediaUrl: row.media_url || '',
-      mediaType: row.media_type || '',
-      visibility: row.visibility || 'public',
-      isNsfw: Number(row.is_nsfw || 0),
-      quotePostId: row.quote_post_id || '',
-    };
-
-    if (parsed.quotePostId) {
-      const qExists = await env.DB.prepare(`SELECT id FROM posts WHERE id = ? LIMIT 1`).bind(parsed.quotePostId).first();
-      if (!qExists) parsed.quotePostId = '';
-    }
-
-    const createdPost = await insertAndNotifyPost(env, author, parsed, ctx, now);
-    await env.DB.prepare(
-      `UPDATE scheduled_posts SET status = 'published', published_post_id = ?, error_message = '', updated_at = ? WHERE id = ?`
-    ).bind(createdPost.id, Date.now(), row.id).run();
-    return createdPost;
-  } catch (err) {
-    await env.DB.prepare(
-      `UPDATE scheduled_posts SET status = 'failed', error_message = ?, updated_at = ? WHERE id = ?`
-    ).bind(String(err && err.message ? err.message : 'Publish failed').slice(0, 240), Date.now(), row.id).run();
-    return null;
-  }
-}
-
-async function publishDueScheduledPosts(env, ctx) {
-  const now = Date.now();
-  const dueRes = await env.DB.prepare(
-    `SELECT * FROM scheduled_posts WHERE status = 'scheduled' AND scheduled_at <= ? ORDER BY scheduled_at ASC LIMIT 20`
-  ).bind(now).all();
-  const rows = dueRes.results || [];
-  for (const row of rows) {
-    await publishSingleScheduledRow(env, row, ctx);
-  }
-}
-
-function mapScheduledPostRow(row) {
-  return {
-    id: row.id,
-    content: row.content || '',
-    media_url: row.media_url || '',
-    media_urls: parseMediaUrls(row.media_url),
-    media_type: row.media_type || '',
-    visibility: row.visibility || 'public',
-    is_nsfw: Boolean(row.is_nsfw),
-    quote_post_id: row.quote_post_id || '',
-    scheduled_at: Number(row.scheduled_at),
-    timezone: row.timezone || 'Asia/Ho_Chi_Minh',
-    country_code: row.country_code || 'VN',
-    status: row.status || 'scheduled',
-    published_post_id: row.published_post_id || '',
-    error_message: row.error_message || '',
-    created_at: Number(row.created_at),
-    updated_at: Number(row.updated_at),
-  };
-}
-
-async function handleListScheduledPosts(env, currentUser, corsHeaders, ctx) {
-  await publishDueScheduledPosts(env, ctx).catch(() => {});
-  const res = await env.DB.prepare(
-    `SELECT * FROM scheduled_posts
-     WHERE user_id = ? AND status IN ('scheduled', 'published', 'failed')
-     ORDER BY CASE WHEN status = 'scheduled' THEN 0 ELSE 1 END ASC,
-              CASE WHEN status = 'scheduled' THEN scheduled_at ELSE -updated_at END ASC
-     LIMIT 100`
-  ).bind(currentUser.id).all();
-  const items = (res.results || []).map(mapScheduledPostRow);
-  return json({ scheduled_posts: items }, 200, corsHeaders);
-}
-
-async function handleCreateScheduledPost(env, currentUser, body, corsHeaders) {
-  const parsed = normalizePostBodyInput(body);
-  if (parsed.error) {
-    return json({ error: parsed.error }, 400, corsHeaders);
-  }
-
-  const scheduledAt = Number(body.scheduled_at);
-  const now = Date.now();
-  if (!Number.isFinite(scheduledAt) || scheduledAt <= now + 30000) {
-    return json({ error: 'Thời gian hẹn đăng phải lớn hơn hiện tại ít nhất 1 phút.' }, 400, corsHeaders);
-  }
-  if (scheduledAt > now + 366 * 24 * 60 * 60 * 1000) {
-    return json({ error: 'Chỉ hỗ trợ lên lịch trong vòng 1 năm tới.' }, 400, corsHeaders);
-  }
-
-  const tz = validateIanaTimezone(body.timezone) || validateIanaTimezone(currentUser.timezone) || 'Asia/Ho_Chi_Minh';
-  const countryCode = String(body.country_code || currentUser.country_code || 'VN').trim().toUpperCase().slice(0, 8) || 'VN';
-
-  if (parsed.quotePostId) {
-    const quotedPostRecord = await env.DB.prepare(`SELECT id FROM posts WHERE id = ? LIMIT 1`).bind(parsed.quotePostId).first();
-    if (!quotedPostRecord) {
-      return json({ error: 'Quoted post not found' }, 404, corsHeaders);
-    }
-  }
-
-  const id = crypto.randomUUID();
-  await env.DB.batch([
-    env.DB.prepare(
-      `INSERT INTO scheduled_posts (
-         id, user_id, content, media_url, media_type, visibility, is_nsfw, quote_post_id,
-         scheduled_at, timezone, country_code, status, created_at, updated_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'scheduled', ?, ?)`
-    ).bind(
-      id,
-      currentUser.id,
-      parsed.content,
-      parsed.storedMediaUrl,
-      parsed.mediaType,
-      parsed.visibility,
-      parsed.isNsfw,
-      parsed.quotePostId,
-      Math.round(scheduledAt),
-      tz,
-      countryCode,
-      now,
-      now
-    ),
-    env.DB.prepare(
-      `INSERT INTO orbit_user_profiles (user_id, timezone, country_code, updated_at)
-       VALUES (?, ?, ?, ?)
-       ON CONFLICT(user_id) DO UPDATE SET
-         timezone = excluded.timezone,
-         country_code = excluded.country_code,
-         updated_at = excluded.updated_at`
-    ).bind(currentUser.id, tz, countryCode, now),
-  ]);
-
-  const created = await env.DB.prepare(`SELECT * FROM scheduled_posts WHERE id = ? LIMIT 1`).bind(id).first();
-  return json({ scheduled_post: mapScheduledPostRow(created) }, 201, corsHeaders);
-}
-
-async function handleUpdateScheduledPost(env, currentUser, schedId, body, corsHeaders) {
-  const existing = await env.DB.prepare(
-    `SELECT * FROM scheduled_posts WHERE id = ? AND user_id = ? LIMIT 1`
-  ).bind(schedId, currentUser.id).first();
-
-  if (!existing) {
-    return json({ error: 'Không tìm thấy bài viết đã lên lịch.' }, 404, corsHeaders);
-  }
-  if (existing.status !== 'scheduled') {
-    return json({ error: 'Bài viết này đã được xử lý, không thể chỉnh sửa.' }, 400, corsHeaders);
-  }
-
-  const now = Date.now();
-  const nextScheduledAt = body.scheduled_at !== undefined ? Number(body.scheduled_at) : Number(existing.scheduled_at);
-  if (!Number.isFinite(nextScheduledAt) || nextScheduledAt <= now + 30000) {
-    return json({ error: 'Thời gian hẹn đăng phải lớn hơn hiện tại ít nhất 1 phút.' }, 400, corsHeaders);
-  }
-
-  const nextTz = body.timezone !== undefined
-    ? (validateIanaTimezone(body.timezone) || existing.timezone)
-    : existing.timezone;
-  const nextCountry = body.country_code !== undefined
-    ? (String(body.country_code || '').trim().toUpperCase().slice(0, 8) || existing.country_code)
-    : existing.country_code;
-  const nextContent = body.content !== undefined
-    ? String(body.content || '').trim().slice(0, 10000)
-    : existing.content;
-  const nextVisibility = body.visibility !== undefined && ['public', 'friends', 'followers', 'private'].includes(body.visibility)
-    ? body.visibility
-    : existing.visibility;
-  const nextIsNsfw = body.is_nsfw !== undefined ? (body.is_nsfw ? 1 : 0) : existing.is_nsfw;
-
-  if (!nextContent && !existing.media_url && !existing.quote_post_id) {
-    return json({ error: 'Post cannot be empty' }, 400, corsHeaders);
-  }
-
-  await env.DB.prepare(
-    `UPDATE scheduled_posts
-     SET content = ?, visibility = ?, is_nsfw = ?, scheduled_at = ?, timezone = ?, country_code = ?, updated_at = ?
-     WHERE id = ? AND user_id = ? AND status = 'scheduled'`
-  ).bind(nextContent, nextVisibility, nextIsNsfw, Math.round(nextScheduledAt), nextTz, nextCountry, now, schedId, currentUser.id).run();
-
-  const updated = await env.DB.prepare(`SELECT * FROM scheduled_posts WHERE id = ? LIMIT 1`).bind(schedId).first();
-  return json({ scheduled_post: mapScheduledPostRow(updated) }, 200, corsHeaders);
-}
-
-async function handlePublishScheduledPostNow(env, currentUser, schedId, corsHeaders, ctx) {
-  const existing = await env.DB.prepare(
-    `SELECT * FROM scheduled_posts WHERE id = ? AND user_id = ? LIMIT 1`
-  ).bind(schedId, currentUser.id).first();
-
-  if (!existing) {
-    return json({ error: 'Không tìm thấy bài viết đã lên lịch.' }, 404, corsHeaders);
-  }
-  if (existing.status !== 'scheduled') {
-    return json({ error: 'Bài viết này đã được đăng hoặc không ở trạng thái chờ.' }, 400, corsHeaders);
-  }
-
-  const post = await publishSingleScheduledRow(env, existing, ctx);
-  if (!post) {
-    return json({ error: 'Không thể đăng bài viết ngay lúc này.' }, 500, corsHeaders);
-  }
-  return json({ post, published_post_id: post.id }, 200, corsHeaders);
-}
-
-async function handleDeleteScheduledPost(env, currentUser, schedId, corsHeaders) {
-  const existing = await env.DB.prepare(
-    `SELECT id, media_url, status FROM scheduled_posts WHERE id = ? AND user_id = ? LIMIT 1`
-  ).bind(schedId, currentUser.id).first();
-
-  if (!existing) {
-    return json({ error: 'Không tìm thấy bài viết đã lên lịch.' }, 404, corsHeaders);
-  }
-
-  await env.DB.prepare(
-    `DELETE FROM scheduled_posts WHERE id = ? AND user_id = ?`
-  ).bind(schedId, currentUser.id).run();
-
-  if (existing.status === 'scheduled' && env.MEDIA_BUCKET && existing.media_url) {
-    const keys = parseMediaUrls(existing.media_url)
-      .map((u) => extractR2Key(u, env))
-      .filter(Boolean);
-    if (keys.length) {
-      await Promise.allSettled(keys.map((k) => env.MEDIA_BUCKET.delete(k)));
-    }
-  }
-
-  return json({ status: 'deleted', id: schedId }, 200, corsHeaders);
+  return json(
+    {
+      post: createdPost,
+    },
+    201,
+    corsHeaders
+  );
 }
 
 function escapeOgHtml(str) {
@@ -3005,7 +2657,7 @@ async function handleGetUserProfile(env, currentUser, handle, limit, offset, cor
 
 async function handleUpdateMe(env, currentUser, body, corsHeaders) {
   const existingCustom = await env.DB.prepare(
-    `SELECT display_name, avatar_url, banner_url, bio, custom_handle, timezone, country_code FROM orbit_user_profiles WHERE user_id = ? LIMIT 1`
+    `SELECT display_name, avatar_url, banner_url, bio, custom_handle FROM orbit_user_profiles WHERE user_id = ? LIMIT 1`
   ).bind(currentUser.id).first();
 
   let nextHandle = currentUser.handle;
@@ -3044,28 +2696,20 @@ async function handleUpdateMe(env, currentUser, body, corsHeaders) {
   const bio = body.bio !== undefined
     ? String(body.bio).trim().slice(0, 160)
     : (existingCustom?.bio ?? currentUser.bio ?? '');
-  const timezone = body.timezone !== undefined
-    ? (validateIanaTimezone(body.timezone) || (existingCustom?.timezone ?? currentUser.timezone ?? ''))
-    : (existingCustom?.timezone ?? currentUser.timezone ?? '');
-  const countryCode = body.country_code !== undefined
-    ? String(body.country_code || '').trim().toUpperCase().slice(0, 8)
-    : (existingCustom?.country_code ?? currentUser.country_code ?? '');
 
   const now = Date.now();
   const batch = [
     env.DB.prepare(
-      `INSERT INTO orbit_user_profiles (user_id, display_name, avatar_url, banner_url, bio, custom_handle, timezone, country_code, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO orbit_user_profiles (user_id, display_name, avatar_url, banner_url, bio, custom_handle, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(user_id) DO UPDATE SET
          display_name = excluded.display_name,
          avatar_url = excluded.avatar_url,
          banner_url = excluded.banner_url,
          bio = excluded.bio,
          custom_handle = excluded.custom_handle,
-         timezone = excluded.timezone,
-         country_code = excluded.country_code,
          updated_at = excluded.updated_at`
-    ).bind(currentUser.id, displayName, avatarUrl, bannerUrl, bio, customHandle, timezone, countryCode, now),
+    ).bind(currentUser.id, displayName, avatarUrl, bannerUrl, bio, customHandle, now),
   ];
   if (nextHandle !== currentUser.handle) {
     batch.push(
@@ -3094,8 +2738,6 @@ async function handleUpdateMe(env, currentUser, body, corsHeaders) {
         avatar_url: avatarUrl || currentUser.avatar_url || DEFAULT_AVATAR_URL,
         banner_url: bannerUrl || currentUser.banner_url,
         bio,
-        timezone,
-        country_code: countryCode,
       },
     },
     200,
