@@ -3066,6 +3066,7 @@
       reply_to_id: reply ? reply.id : '',
       reply_to_preview: reply ? reply.preview : '',
       reply_to_sender: reply ? reply.sender : '',
+      reply_to_media: reply ? (reply.mediaUrl || '') : '',
       is_pinned: false,
       is_deleted: false,
       _sending: true,
@@ -3715,6 +3716,25 @@
     return 'Tin nhắn';
   }
 
+  function buildChatThumbImgAttrs(rawUrl) {
+    const safeRaw = sanitizeSafeUrl(rawUrl, { allowDataImage: true, allowBlob: true });
+    if (!safeRaw) return '';
+    const cached = chatMediaBlobCache.get(safeRaw);
+    if (cached) return `src="${escapeHtml(cached)}"`;
+    if (safeRaw.startsWith('/api/chat/media/')) {
+      return `data-chat-enc-src="${escapeHtml(safeRaw)}" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"`;
+    }
+    return `src="${escapeHtml(safeRaw)}"`;
+  }
+
+  function getChatReplyMediaUrl(m) {
+    if (!m) return '';
+    if (m.reply_to_media) return m.reply_to_media;
+    if (!m.reply_to_id) return '';
+    const orig = state.chatMessages.find((x) => x.id === m.reply_to_id);
+    return orig && Array.isArray(orig.media_urls) && orig.media_urls[0] ? orig.media_urls[0] : '';
+  }
+
   function updateChatReplyPreviewBar() {
     const bar = document.getElementById('chatReplyPreviewBar');
     if (!bar) return;
@@ -3723,14 +3743,17 @@
       bar.innerHTML = '';
       return;
     }
+    const thumbAttrs = state.chatReplyingTo.mediaUrl ? buildChatThumbImgAttrs(state.chatReplyingTo.mediaUrl) : '';
     bar.hidden = false;
     bar.innerHTML = `
+      ${thumbAttrs ? `<img class="chat-reply-preview-thumb" ${thumbAttrs} alt="Ảnh trả lời" />` : ''}
       <div class="chat-reply-preview-meta">
         <strong>Đang trả lời ${escapeHtml(state.chatReplyingTo.sender)}</strong>
         <span>${escapeHtml(state.chatReplyingTo.preview)}</span>
       </div>
       <button type="button" class="icon-btn" id="chatReplyCancelBtn" aria-label="Cancel reply">×</button>
     `;
+    if (thumbAttrs) hydrateChatEncryptedImages(bar);
     document.getElementById('chatReplyCancelBtn')?.addEventListener('click', () => {
       state.chatReplyingTo = null;
       updateChatReplyPreviewBar();
@@ -3745,6 +3768,7 @@
       id: m.id,
       sender: senderLabel,
       preview: getChatMessagePreview(m),
+      mediaUrl: (Array.isArray(m.media_urls) && m.media_urls[0]) || '',
     };
     updateChatReplyPreviewBar();
     document.getElementById('chatMessageInput')?.focus({ preventScroll: true });
@@ -4003,6 +4027,7 @@
       rxSig,
       mediaLen,
       m.shared_post_id || '',
+      getChatReplyMediaUrl(m),
       m.content || '',
     ].join('|');
   }
@@ -4124,10 +4149,15 @@
               <div class="chat-msg-time">${formatRelativeTime(m.created_at)}</div>
             </div>`;
     }
+    const replyMediaUrl = getChatReplyMediaUrl(m);
+    const replyThumbAttrs = replyMediaUrl ? buildChatThumbImgAttrs(replyMediaUrl) : '';
     const replyQuoteHtml = m.reply_to_preview
-      ? `<div class="chat-reply-quote" data-scroll-chat-msg="${escapeHtml(m.reply_to_id)}">
-                <strong>${escapeHtml(m.reply_to_sender || 'Trả lời')}</strong>
-                <span>${escapeHtml(m.reply_to_preview)}</span>
+      ? `<div class="chat-reply-quote${replyThumbAttrs ? ' has-thumb' : ''}" data-scroll-chat-msg="${escapeHtml(m.reply_to_id)}">
+                ${replyThumbAttrs ? `<img class="chat-reply-thumb" ${replyThumbAttrs} alt="Ảnh trả lời" loading="lazy" />` : ''}
+                <div class="chat-reply-quote-text">
+                  <strong>${escapeHtml(m.reply_to_sender || 'Trả lời')}</strong>
+                  <span>${escapeHtml(m.reply_to_preview)}</span>
+                </div>
               </div>`
       : '';
     return `
@@ -4361,7 +4391,7 @@
       const triggerHeartLike = () => {
         clearTimeout(clickTimer);
         clickTimer = null;
-        document.getElementById('orbitChatMsgMenuBackdrop')?.remove();
+        closeChatMessageMenu();
         toggleChatMessageLike(mid, '❤️');
       };
 

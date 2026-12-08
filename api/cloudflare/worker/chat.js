@@ -522,6 +522,19 @@ function refreshStreakMilestoneContent(rawContent, currentUser, partner) {
   }
 }
 
+  const replyIds = Array.from(new Set(ordered.map((m) => m.reply_to_id).filter(Boolean)));
+  const replyMediaMap = new Map();
+  if (replyIds.length) {
+    const ph = replyIds.map(() => '?').join(',');
+    const replyRows = await env.DB.prepare(
+      `SELECT id, media_urls FROM chat_messages WHERE id IN (${ph}) AND deleted_at = 0`
+    ).bind(...replyIds).all();
+    for (const rr of replyRows.results || []) {
+      const mList = parseMediaUrls(rr.media_urls);
+      if (mList.length) replyMediaMap.set(rr.id, mList[0]);
+    }
+  }
+
   const messages = await attachSharedPostsToMessages(
     env,
     ordered.map((m) => {
@@ -540,6 +553,7 @@ function refreshStreakMilestoneContent(rawContent, currentUser, partner) {
         reply_to_id: m.reply_to_id || '',
         reply_to_preview: m.reply_to_preview || '',
         reply_to_sender: m.reply_to_sender || '',
+        reply_to_media: (!isDeleted && m.reply_to_id) ? (replyMediaMap.get(m.reply_to_id) || '') : '',
         likes_count: rx.total,
         liked_by_me: rx.liked_by_me,
         my_reaction: rx.my_reaction,
@@ -658,6 +672,17 @@ async function handleSendChatMessage(env, currentUser, body, corsHeaders, ctx) {
     );
   }
 
+  let replyToMedia = '';
+  if (replyToId) {
+    const origRow = await env.DB.prepare(
+      `SELECT media_urls FROM chat_messages WHERE id = ? AND deleted_at = 0 LIMIT 1`
+    ).bind(replyToId).first();
+    if (origRow) {
+      const origMedia = parseMediaUrls(origRow.media_urls);
+      replyToMedia = origMedia[0] || '';
+    }
+  }
+
   const message = {
     id,
     content,
@@ -671,6 +696,7 @@ async function handleSendChatMessage(env, currentUser, body, corsHeaders, ctx) {
     reply_to_id: replyToId,
     reply_to_preview: replyToPreview,
     reply_to_sender: replyToSender,
+    reply_to_media: replyToMedia,
     likes_count: 0,
     liked_by_me: false,
     is_mine: true,
