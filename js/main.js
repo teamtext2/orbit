@@ -133,6 +133,12 @@
     inlineMediaItems: [],
     profileMediaItems: [],
     modalMediaItems: [],
+    scheduledPosts: [],
+    scheduledPostsLoading: false,
+    scheduleTab: 'scheduled',
+    scheduleDraft: null,
+    userTimezone: localStorage.getItem('orbit_user_timezone') || '',
+    userCountryCode: localStorage.getItem('orbit_user_country') || '',
     openMenuPostId: null,
     backgroundUploads: 0,
   };
@@ -1793,6 +1799,9 @@
       state.inlineReplyMediaItem = null;
       loadPostDetail(state.activePostId);
     }
+    if (view === 'schedule') {
+      loadScheduledPosts();
+    }
 
     if (returningToFeed || returningToExplore) {
       // Keep existing DOM intact for zero-flicker, instant scroll restoration
@@ -2117,6 +2126,7 @@
       }
     }
     if (hash === 'account') return navigate('account', { fromHistory });
+    if (hash === 'schedule') return navigate('schedule', { fromHistory });
     if (hash === 'chat') return navigate('chat', { chatHandle: null, fromHistory });
     if (hash.startsWith('chat/')) {
       return navigate('chat', { chatHandle: hash.slice('chat/'.length).replace(/^@+/, ''), fromHistory });
@@ -6042,6 +6052,15 @@
           <span class="account-menu-chevron">${ICONS.chevron}</span>
         </button>
 
+        <button type="button" class="account-menu-item" data-nav="schedule">
+          <svg class="account-menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="3"/><path d="M16 2v4M8 2v4M3 10h18"/><circle cx="15" cy="16" r="3"/><path d="M15 14.7v1.3l.9.7"/></svg>
+          <div class="account-menu-text">
+            <span class="account-menu-title">Bài viết đã lên lịch</span>
+            <span class="account-menu-sub">Hẹn giờ đăng bài & cài đặt múi giờ theo Quốc gia</span>
+          </div>
+          <span class="account-menu-chevron">${ICONS.chevron}</span>
+        </button>
+
         <button type="button" class="account-menu-item" id="accountPushToggleBtn">
           <svg class="account-menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
           <div class="account-menu-text">
@@ -6241,6 +6260,847 @@
         });
       }
     }
+  }
+
+  // --- Country & Standard Timezone Presets + Post Scheduling ---
+  const COUNTRY_TIMEZONE_PRESETS = [
+    { code: 'VN', name: 'Việt Nam', flag: '🇻🇳', zones: [{ tz: 'Asia/Ho_Chi_Minh', label: 'Hà Nội / TP.HCM (ICT, UTC+7)' }] },
+    { code: 'US', name: 'Hoa Kỳ (United States)', flag: '🇺🇸', zones: [
+      { tz: 'America/New_York', label: 'New York / Miền Đông (EST/EDT)' },
+      { tz: 'America/Chicago', label: 'Chicago / Miền Trung (CST/CDT)' },
+      { tz: 'America/Denver', label: 'Denver / Miền Núi (MST/MDT)' },
+      { tz: 'America/Los_Angeles', label: 'Los Angeles / Miền Tây (PST/PDT)' },
+      { tz: 'Pacific/Honolulu', label: 'Honolulu / Hawaii (HST)' },
+    ]},
+    { code: 'JP', name: 'Nhật Bản (Japan)', flag: '🇯🇵', zones: [{ tz: 'Asia/Tokyo', label: 'Tokyo (JST, UTC+9)' }] },
+    { code: 'KR', name: 'Hàn Quốc (South Korea)', flag: '🇰🇷', zones: [{ tz: 'Asia/Seoul', label: 'Seoul (KST, UTC+9)' }] },
+    { code: 'SG', name: 'Singapore', flag: '🇸🇬', zones: [{ tz: 'Asia/Singapore', label: 'Singapore (SGT, UTC+8)' }] },
+    { code: 'TH', name: 'Thái Lan (Thailand)', flag: '🇹🇭', zones: [{ tz: 'Asia/Bangkok', label: 'Bangkok (ICT, UTC+7)' }] },
+    { code: 'TW', name: 'Đài Loan (Taiwan)', flag: '🇹🇼', zones: [{ tz: 'Asia/Taipei', label: 'Taipei (CST, UTC+8)' }] },
+    { code: 'CN', name: 'Trung Quốc (China)', flag: '🇨🇳', zones: [{ tz: 'Asia/Shanghai', label: 'Bắc Kinh / Thượng Hải (CST, UTC+8)' }] },
+    { code: 'HK', name: 'Hồng Kông (Hong Kong)', flag: '🇭🇰', zones: [{ tz: 'Asia/Hong_Kong', label: 'Hong Kong (HKT, UTC+8)' }] },
+    { code: 'GB', name: 'Vương quốc Anh (UK)', flag: '🇬🇧', zones: [{ tz: 'Europe/London', label: 'London (GMT/BST)' }] },
+    { code: 'FR', name: 'Pháp (France)', flag: '🇫🇷', zones: [{ tz: 'Europe/Paris', label: 'Paris (CET/CEST)' }] },
+    { code: 'DE', name: 'Đức (Germany)', flag: '🇩🇪', zones: [{ tz: 'Europe/Berlin', label: 'Berlin (CET/CEST)' }] },
+    { code: 'AU', name: 'Úc (Australia)', flag: '🇦🇺', zones: [
+      { tz: 'Australia/Sydney', label: 'Sydney / Melbourne (AEST/AEDT)' },
+      { tz: 'Australia/Brisbane', label: 'Brisbane (AEST)' },
+      { tz: 'Australia/Perth', label: 'Perth (AWST)' },
+    ]},
+    { code: 'CA', name: 'Canada', flag: '🇨🇦', zones: [
+      { tz: 'America/Toronto', label: 'Toronto / Ottawa (EST/EDT)' },
+      { tz: 'America/Vancouver', label: 'Vancouver (PST/PDT)' },
+      { tz: 'America/Edmonton', label: 'Calgary / Edmonton (MST/MDT)' },
+    ]},
+    { code: 'IN', name: 'Ấn Độ (India)', flag: '🇮🇳', zones: [{ tz: 'Asia/Kolkata', label: 'New Delhi / Mumbai (IST, UTC+5:30)' }] },
+    { code: 'ID', name: 'Indonesia', flag: '🇮🇩', zones: [
+      { tz: 'Asia/Jakarta', label: 'Jakarta (WIB, UTC+7)' },
+      { tz: 'Asia/Makassar', label: 'Bali / Makassar (WITA, UTC+8)' },
+    ]},
+    { code: 'MY', name: 'Malaysia', flag: '🇲🇾', zones: [{ tz: 'Asia/Kuala_Lumpur', label: 'Kuala Lumpur (MYT, UTC+8)' }] },
+    { code: 'PH', name: 'Philippines', flag: '🇵🇭', zones: [{ tz: 'Asia/Manila', label: 'Manila (PHT, UTC+8)' }] },
+    { code: 'RU', name: 'Nga (Russia)', flag: '🇷🇺', zones: [
+      { tz: 'Europe/Moscow', label: 'Moscow (MSK, UTC+3)' },
+      { tz: 'Asia/Vladivostok', label: 'Vladivostok (VLAT, UTC+10)' },
+    ]},
+    { code: 'AE', name: 'UAE (Dubai)', flag: '🇦🇪', zones: [{ tz: 'Asia/Dubai', label: 'Dubai / Abu Dhabi (GST, UTC+4)' }] },
+    { code: 'BR', name: 'Brazil', flag: '🇧🇷', zones: [{ tz: 'America/Sao_Paulo', label: 'São Paulo (BRT, UTC-3)' }] },
+    { code: 'NZ', name: 'New Zealand', flag: '🇳🇿', zones: [{ tz: 'Pacific/Auckland', label: 'Auckland (NZST/NZDT)' }] },
+    { code: 'NL', name: 'Hà Lan (Netherlands)', flag: '🇳🇱', zones: [{ tz: 'Europe/Amsterdam', label: 'Amsterdam (CET/CEST)' }] },
+    { code: 'ES', name: 'Tây Ban Nha (Spain)', flag: '🇪🇸', zones: [{ tz: 'Europe/Madrid', label: 'Madrid (CET/CEST)' }] },
+    { code: 'IT', name: 'Ý (Italy)', flag: '🇮🇹', zones: [{ tz: 'Europe/Rome', label: 'Rome (CET/CEST)' }] },
+    { code: 'CH', name: 'Thụy Sĩ (Switzerland)', flag: '🇨🇭', zones: [{ tz: 'Europe/Zurich', label: 'Zurich (CET/CEST)' }] },
+    { code: 'UTC', name: 'Giờ chuẩn quốc tế (UTC)', flag: '🌐', zones: [{ tz: 'UTC', label: 'Coordinated Universal Time (UTC+0)' }] },
+  ];
+
+  function detectBrowserTimezone() {
+    try {
+      return Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Ho_Chi_Minh';
+    } catch {
+      return 'Asia/Ho_Chi_Minh';
+    }
+  }
+
+  function findCountryByTimezone(tz) {
+    for (const c of COUNTRY_TIMEZONE_PRESETS) {
+      if (c.zones.some((z) => z.tz === tz)) return c;
+    }
+    return null;
+  }
+
+  function getUserTimezone() {
+    const candidate = (state.user && state.user.timezone) || state.userTimezone || detectBrowserTimezone();
+    try {
+      Intl.DateTimeFormat(undefined, { timeZone: candidate });
+      return candidate;
+    } catch {
+      return 'Asia/Ho_Chi_Minh';
+    }
+  }
+
+  function getUserCountryCode() {
+    const explicit = (state.user && state.user.country_code) || state.userCountryCode || '';
+    if (explicit && COUNTRY_TIMEZONE_PRESETS.some((c) => c.code === explicit)) return explicit;
+    const matched = findCountryByTimezone(getUserTimezone());
+    return matched ? matched.code : 'VN';
+  }
+
+  function getTimezoneOffsetLabel(tz, atMs = Date.now()) {
+    try {
+      const parts = new Intl.DateTimeFormat('en-US', {
+        timeZone: tz,
+        timeZoneName: 'shortOffset',
+      }).formatToParts(new Date(atMs));
+      const tzPart = parts.find((p) => p.type === 'timeZoneName');
+      return tzPart ? tzPart.value.replace('GMT', 'UTC') : tz;
+    } catch {
+      return tz;
+    }
+  }
+
+  function getZonedDateParts(utcMs, tz) {
+    const dtf = new Intl.DateTimeFormat('en-CA', {
+      timeZone: tz,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hourCycle: 'h23',
+    });
+    const parts = dtf.formatToParts(new Date(utcMs));
+    const map = {};
+    for (const p of parts) {
+      if (p.type !== 'literal') map[p.type] = p.value;
+    }
+    return {
+      year: Number(map.year),
+      month: Number(map.month),
+      day: Number(map.day),
+      hour: Number(map.hour === '24' ? '0' : map.hour),
+      minute: Number(map.minute),
+      second: Number(map.second),
+      dateStr: `${map.year}-${map.month}-${map.day}`,
+      timeStr: `${map.hour === '24' ? '00' : map.hour}:${map.minute}`,
+    };
+  }
+
+  function zonedDateTimeToUtcMs(dateStr, timeStr, tz) {
+    if (!dateStr || !timeStr) return NaN;
+    const [y, m, d] = dateStr.split('-').map(Number);
+    const [hh, mm] = timeStr.split(':').map(Number);
+    if (!y || !m || !d || Number.isNaN(hh) || Number.isNaN(mm)) return NaN;
+    const targetWallUtc = Date.UTC(y, m - 1, d, hh, mm, 0, 0);
+    // Two-pass offset refinement handles DST transitions accurately
+    let guess = targetWallUtc;
+    for (let i = 0; i < 2; i++) {
+      const p = getZonedDateParts(guess, tz);
+      const actualWallUtc = Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, 0, 0);
+      guess += targetWallUtc - actualWallUtc;
+    }
+    return guess;
+  }
+
+  function formatScheduledDateTime(utcMs, tz) {
+    try {
+      return new Intl.DateTimeFormat('vi-VN', {
+        timeZone: tz,
+        weekday: 'short',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false,
+      }).format(new Date(utcMs));
+    } catch {
+      return new Date(utcMs).toLocaleString();
+    }
+  }
+
+  function formatRelativeCountdown(targetMs) {
+    const diff = targetMs - Date.now();
+    if (diff <= 0) return 'Sắp được đăng tự động';
+    const totalMins = Math.round(diff / 60000);
+    if (totalMins < 60) return `Còn ${totalMins} phút`;
+    const totalHours = Math.floor(totalMins / 60);
+    const remMins = totalMins % 60;
+    if (totalHours < 24) return `Còn ${totalHours} giờ ${remMins > 0 ? `${remMins} phút` : ''}`.trim();
+    const days = Math.floor(totalHours / 24);
+    const remHours = totalHours % 24;
+    return `Còn ${days} ngày ${remHours > 0 ? `${remHours} giờ` : ''}`.trim();
+  }
+
+  async function saveUserTimezonePreference(countryCode, timezone) {
+    state.userCountryCode = countryCode;
+    state.userTimezone = timezone;
+    try {
+      localStorage.setItem('orbit_user_country', countryCode);
+      localStorage.setItem('orbit_user_timezone', timezone);
+    } catch {}
+    if (state.user) {
+      state.user.country_code = countryCode;
+      state.user.timezone = timezone;
+      try {
+        localStorage.setItem('spac2_user', JSON.stringify(state.user));
+        localStorage.setItem('user-profile', JSON.stringify(state.user));
+      } catch {}
+    }
+    if (state.token && state.workerOnline) {
+      try {
+        const res = await apiFetch('/api/users/me', {
+          method: 'PATCH',
+          body: JSON.stringify({ country_code: countryCode, timezone }),
+        });
+        if (res && res.user) {
+          state.user = { ...state.user, ...res.user };
+        }
+      } catch {
+        // Keep local preference even if offline
+      }
+    }
+  }
+
+  async function loadScheduledPosts() {
+    if (!state.token) {
+      state.scheduledPosts = [];
+      state.scheduledPostsLoading = false;
+      if (state.view === 'schedule') renderScheduleView();
+      return;
+    }
+    state.scheduledPostsLoading = true;
+    if (state.view === 'schedule') renderScheduleView();
+    try {
+      const res = await apiFetch('/api/scheduled-posts');
+      state.scheduledPosts = Array.isArray(res && res.scheduled_posts) ? res.scheduled_posts : [];
+      state.workerOnline = true;
+    } catch (err) {
+      showToast(`Không tải được danh sách hẹn giờ: ${err.message || 'Lỗi mạng'}`);
+    } finally {
+      state.scheduledPostsLoading = false;
+      if (state.view === 'schedule') renderScheduleView();
+    }
+  }
+
+  let scheduleClockInterval = null;
+
+  function renderScheduleView() {
+    const el = document.getElementById('view-schedule');
+    if (!el) return;
+
+    if (scheduleClockInterval) {
+      clearInterval(scheduleClockInterval);
+      scheduleClockInterval = null;
+    }
+
+    const currentCountryCode = getUserCountryCode();
+    const currentTz = getUserTimezone();
+    const countryObj = COUNTRY_TIMEZONE_PRESETS.find((c) => c.code === currentCountryCode) || COUNTRY_TIMEZONE_PRESETS[0];
+    const zonesForCountry = countryObj ? countryObj.zones : [{ tz: currentTz, label: currentTz }];
+    const activeTz = zonesForCountry.some((z) => z.tz === currentTz) ? currentTz : zonesForCountry[0].tz;
+
+    if (!state.scheduleDraft) {
+      const defaultTarget = Date.now() + 60 * 60 * 1000;
+      const parts = getZonedDateParts(defaultTarget, activeTz);
+      state.scheduleDraft = {
+        content: '',
+        visibility: 'public',
+        isNsfw: false,
+        mediaItems: [],
+        quotePost: null,
+        date: parts.dateStr,
+        time: parts.timeStr,
+      };
+    } else if (!state.scheduleDraft.date || !state.scheduleDraft.time) {
+      const defaultTarget = Date.now() + 60 * 60 * 1000;
+      const parts = getZonedDateParts(defaultTarget, activeTz);
+      state.scheduleDraft.date = state.scheduleDraft.date || parts.dateStr;
+      state.scheduleDraft.time = state.scheduleDraft.time || parts.timeStr;
+    }
+
+    const draft = state.scheduleDraft;
+    const pendingList = state.scheduledPosts.filter((p) => p.status === 'scheduled');
+    const historyList = state.scheduledPosts.filter((p) => p.status !== 'scheduled');
+    const visibleList = state.scheduleTab === 'published' ? historyList : pendingList;
+
+    const renderDraftMedia = () => {
+      if (!draft.mediaItems || !draft.mediaItems.length) return '';
+      if (draft.mediaItems[0].type === 'link_preview') {
+        return `<div class="schedule-media-preview">${renderLinkPreviewCard(draft.mediaItems[0].meta, true)}<button type="button" class="media-remove-btn" data-sched-remove-media="0" aria-label="Xóa">×</button></div>`;
+      }
+      if (draft.mediaItems[0].type === 'video_embed') {
+        return `<div class="schedule-media-preview">${renderVideoEmbedCard(draft.mediaItems[0].previewUrl)}<button type="button" class="media-remove-btn" data-sched-remove-media="0" aria-label="Xóa">×</button></div>`;
+      }
+      return `<div class="schedule-media-grid">${draft.mediaItems
+        .map(
+          (item, idx) => `
+          <div class="schedule-media-thumb">
+            <img src="${escapeHtml(item.previewUrl)}" alt="Media" />
+            <button type="button" class="media-remove-btn" data-sched-remove-media="${idx}" aria-label="Xóa ảnh">×</button>
+          </div>`
+        )
+        .join('')}</div>`;
+    };
+
+    const renderSchedItemCard = (item) => {
+      const itemTz = item.timezone || activeTz;
+      const itemCountry = COUNTRY_TIMEZONE_PRESETS.find((c) => c.code === item.country_code);
+      const countryLabel = itemCountry ? `${itemCountry.flag} ${itemCountry.name}` : item.country_code || 'UTC';
+      const formattedTime = formatScheduledDateTime(item.scheduled_at, itemTz);
+      const offsetLabel = getTimezoneOffsetLabel(itemTz, item.scheduled_at);
+      const countdown = item.status === 'scheduled' ? formatRelativeCountdown(item.scheduled_at) : '';
+      const statusBadge =
+        item.status === 'scheduled'
+          ? `<span class="schedule-status-badge is-pending">Đang chờ</span>`
+          : item.status === 'published'
+          ? `<span class="schedule-status-badge is-published">Đã đăng</span>`
+          : `<span class="schedule-status-badge is-failed">Lỗi</span>`;
+
+      const thumbsHtml =
+        item.media_type === 'image' && Array.isArray(item.media_urls) && item.media_urls.length
+          ? `<div class="schedule-item-thumbs">${item.media_urls
+              .slice(0, 4)
+              .map((u) => `<img src="${escapeHtml(sanitizeSafeUrl(u))}" alt="" loading="lazy" />`)
+              .join('')}</div>`
+          : item.media_type === 'video_embed'
+          ? `<div class="schedule-item-meta-tag">Video đính kèm</div>`
+          : item.media_type === 'link_preview'
+          ? `<div class="schedule-item-meta-tag">Liên kết đính kèm</div>`
+          : '';
+
+      return `
+        <article class="schedule-item-card" data-sched-id="${escapeHtml(item.id)}">
+          <div class="schedule-item-top">
+            <div class="schedule-item-time">
+              <strong>${escapeHtml(formattedTime)}</strong>
+              <span class="schedule-item-tz">${escapeHtml(countryLabel)} · ${escapeHtml(itemTz)} (${escapeHtml(offsetLabel)})</span>
+            </div>
+            ${statusBadge}
+          </div>
+          ${countdown ? `<div class="schedule-item-countdown">${escapeHtml(countdown)}</div>` : ''}
+          ${item.content ? `<p class="schedule-item-content">${escapeHtml(item.content)}</p>` : ''}
+          ${thumbsHtml}
+          <div class="schedule-item-footer">
+            <span class="schedule-item-vis">${item.visibility === 'private' ? 'Chỉ mình tôi' : item.visibility === 'friends' ? 'Bạn bè' : 'Công khai'}${item.is_nsfw ? ' · 18+' : ''}</span>
+            <div class="schedule-item-actions">
+              ${
+                item.status === 'scheduled'
+                  ? `<button type="button" class="btn-secondary btn-xs" data-sched-publish-now="${escapeHtml(item.id)}">Đăng ngay</button>
+                     <button type="button" class="btn-secondary btn-xs" data-sched-edit="${escapeHtml(item.id)}">Đổi lịch</button>
+                     <button type="button" class="btn-danger-outline btn-xs" data-sched-delete="${escapeHtml(item.id)}">Hủy</button>`
+                  : item.published_post_id
+                  ? `<button type="button" class="btn-secondary btn-xs" data-open-post="${escapeHtml(item.published_post_id)}">Xem bài viết</button>
+                     <button type="button" class="btn-danger-outline btn-xs" data-sched-delete="${escapeHtml(item.id)}">Xóa</button>`
+                  : `<button type="button" class="btn-danger-outline btn-xs" data-sched-delete="${escapeHtml(item.id)}">Xóa</button>`
+              }
+            </div>
+          </div>
+        </article>
+      `;
+    };
+
+    el.innerHTML = `
+      <header class="view-topbar">
+        <div class="topbar-row">
+          <div class="topbar-title-group">
+            <button type="button" class="icon-btn" data-nav-back="feed" aria-label="Quay lại">${ICONS.back}</button>
+            <h1 class="topbar-title">Lên lịch đăng bài</h1>
+          </div>
+          <span class="schedule-count-pill">${pendingList.length} đang chờ</span>
+        </div>
+      </header>
+
+      <div class="schedule-page-wrap">
+        <!-- 1. Country & Standard Timezone Card -->
+        <section class="schedule-card">
+          <div class="schedule-card-head">
+            <div>
+              <h2 class="schedule-card-title">Quốc gia & Múi giờ chuẩn</h2>
+              <p class="schedule-card-sub">Mỗi người dùng có thể chọn múi giờ chuẩn theo Quốc gia của mình.</p>
+            </div>
+            <span class="schedule-live-clock" id="schedLiveClock"></span>
+          </div>
+          <div class="schedule-tz-grid">
+            <div class="form-field">
+              <label for="schedCountrySelect">Quốc gia</label>
+              <select id="schedCountrySelect" class="schedule-select">
+                ${COUNTRY_TIMEZONE_PRESETS.map(
+                  (c) => `<option value="${escapeHtml(c.code)}" ${c.code === currentCountryCode ? 'selected' : ''}>${escapeHtml(c.flag)} ${escapeHtml(c.name)}</option>`
+                ).join('')}
+              </select>
+            </div>
+            <div class="form-field">
+              <label for="schedTimezoneSelect">Múi giờ chuẩn</label>
+              <select id="schedTimezoneSelect" class="schedule-select">
+                ${zonesForCountry
+                  .map(
+                    (z) => `<option value="${escapeHtml(z.tz)}" ${z.tz === activeTz ? 'selected' : ''}>${escapeHtml(z.label)} (${escapeHtml(getTimezoneOffsetLabel(z.tz))})</option>`
+                  )
+                  .join('')}
+              </select>
+            </div>
+          </div>
+        </section>
+
+        <!-- 2. Schedule Post Composer Card -->
+        <section class="schedule-card">
+          <div class="schedule-card-head">
+            <h2 class="schedule-card-title">Nội dung & Thời gian hẹn đăng</h2>
+            ${draft.content || (draft.mediaItems && draft.mediaItems.length) ? `<button type="button" class="text-btn" id="schedClearDraftBtn" style="font-size:12.5px; color:var(--danger);">Xóa nội dung</button>` : ''}
+          </div>
+          <div class="form-field">
+            <textarea id="schedContentInput" class="schedule-textarea" rows="4" maxlength="10000" placeholder="Bạn muốn hẹn đăng nội dung gì?">${escapeHtml(draft.content || '')}</textarea>
+          </div>
+          ${renderDraftMedia()}
+          ${
+            draft.quotePost
+              ? `<div class="compose-quote-preview" style="margin-bottom:10px;"><div class="quote-card"><strong>${escapeHtml(draft.quotePost.user?.name || '')}</strong> <span style="color:var(--text-muted)">@${escapeHtml(draft.quotePost.user?.handle || '')}</span><p style="margin:4px 0 0;">${escapeHtml((draft.quotePost.content || '').slice(0, 140))}</p></div></div>`
+              : ''
+          }
+          <div class="schedule-media-bar">
+            <label class="btn-secondary btn-xs" style="cursor:pointer;">
+              <input type="file" id="schedImageInput" accept="image/*" multiple hidden />
+              + Thêm ảnh
+            </label>
+            <select id="schedVisibilitySelect" class="visibility-select" aria-label="Chế độ hiển thị">
+              <option value="public" ${draft.visibility === 'public' ? 'selected' : ''}>Public</option>
+              <option value="friends" ${draft.visibility === 'friends' ? 'selected' : ''}>Friends</option>
+              <option value="private" ${draft.visibility === 'private' ? 'selected' : ''}>Only me</option>
+            </select>
+            <label class="nsfw-toggle" title="Nội dung 18+">
+              <input type="checkbox" id="schedNsfwToggle" ${draft.isNsfw ? 'checked' : ''} />
+              <span class="nsfw-switch"></span>
+              <span class="nsfw-label">18+</span>
+            </label>
+          </div>
+
+          <div class="schedule-datetime-grid">
+            <div class="form-field">
+              <label for="schedDateInput">Ngày đăng</label>
+              <input type="date" id="schedDateInput" value="${escapeHtml(draft.date)}" />
+            </div>
+            <div class="form-field">
+              <label for="schedTimeInput">Giờ đăng</label>
+              <input type="time" id="schedTimeInput" value="${escapeHtml(draft.time)}" />
+            </div>
+          </div>
+
+          <div class="schedule-presets">
+            <button type="button" class="schedule-preset-chip" data-sched-preset="1h">+1 giờ</button>
+            <button type="button" class="schedule-preset-chip" data-sched-preset="tonight">Tối nay 20:00</button>
+            <button type="button" class="schedule-preset-chip" data-sched-preset="tomorrow_morning">Sáng mai 08:00</button>
+            <button type="button" class="schedule-preset-chip" data-sched-preset="tomorrow_noon">Trưa mai 12:00</button>
+          </div>
+
+          <div class="schedule-summary-box" id="schedSummaryBox"></div>
+
+          <div class="schedule-submit-row">
+            <button type="button" class="btn-secondary btn-sm" data-nav-back="feed">Hủy</button>
+            <button type="button" class="btn-primary btn-sm" id="schedSubmitBtn">Xác nhận lên lịch</button>
+          </div>
+        </section>
+
+        <!-- 3. Scheduled Posts Queue -->
+        <section class="schedule-card">
+          <div class="schedule-queue-tabs">
+            <button type="button" class="schedule-tab-btn ${state.scheduleTab === 'scheduled' ? 'is-active' : ''}" data-sched-tab="scheduled">
+              Đang chờ (${pendingList.length})
+            </button>
+            <button type="button" class="schedule-tab-btn ${state.scheduleTab === 'published' ? 'is-active' : ''}" data-sched-tab="published">
+              Lịch sử (${historyList.length})
+            </button>
+          </div>
+          <div class="schedule-queue-list">
+            ${
+              state.scheduledPostsLoading
+                ? '<div class="schedule-empty">Đang tải danh sách bài hẹn giờ...</div>'
+                : visibleList.length
+                ? visibleList.map(renderSchedItemCard).join('')
+                : `<div class="schedule-empty">${
+                    state.scheduleTab === 'scheduled'
+                      ? 'Chưa có bài viết nào được lên lịch.'
+                      : 'Chưa có bài viết nào đã đăng từ lịch hẹn.'
+                  }</div>`
+            }
+          </div>
+        </section>
+      </div>
+    `;
+
+    const countrySelect = document.getElementById('schedCountrySelect');
+    const tzSelect = document.getElementById('schedTimezoneSelect');
+    const dateInput = document.getElementById('schedDateInput');
+    const timeInput = document.getElementById('schedTimeInput');
+    const contentInput = document.getElementById('schedContentInput');
+    const visSelect = document.getElementById('schedVisibilitySelect');
+    const nsfwToggle = document.getElementById('schedNsfwToggle');
+    const summaryBox = document.getElementById('schedSummaryBox');
+    const liveClockEl = document.getElementById('schedLiveClock');
+
+    const updateLiveClockAndSummary = () => {
+      const tz = tzSelect ? tzSelect.value : activeTz;
+      if (liveClockEl) {
+        const nowFormatted = formatScheduledDateTime(Date.now(), tz);
+        liveClockEl.textContent = `${nowFormatted} (${getTimezoneOffsetLabel(tz)})`;
+      }
+      if (summaryBox && dateInput && timeInput) {
+        const utcMs = zonedDateTimeToUtcMs(dateInput.value, timeInput.value, tz);
+        if (!Number.isFinite(utcMs)) {
+          summaryBox.innerHTML = '<span style="color:var(--danger);">Vui lòng chọn ngày và giờ hợp lệ.</span>';
+          return;
+        }
+        const localTz = detectBrowserTimezone();
+        const isPast = utcMs <= Date.now() + 60000;
+        const targetStr = formatScheduledDateTime(utcMs, tz);
+        const offsetStr = getTimezoneOffsetLabel(tz, utcMs);
+        const countdownStr = isPast ? 'Thời gian phải lớn hơn hiện tại ít nhất 1 phút' : formatRelativeCountdown(utcMs);
+        const localCompare =
+          localTz !== tz
+            ? `<div class="schedule-summary-local">Giờ thiết bị của bạn (${escapeHtml(localTz)}): ${escapeHtml(formatScheduledDateTime(utcMs, localTz))}</div>`
+            : '';
+        summaryBox.innerHTML = `
+          <div class="schedule-summary-main ${isPast ? 'is-error' : ''}">
+            Sẽ đăng vào: <strong>${escapeHtml(targetStr)}</strong> (${escapeHtml(tz)} · ${escapeHtml(offsetStr)})
+          </div>
+          <div class="schedule-summary-sub ${isPast ? 'is-error' : ''}">${escapeHtml(countdownStr)}</div>
+          ${localCompare}
+        `;
+      }
+    };
+
+    updateLiveClockAndSummary();
+    scheduleClockInterval = setInterval(() => {
+      if (state.view !== 'schedule') {
+        clearInterval(scheduleClockInterval);
+        scheduleClockInterval = null;
+        return;
+      }
+      updateLiveClockAndSummary();
+    }, 15000);
+
+    countrySelect?.addEventListener('change', async () => {
+      const nextCode = countrySelect.value;
+      const cObj = COUNTRY_TIMEZONE_PRESETS.find((c) => c.code === nextCode);
+      const nextTz = cObj && cObj.zones[0] ? cObj.zones[0].tz : activeTz;
+      await saveUserTimezonePreference(nextCode, nextTz);
+      renderScheduleView();
+    });
+
+    tzSelect?.addEventListener('change', async () => {
+      const nextTz = tzSelect.value;
+      const nextCode = countrySelect ? countrySelect.value : currentCountryCode;
+      await saveUserTimezonePreference(nextCode, nextTz);
+      updateLiveClockAndSummary();
+    });
+
+    contentInput?.addEventListener('input', () => {
+      if (state.scheduleDraft) state.scheduleDraft.content = contentInput.value;
+    });
+    visSelect?.addEventListener('change', () => {
+      if (state.scheduleDraft) state.scheduleDraft.visibility = visSelect.value;
+    });
+    nsfwToggle?.addEventListener('change', () => {
+      if (state.scheduleDraft) state.scheduleDraft.isNsfw = Boolean(nsfwToggle.checked);
+    });
+    dateInput?.addEventListener('change', () => {
+      if (state.scheduleDraft) state.scheduleDraft.date = dateInput.value;
+      updateLiveClockAndSummary();
+    });
+    timeInput?.addEventListener('change', () => {
+      if (state.scheduleDraft) state.scheduleDraft.time = timeInput.value;
+      updateLiveClockAndSummary();
+    });
+
+    document.getElementById('schedClearDraftBtn')?.addEventListener('click', () => {
+      const parts = getZonedDateParts(Date.now() + 60 * 60 * 1000, tzSelect ? tzSelect.value : activeTz);
+      state.scheduleDraft = {
+        content: '',
+        visibility: 'public',
+        isNsfw: false,
+        mediaItems: [],
+        quotePost: null,
+        date: parts.dateStr,
+        time: parts.timeStr,
+      };
+      renderScheduleView();
+    });
+
+    document.getElementById('schedImageInput')?.addEventListener('change', (e) => {
+      const files = Array.from(e.target.files || []);
+      e.target.value = '';
+      if (!files.length) return;
+      const current = (state.scheduleDraft && state.scheduleDraft.mediaItems) || [];
+      const imageFiles = files.filter((f) => f.type && f.type.startsWith('image/')).slice(0, Math.max(0, 4 - current.length));
+      if (!imageFiles.length) return;
+      for (const file of imageFiles) {
+        const previewUrl = URL.createObjectURL(file);
+        current.push({ type: 'image', file, previewUrl });
+      }
+      state.scheduleDraft.mediaItems = current;
+      renderScheduleView();
+    });
+
+    el.querySelectorAll('[data-sched-remove-media]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const idx = Number(btn.getAttribute('data-sched-remove-media'));
+        if (state.scheduleDraft && Array.isArray(state.scheduleDraft.mediaItems)) {
+          state.scheduleDraft.mediaItems.splice(idx, 1);
+          renderScheduleView();
+        }
+      });
+    });
+
+    el.querySelectorAll('[data-sched-preset]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const preset = btn.getAttribute('data-sched-preset');
+        const tz = tzSelect ? tzSelect.value : activeTz;
+        const nowParts = getZonedDateParts(Date.now(), tz);
+        let nextDate = nowParts.dateStr;
+        let nextTime = nowParts.timeStr;
+        if (preset === '1h') {
+          const p = getZonedDateParts(Date.now() + 60 * 60 * 1000, tz);
+          nextDate = p.dateStr;
+          nextTime = p.timeStr;
+        } else if (preset === 'tonight') {
+          const tonightUtc = zonedDateTimeToUtcMs(nowParts.dateStr, '20:00', tz);
+          if (tonightUtc <= Date.now() + 120000) {
+            const tom = getZonedDateParts(Date.now() + 24 * 60 * 60 * 1000, tz);
+            nextDate = tom.dateStr;
+          }
+          nextTime = '20:00';
+        } else if (preset === 'tomorrow_morning') {
+          const tom = getZonedDateParts(Date.now() + 24 * 60 * 60 * 1000, tz);
+          nextDate = tom.dateStr;
+          nextTime = '08:00';
+        } else if (preset === 'tomorrow_noon') {
+          const tom = getZonedDateParts(Date.now() + 24 * 60 * 60 * 1000, tz);
+          nextDate = tom.dateStr;
+          nextTime = '12:00';
+        }
+        if (dateInput) dateInput.value = nextDate;
+        if (timeInput) timeInput.value = nextTime;
+        if (state.scheduleDraft) {
+          state.scheduleDraft.date = nextDate;
+          state.scheduleDraft.time = nextTime;
+        }
+        updateLiveClockAndSummary();
+      });
+    });
+
+    document.getElementById('schedSubmitBtn')?.addEventListener('click', async () => {
+      if (!requireAuth()) return;
+      const submitBtn = document.getElementById('schedSubmitBtn');
+      const tz = tzSelect ? tzSelect.value : activeTz;
+      const countryCode = countrySelect ? countrySelect.value : currentCountryCode;
+      const content = (contentInput ? contentInput.value : '').trim();
+      const visibility = visSelect ? visSelect.value : 'public';
+      const isNsfw = Boolean(nsfwToggle && nsfwToggle.checked);
+      const mediaItems = (state.scheduleDraft && state.scheduleDraft.mediaItems) || [];
+      const quotePost = (state.scheduleDraft && state.scheduleDraft.quotePost) || null;
+      const scheduledAt = zonedDateTimeToUtcMs(dateInput ? dateInput.value : '', timeInput ? timeInput.value : '', tz);
+
+      if (!content && mediaItems.length === 0 && !quotePost) {
+        showToast('Vui lòng nhập nội dung hoặc đính kèm ảnh.');
+        return;
+      }
+      if (!Number.isFinite(scheduledAt) || scheduledAt <= Date.now() + 55000) {
+        showToast('Thời gian hẹn đăng phải lớn hơn hiện tại ít nhất 1 phút.');
+        return;
+      }
+
+      if (submitBtn) {
+        submitBtn.disabled = true;
+        submitBtn.textContent = 'Đang lưu...';
+      }
+
+      try {
+        let finalUrls = [];
+        let mediaType = mediaItems.length ? mediaItems[0].type : '';
+        if (mediaItems.length) {
+          finalUrls = await Promise.all(
+            mediaItems.map(async (item) => {
+              if (item.type === 'link_preview') return JSON.stringify(item.meta || {});
+              if (item.type === 'video_embed') return item.originalUrl || item.previewUrl;
+              if (item.file) {
+                const compressed = item.type === 'image' ? await compressImageUnder200KB(item.file) : item.file;
+                const r2Url = await uploadMediaToR2(compressed);
+                if (!r2Url) throw new Error('Không thể tải ảnh lên.');
+                return r2Url;
+              }
+              return item.previewUrl;
+            })
+          );
+        }
+
+        await saveUserTimezonePreference(countryCode, tz);
+        const res = await apiFetch('/api/scheduled-posts', {
+          method: 'POST',
+          body: JSON.stringify({
+            content,
+            media_url: finalUrls[0] || '',
+            media_urls: finalUrls,
+            media_type: mediaType,
+            visibility,
+            is_nsfw: isNsfw,
+            quote_post_id: quotePost ? quotePost.id : '',
+            scheduled_at: scheduledAt,
+            timezone: tz,
+            country_code: countryCode,
+          }),
+        });
+
+        clearComposeDraft();
+        state.quotingPost = null;
+        state.modalMediaItems = [];
+        const parts = getZonedDateParts(Date.now() + 60 * 60 * 1000, tz);
+        state.scheduleDraft = {
+          content: '',
+          visibility: 'public',
+          isNsfw: false,
+          mediaItems: [],
+          quotePost: null,
+          date: parts.dateStr,
+          time: parts.timeStr,
+        };
+        if (res && res.scheduled_post) {
+          state.scheduledPosts.unshift(res.scheduled_post);
+        }
+        state.scheduleTab = 'scheduled';
+        showToast(`Đã lên lịch đăng bài (${formatScheduledDateTime(scheduledAt, tz)}).`);
+        renderScheduleView();
+      } catch (err) {
+        showToast(`Lỗi lên lịch: ${err.message || 'Vui lòng thử lại'}`);
+      } finally {
+        if (submitBtn) {
+          submitBtn.disabled = false;
+          submitBtn.textContent = 'Xác nhận lên lịch';
+        }
+      }
+    });
+
+    el.querySelectorAll('[data-sched-tab]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.scheduleTab = btn.getAttribute('data-sched-tab') || 'scheduled';
+        renderScheduleView();
+      });
+    });
+
+    el.querySelectorAll('[data-sched-publish-now]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const id = btn.getAttribute('data-sched-publish-now');
+        if (!id) return;
+        btn.disabled = true;
+        try {
+          const res = await apiFetch(`/api/scheduled-posts/${encodeURIComponent(id)}/publish-now`, { method: 'POST' });
+          if (res && res.post) {
+            state.posts.unshift(res.post);
+          }
+          showToast('Đã đăng bài viết ngay lập tức.');
+          await loadScheduledPosts();
+        } catch (err) {
+          btn.disabled = false;
+          showToast(`Lỗi: ${err.message || 'Không thể đăng ngay'}`);
+        }
+      });
+    });
+
+    el.querySelectorAll('[data-sched-delete]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const id = btn.getAttribute('data-sched-delete');
+        if (!id) return;
+        btn.disabled = true;
+        try {
+          await apiFetch(`/api/scheduled-posts/${encodeURIComponent(id)}`, { method: 'DELETE' });
+          state.scheduledPosts = state.scheduledPosts.filter((p) => p.id !== id);
+          showToast('Đã hủy lịch bài viết.');
+          renderScheduleView();
+        } catch (err) {
+          btn.disabled = false;
+          showToast(`Lỗi: ${err.message || 'Không thể xóa'}`);
+        }
+      });
+    });
+
+    el.querySelectorAll('[data-sched-edit]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const id = btn.getAttribute('data-sched-edit');
+        const item = state.scheduledPosts.find((p) => p.id === id);
+        if (item) openRescheduleModal(item);
+      });
+    });
+
+    el.querySelectorAll('[data-open-post]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const pid = btn.getAttribute('data-open-post');
+        if (pid) navigate('post', { postId: pid });
+      });
+    });
+  }
+
+  function openRescheduleModal(item) {
+    const modal = document.getElementById('genericModal');
+    const content = document.getElementById('genericModalContent');
+    if (!modal || !content) return;
+
+    const tz = item.timezone || getUserTimezone();
+    const parts = getZonedDateParts(item.scheduled_at, tz);
+
+    content.innerHTML = `
+      <h3>Đổi lịch bài viết</h3>
+      <div class="form-field">
+        <label for="reschedContent">Nội dung</label>
+        <textarea id="reschedContent" rows="3" maxlength="10000">${escapeHtml(item.content || '')}</textarea>
+      </div>
+      <div class="schedule-datetime-grid">
+        <div class="form-field">
+          <label for="reschedDate">Ngày đăng</label>
+          <input type="date" id="reschedDate" value="${escapeHtml(parts.dateStr)}" />
+        </div>
+        <div class="form-field">
+          <label for="reschedTime">Giờ đăng (${escapeHtml(getTimezoneOffsetLabel(tz))})</label>
+          <input type="time" id="reschedTime" value="${escapeHtml(parts.timeStr)}" />
+        </div>
+      </div>
+      <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:14px;">
+        <button type="button" class="btn-secondary btn-sm" id="reschedCancelBtn">Đóng</button>
+        <button type="button" class="btn-primary btn-sm" id="reschedSaveBtn">Lưu thay đổi</button>
+      </div>
+    `;
+    modal.hidden = false;
+
+    document.getElementById('reschedCancelBtn')?.addEventListener('click', () => {
+      modal.hidden = true;
+    });
+
+    document.getElementById('reschedSaveBtn')?.addEventListener('click', async () => {
+      const saveBtn = document.getElementById('reschedSaveBtn');
+      const nextContent = (document.getElementById('reschedContent')?.value || '').trim();
+      const nextDate = document.getElementById('reschedDate')?.value || '';
+      const nextTime = document.getElementById('reschedTime')?.value || '';
+      const nextMs = zonedDateTimeToUtcMs(nextDate, nextTime, tz);
+      if (!Number.isFinite(nextMs) || nextMs <= Date.now() + 55000) {
+        showToast('Thời gian hẹn đăng phải lớn hơn hiện tại ít nhất 1 phút.');
+        return;
+      }
+      if (saveBtn) saveBtn.disabled = true;
+      try {
+        await apiFetch(`/api/scheduled-posts/${encodeURIComponent(item.id)}`, {
+          method: 'PATCH',
+          body: JSON.stringify({
+            content: nextContent,
+            scheduled_at: nextMs,
+            timezone: tz,
+          }),
+        });
+        modal.hidden = true;
+        showToast('Đã cập nhật lịch đăng bài.');
+        await loadScheduledPosts();
+      } catch (err) {
+        if (saveBtn) saveBtn.disabled = false;
+        showToast(`Lỗi: ${err.message || 'Không thể cập nhật'}`);
+      }
+    });
   }
 
   function getPostShareUrl(postId) {
@@ -7062,6 +7922,9 @@
         break;
       case 'account':
         renderAccountView();
+        break;
+      case 'schedule':
+        renderScheduleView();
         break;
       case 'post':
         renderPostDetailView();
@@ -10367,6 +11230,36 @@
         }
       });
     }
+    document.getElementById('composeScheduleBtn')?.addEventListener('click', () => {
+      if (!requireAuth()) return;
+      const textarea = document.getElementById('composeTextarea');
+      const visibilityEl = document.getElementById('composeVisibility');
+      const nsfwEl = document.getElementById('composeNsfwToggle');
+      const content = textarea ? textarea.value : '';
+      const visibility = visibilityEl ? visibilityEl.value : 'public';
+      const isNsfw = Boolean(nsfwEl && nsfwEl.checked);
+      const mediaItems = [...state.modalMediaItems];
+      const quotePost = state.quotingPost || null;
+
+      state.scheduleDraft = {
+        content,
+        visibility,
+        isNsfw,
+        mediaItems,
+        quotePost,
+        date: '',
+        time: '',
+      };
+
+      // Close compose modal silently without discarding or showing draft toast
+      const modal = document.getElementById('composeModal');
+      if (modal) {
+        modal.classList.remove('is-open', 'is-closing');
+        modal.hidden = true;
+      }
+      navigate('schedule');
+    });
+
     document.getElementById('composeSubmitBtn').addEventListener('click', async () => {
       const content = document.getElementById('composeTextarea').value.trim();
       const visibility = document.getElementById('composeVisibility').value;

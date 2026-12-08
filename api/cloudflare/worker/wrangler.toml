@@ -30,3 +30,7 @@ new_sqlite_classes = ["UserSocketDO"]
 
 # Secret (must match SPAC2_JWT_SECRET in /api/config.py):
 # Run: npx wrangler secret put SPAC2_JWT_SECRET
+
+# Cron trigger to auto-publish scheduled posts every minute
+[triggers]
+crons = ["* * * * *"]
