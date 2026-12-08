@@ -851,11 +851,14 @@
 
   function startWsFallbackPoll() {
     if (wsFallbackTimer || !isWsPilotUser()) return;
+    if (!document.hidden && (!userWs || userWs.readyState !== WebSocket.OPEN)) {
+      runCatchUpSync();
+    }
     wsFallbackTimer = setInterval(() => {
       if (!document.hidden && (!userWs || userWs.readyState !== WebSocket.OPEN)) {
         runCatchUpSync();
       }
-    }, 7000);
+    }, 2500);
   }
 
   function disconnectUserWebSocket() {
