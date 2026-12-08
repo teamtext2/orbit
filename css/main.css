@@ -5671,8 +5671,25 @@ body.is-call-view .floating-compose-fab {
 }
 
 .chat-msg-status {
+  display: inline-block;
   font-weight: 600;
   color: var(--text-muted);
+  transition: color 0.22s ease, opacity 0.2s ease;
+}
+
+.chat-msg-status.is-updating {
+  animation: chatStatusSoftShift 0.24s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes chatStatusSoftShift {
+  0% {
+    opacity: 0.25;
+    transform: translateY(2px) scale(0.97);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
 }
 
 .chat-msg-status.is-delivered {

@@ -4738,7 +4738,13 @@
       if (existingNode && existingNode.getAttribute('data-body-sig') === getChatMessageBodySig(m)) {
         const timeEl = existingNode.querySelector('.chat-msg-time');
         if (timeEl) {
+          const prevStatus = timeEl.querySelector('.chat-msg-status')?.textContent || '';
           timeEl.innerHTML = buildChatMsgTimeInnerHtml(m, isLastMine);
+          const nextStatusEl = timeEl.querySelector('.chat-msg-status');
+          if (nextStatusEl && nextStatusEl.textContent !== prevStatus) {
+            nextStatusEl.classList.add('is-updating');
+            nextStatusEl.addEventListener('animationend', () => nextStatusEl.classList.remove('is-updating'), { once: true });
+          }
           existingNode.setAttribute('data-msg-sig', sig);
           continue;
         }
