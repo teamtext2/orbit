@@ -119,6 +119,7 @@
     revealedNsfwPosts: new Set(),
     replyingTo: null,
     commentMediaItem: null,
+    inlineReplyMediaItem: null,
     pushSubscribed: false,
     lastRealtimeTs: Date.now(),
     lastChatSyncTs: Date.now(),
@@ -1780,6 +1781,7 @@
     if (view === 'post' && state.activePostId) {
       state.replyingTo = null;
       state.commentMediaItem = null;
+      state.inlineReplyMediaItem = null;
       loadPostDetail(state.activePostId);
     }
 
@@ -6489,6 +6491,32 @@
                </div>
              </div>`
           : '';
+      const isReplyingHere = Boolean(state.replyingTo && state.replyingTo.id === c.id);
+      const inlineReplyBoxHtml = isReplyingHere
+        ? `<div class="inline-reply-composer-box${isReply ? ' is-nested' : ''}" id="inlineReplyBox">
+             <div class="inline-reply-head">
+               <span>Đang trả lời <strong>@${escapeHtml(state.replyingTo.handle)}</strong></span>
+               <button type="button" class="text-btn" id="cancelReplyBtn" aria-label="Hủy trả lời">×</button>
+             </div>
+             <div class="inline-reply-row">
+               ${renderAvatar(state.user || { name: 'G' }, 'avatar-sm')}
+               <label class="comment-media-btn" title="Thêm ảnh trả lời" aria-label="Thêm ảnh trả lời">
+                 <input type="file" id="inlineReplyImageInput" accept="image/*" hidden />
+                 ${ICONS.image}
+               </label>
+               <input type="text" id="inlineReplyInput" class="comment-input" placeholder="Trả lời @${escapeHtml(state.replyingTo.handle)}..." maxlength="500" />
+               <button type="button" class="btn-primary btn-sm" id="inlineReplySubmitBtn">Send</button>
+             </div>
+             ${
+               state.inlineReplyMediaItem
+                 ? `<div class="comment-media-preview">
+                      <img src="${escapeHtml(state.inlineReplyMediaItem.previewUrl)}" alt="Preview" />
+                      <button type="button" class="media-remove-btn" id="removeInlineReplyMediaBtn" aria-label="Remove image">×</button>
+                    </div>`
+                 : ''
+             }
+           </div>`
+        : '';
       return `
       <div class="comment-item" data-comment-id="${escapeHtml(c.id)}">
         ${renderAvatar(c.user, 'avatar-sm')}
@@ -6529,6 +6557,7 @@
           </div>
         </div>
       </div>
+      ${inlineReplyBoxHtml}
     `;
     };
 
@@ -6542,24 +6571,6 @@
         </div>
       </header>
       ${renderPostCard(post, { fullText: true })}
-      ${
-        state.replyingTo
-          ? `<div class="replying-banner">
-               <div class="replying-banner-info">
-                 ${
-                   state.replyingTo.mediaUrl
-                     ? `<img class="replying-banner-thumb" src="${escapeHtml(sanitizeSafeUrl(state.replyingTo.mediaUrl, { allowDataImage: true, allowBlob: true }))}" alt="" />`
-                     : ''
-                 }
-                 <div class="replying-banner-text">
-                   <strong>Đang trả lời @${escapeHtml(state.replyingTo.handle)}</strong>
-                   ${state.replyingTo.preview ? `<span>${escapeHtml(state.replyingTo.preview)}</span>` : ''}
-                 </div>
-               </div>
-               <button type="button" class="text-btn" id="cancelReplyBtn" aria-label="Cancel reply">×</button>
-             </div>`
-          : ''
-      }
       <div class="comment-composer-wrap">
         <div class="comment-composer">
           ${renderAvatar(state.user || { name: 'G' }, 'avatar-sm')}
@@ -6567,9 +6578,7 @@
             <input type="file" id="commentImageInput" accept="image/*" hidden />
             ${ICONS.image}
           </label>
-          <input type="text" id="commentInput" class="comment-input" placeholder="${
-            state.replyingTo ? `Reply to @${escapeHtml(state.replyingTo.handle)}...` : 'Write comment...'
-          }" maxlength="500" />
+          <input type="text" id="commentInput" class="comment-input" placeholder="Write comment..." maxlength="500" />
           <button type="button" class="btn-primary btn-sm" id="commentSubmitBtn">Send</button>
         </div>
         ${
@@ -6606,6 +6615,10 @@
     if (cancelReplyBtn) {
       cancelReplyBtn.addEventListener('click', () => {
         state.replyingTo = null;
+        if (state.inlineReplyMediaItem && state.inlineReplyMediaItem.previewUrl) {
+          try { URL.revokeObjectURL(state.inlineReplyMediaItem.previewUrl); } catch {}
+        }
+        state.inlineReplyMediaItem = null;
         renderPostDetailView();
       });
     }
@@ -6642,9 +6655,15 @@
           : '';
         const mediaUrl = targetComment && targetComment.media_url ? targetComment.media_url : '';
         state.replyingTo = { id: cid, rootParentId, handle, name, preview, mediaUrl };
+        if (state.inlineReplyMediaItem && state.inlineReplyMediaItem.previewUrl) {
+          try { URL.revokeObjectURL(state.inlineReplyMediaItem.previewUrl); } catch {}
+        }
+        state.inlineReplyMediaItem = null;
         renderPostDetailView();
-        const input = document.getElementById('commentInput');
-        if (input) input.focus();
+        const box = document.getElementById('inlineReplyBox');
+        const inlineInput = document.getElementById('inlineReplyInput');
+        if (box) box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        if (inlineInput) setTimeout(() => inlineInput.focus({ preventScroll: true }), 80);
       });
     });
 
@@ -6756,14 +6775,10 @@
       });
     });
 
-    const submitComment = async () => {
+    const submitCommentPayload = async ({ text, mediaItem, replyTarget }) => {
       if (!requireAuth()) return;
-      const input = document.getElementById('commentInput');
-      const text = input ? input.value.trim() : '';
-      const mediaItem = state.commentMediaItem;
       if (!text && !mediaItem) return;
 
-      const replyTarget = state.replyingTo;
       const parentId = replyTarget ? replyTarget.rootParentId : '';
       const newComment = {
         id: `c-${Date.now()}`,
@@ -6785,8 +6800,12 @@
       post.comments = post.comments || [];
       post.comments.push(newComment);
       post.comments_count = (post.comments_count || 0) + 1;
-      state.replyingTo = null;
-      state.commentMediaItem = null;
+      if (replyTarget) {
+        state.replyingTo = null;
+        state.inlineReplyMediaItem = null;
+      } else {
+        state.commentMediaItem = null;
+      }
       saveDemoPosts();
       renderPostDetailView();
 
@@ -6815,10 +6834,98 @@
       }
     };
 
-    document.getElementById('commentSubmitBtn').addEventListener('click', submitComment);
+    const submitTopComment = () => {
+      const input = document.getElementById('commentInput');
+      const text = input ? input.value.trim() : '';
+      submitCommentPayload({ text, mediaItem: state.commentMediaItem, replyTarget: null });
+    };
+
+    document.getElementById('commentSubmitBtn').addEventListener('click', submitTopComment);
     document.getElementById('commentInput').addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') submitComment();
+      if (e.key === 'Enter') submitTopComment();
     });
+
+    const inlineReplyInputEl = document.getElementById('inlineReplyInput');
+    const inlineReplyImageInput = document.getElementById('inlineReplyImageInput');
+    const removeInlineReplyMediaBtn = document.getElementById('removeInlineReplyMediaBtn');
+    const inlineReplySubmitBtn = document.getElementById('inlineReplySubmitBtn');
+
+    if (inlineReplyImageInput) {
+      inlineReplyImageInput.addEventListener('change', () => {
+        if (!requireAuth()) return;
+        const f = inlineReplyImageInput.files && inlineReplyImageInput.files[0];
+        if (!f || !f.type.startsWith('image/')) return;
+        if (state.inlineReplyMediaItem && state.inlineReplyMediaItem.previewUrl) {
+          try { URL.revokeObjectURL(state.inlineReplyMediaItem.previewUrl); } catch {}
+        }
+        state.inlineReplyMediaItem = { file: f, previewUrl: URL.createObjectURL(f) };
+        const draftText = inlineReplyInputEl ? inlineReplyInputEl.value : '';
+        renderPostDetailView();
+        const nextInline = document.getElementById('inlineReplyInput');
+        if (nextInline) {
+          nextInline.value = draftText;
+          nextInline.focus({ preventScroll: true });
+        }
+      });
+    }
+
+    if (removeInlineReplyMediaBtn) {
+      removeInlineReplyMediaBtn.addEventListener('click', () => {
+        if (state.inlineReplyMediaItem && state.inlineReplyMediaItem.previewUrl) {
+          try { URL.revokeObjectURL(state.inlineReplyMediaItem.previewUrl); } catch {}
+        }
+        state.inlineReplyMediaItem = null;
+        const draftText = inlineReplyInputEl ? inlineReplyInputEl.value : '';
+        renderPostDetailView();
+        const nextInline = document.getElementById('inlineReplyInput');
+        if (nextInline) {
+          nextInline.value = draftText;
+          nextInline.focus({ preventScroll: true });
+        }
+      });
+    }
+
+    if (inlineReplyInputEl) {
+      inlineReplyInputEl.addEventListener('paste', (e) => {
+        const items = e.clipboardData && e.clipboardData.items ? Array.from(e.clipboardData.items) : [];
+        const imgItem = items.find((it) => it.type && it.type.startsWith('image/'));
+        if (!imgItem) return;
+        const f = imgItem.getAsFile();
+        if (!f) return;
+        e.preventDefault();
+        if (state.inlineReplyMediaItem && state.inlineReplyMediaItem.previewUrl) {
+          try { URL.revokeObjectURL(state.inlineReplyMediaItem.previewUrl); } catch {}
+        }
+        state.inlineReplyMediaItem = { file: f, previewUrl: URL.createObjectURL(f) };
+        const draftText = inlineReplyInputEl.value;
+        renderPostDetailView();
+        const nextInline = document.getElementById('inlineReplyInput');
+        if (nextInline) {
+          nextInline.value = draftText;
+          nextInline.focus({ preventScroll: true });
+        }
+      });
+      inlineReplyInputEl.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          submitCommentPayload({
+            text: inlineReplyInputEl.value.trim(),
+            mediaItem: state.inlineReplyMediaItem,
+            replyTarget: state.replyingTo,
+          });
+        }
+      });
+    }
+
+    if (inlineReplySubmitBtn) {
+      inlineReplySubmitBtn.addEventListener('click', () => {
+        const text = inlineReplyInputEl ? inlineReplyInputEl.value.trim() : '';
+        submitCommentPayload({
+          text,
+          mediaItem: state.inlineReplyMediaItem,
+          replyTarget: state.replyingTo,
+        });
+      });
+    }
   }
 
   function renderSidebars() {

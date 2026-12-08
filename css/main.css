@@ -6817,3 +6817,57 @@ body.is-call-view .floating-compose-fab {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+/* --- Inline Reply Composer Directly Under Target Comment --- */
+.inline-reply-composer-box {
+  margin: 4px 16px 10px 56px;
+  padding: 10px 12px;
+  border-radius: 16px;
+  background: var(--bg-subtle, #f7f9f9);
+  border: 1px solid rgba(252, 132, 36, 0.28);
+  box-shadow: 0 6px 18px rgba(15, 20, 25, 0.06);
+  animation: inlineReplyIn 0.18s cubic-bezier(0.22, 1.2, 0.36, 1) both;
+}
+
+.inline-reply-composer-box.is-nested {
+  margin-left: 36px;
+}
+
+@keyframes inlineReplyIn {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.inline-reply-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+  font-size: 12.5px;
+  color: var(--text-muted, #536471);
+}
+
+.inline-reply-head strong {
+  color: var(--accent, #FC8424);
+}
+
+.inline-reply-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.inline-reply-row .comment-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.inline-reply-composer-box .comment-media-preview {
+  margin: 8px 0 0 36px;
+}
