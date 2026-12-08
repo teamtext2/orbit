@@ -11,6 +11,7 @@ import {
   mapPostRows,
 } from './utils.js';
 import { sendPushToUsers } from './push.js';
+import { emitToUserSocket } from './ws.js';
 
 export const CHAT_REACTION_EMOJIS = ['❤️', '😂', '😮', '😢', '😡', '👍'];
 
@@ -460,18 +461,33 @@ async function handleGetChatMessages(env, currentUser, targetHandle, limit = 20,
 
   if (!before) {
     const nowMs = Date.now();
-    await env.DB.prepare(
+    const readRes = await env.DB.prepare(
       `UPDATE chat_messages
        SET is_delivered = 1,
            delivered_at = COALESCE(NULLIF(delivered_at, 0), ?),
            is_read = 1,
-           read_at = ?
+           read_at = ?,
+           updated_at = ?
        WHERE sender_id = ? AND receiver_id = ? AND is_read = 0`
-    ).bind(nowMs, nowMs, partner.id, currentUser.id).run();
+    ).bind(nowMs, nowMs, nowMs, partner.id, currentUser.id).run();
 
     await env.DB.prepare(
       `UPDATE notifications SET is_read = 1 WHERE user_id = ? AND actor_id = ? AND type = 'message' AND is_read = 0`
     ).bind(currentUser.id, partner.id).run().catch(() => null);
+
+    if (readRes && readRes.meta && readRes.meta.changes > 0) {
+      emitToUserSocket(
+        env,
+        partner.id,
+        {
+          type: 'chat_read',
+          partner_handle: currentUser.handle,
+          read_at: nowMs,
+          server_ts: nowMs,
+        },
+        ctx
+      );
+    }
   }
 
   const fetchLimit = limit + 1;
@@ -646,9 +662,9 @@ async function handleSendChatMessage(env, currentUser, body, corsHeaders, ctx) {
   const storedMediaUrls = validatedMediaUrls.length ? JSON.stringify(validatedMediaUrls) : '';
 
   await env.DB.prepare(
-    `INSERT INTO chat_messages (id, sender_id, receiver_id, content, shared_post_id, media_urls, reply_to_id, reply_to_preview, reply_to_sender, is_read, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`
-  ).bind(id, currentUser.id, partner.id, content, sharedPostId, storedMediaUrls, replyToId, replyToPreview, replyToSender, now).run();
+    `INSERT INTO chat_messages (id, sender_id, receiver_id, content, shared_post_id, media_urls, reply_to_id, reply_to_preview, reply_to_sender, is_read, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`
+  ).bind(id, currentUser.id, partner.id, content, sharedPostId, storedMediaUrls, replyToId, replyToPreview, replyToSender, now, now).run();
 
   if (ctx && typeof ctx.waitUntil === 'function') {
     const callMatch = content.match(/#call\/([a-zA-Z0-9_-]+)/);
@@ -708,6 +724,42 @@ async function handleSendChatMessage(env, currentUser, body, corsHeaders, ctx) {
 
   const streakResult = await updateChatStreakOnMessage(env, currentUser, partner, now + 1);
 
+  const socketMeta = {
+    sender_handle: currentUser.handle,
+    sender_name: currentUser.name,
+    sender_avatar: currentUser.avatar_url || DEFAULT_AVATAR_URL,
+    sender_verified: Number(currentUser.is_verified || 0),
+    receiver_handle: partner.handle,
+  };
+  emitToUserSocket(
+    env,
+    partner.id,
+    {
+      type: 'chat_message',
+      message: { ...message, ...socketMeta, is_mine: false, partner_handle: currentUser.handle },
+      milestone_message: streakResult.milestoneMessage
+        ? { ...streakResult.milestoneMessage, ...socketMeta, is_mine: false, partner_handle: currentUser.handle }
+        : null,
+      streak: streakResult.streak || null,
+      server_ts: Date.now(),
+    },
+    ctx
+  );
+  emitToUserSocket(
+    env,
+    currentUser.id,
+    {
+      type: 'chat_message',
+      message: { ...message, ...socketMeta, is_mine: true, partner_handle: partner.handle },
+      milestone_message: streakResult.milestoneMessage
+        ? { ...streakResult.milestoneMessage, ...socketMeta, is_mine: true, partner_handle: partner.handle }
+        : null,
+      streak: streakResult.streak || null,
+      server_ts: Date.now(),
+    },
+    ctx
+  );
+
   return json(
     {
       message,
@@ -720,7 +772,7 @@ async function handleSendChatMessage(env, currentUser, body, corsHeaders, ctx) {
   );
 }
 
-async function handleToggleChatMessageLike(env, currentUser, messageId, body, corsHeaders) {
+async function handleToggleChatMessageLike(env, currentUser, messageId, body, corsHeaders, ctx = null) {
   const msg = await env.DB.prepare(
     `SELECT id, sender_id, receiver_id, liked_by_ids FROM chat_messages WHERE id = ? LIMIT 1`
   ).bind(messageId).first();
@@ -739,12 +791,33 @@ async function handleToggleChatMessageLike(env, currentUser, messageId, body, co
     rx.map[uidKey] = emoji;
   }
 
+  const nowMs = Date.now();
   const serialized = Object.keys(rx.map).length ? JSON.stringify(rx.map) : '';
   await env.DB.prepare(
-    `UPDATE chat_messages SET liked_by_ids = ? WHERE id = ?`
-  ).bind(serialized, messageId).run();
+    `UPDATE chat_messages SET liked_by_ids = ?, updated_at = ? WHERE id = ?`
+  ).bind(serialized, nowMs, messageId).run();
 
   const updated = parseChatReactions(serialized, currentUser.id);
+  const participants = msg.sender_id === msg.receiver_id ? [msg.sender_id] : [msg.sender_id, msg.receiver_id];
+  for (const uid of participants) {
+    const viewRx = parseChatReactions(serialized, uid);
+    emitToUserSocket(
+      env,
+      uid,
+      {
+        type: 'chat_receipt',
+        receipt: {
+          id: messageId,
+          likes_count: viewRx.total,
+          liked_by_me: viewRx.liked_by_me,
+          my_reaction: viewRx.my_reaction,
+          reactions: viewRx.reactions,
+        },
+        server_ts: nowMs,
+      },
+      ctx
+    );
+  }
   return json(
     {
       id: messageId,
@@ -758,7 +831,7 @@ async function handleToggleChatMessageLike(env, currentUser, messageId, body, co
   );
 }
 
-async function handleToggleChatMessagePin(env, currentUser, messageId, corsHeaders) {
+async function handleToggleChatMessagePin(env, currentUser, messageId, corsHeaders, ctx = null) {
   const msg = await env.DB.prepare(
     `SELECT id, sender_id, receiver_id, is_pinned, deleted_at FROM chat_messages WHERE id = ? LIMIT 1`
   ).bind(messageId).first();
@@ -766,21 +839,49 @@ async function handleToggleChatMessagePin(env, currentUser, messageId, corsHeade
   if (msg.sender_id !== currentUser.id && msg.receiver_id !== currentUser.id) {
     return json({ error: 'Forbidden' }, 403, corsHeaders);
   }
+  const nowMs = Date.now();
   const nextPinned = msg.is_pinned ? 0 : 1;
-  await env.DB.prepare(`UPDATE chat_messages SET is_pinned = ? WHERE id = ?`).bind(nextPinned, messageId).run();
+  await env.DB.prepare(`UPDATE chat_messages SET is_pinned = ?, updated_at = ? WHERE id = ?`).bind(nextPinned, nowMs, messageId).run();
+  const participants = msg.sender_id === msg.receiver_id ? [msg.sender_id] : [msg.sender_id, msg.receiver_id];
+  for (const uid of participants) {
+    emitToUserSocket(
+      env,
+      uid,
+      {
+        type: 'chat_receipt',
+        receipt: { id: messageId, is_pinned: Boolean(nextPinned) },
+        server_ts: nowMs,
+      },
+      ctx
+    );
+  }
   return json({ id: messageId, is_pinned: Boolean(nextPinned) }, 200, corsHeaders);
 }
 
-async function handleDeleteChatMessage(env, currentUser, messageId, corsHeaders) {
+async function handleDeleteChatMessage(env, currentUser, messageId, corsHeaders, ctx = null) {
   const msg = await env.DB.prepare(
-    `SELECT id, sender_id FROM chat_messages WHERE id = ? LIMIT 1`
+    `SELECT id, sender_id, receiver_id FROM chat_messages WHERE id = ? LIMIT 1`
   ).bind(messageId).first();
   if (!msg) return json({ error: 'Message not found' }, 404, corsHeaders);
   if (msg.sender_id !== currentUser.id) return json({ error: 'Forbidden' }, 403, corsHeaders);
 
+  const nowMs = Date.now();
   await env.DB.prepare(
-    `UPDATE chat_messages SET deleted_at = ?, is_pinned = 0 WHERE id = ? AND sender_id = ?`
-  ).bind(Date.now(), messageId, currentUser.id).run();
+    `UPDATE chat_messages SET deleted_at = ?, is_pinned = 0, updated_at = ? WHERE id = ? AND sender_id = ?`
+  ).bind(nowMs, nowMs, messageId, currentUser.id).run();
+  const participants = msg.sender_id === msg.receiver_id ? [msg.sender_id] : [msg.sender_id, msg.receiver_id];
+  for (const uid of participants) {
+    emitToUserSocket(
+      env,
+      uid,
+      {
+        type: 'chat_receipt',
+        receipt: { id: messageId, is_deleted: true, is_pinned: false },
+        server_ts: nowMs,
+      },
+      ctx
+    );
+  }
   return json({ deleted: true, soft_deleted: true, id: messageId }, 200, corsHeaders);
 }
 
@@ -1192,11 +1293,11 @@ export async function handleChatRoute(request, url, env, currentUser, corsHeader
   const chatLikeMatch = url.pathname.match(/^\/api\/chat\/messages\/([^/]+)\/like$/);
   if (chatLikeMatch && request.method === 'POST') {
     const body = await request.json().catch(() => ({}));
-    return await handleToggleChatMessageLike(env, currentUser, decodeURIComponent(chatLikeMatch[1]), body, corsHeaders);
+    return await handleToggleChatMessageLike(env, currentUser, decodeURIComponent(chatLikeMatch[1]), body, corsHeaders, ctx);
   }
   const chatPinMatch = url.pathname.match(/^\/api\/chat\/messages\/([^/]+)\/pin$/);
   if (chatPinMatch && request.method === 'POST') {
-    return await handleToggleChatMessagePin(env, currentUser, decodeURIComponent(chatPinMatch[1]), corsHeaders);
+    return await handleToggleChatMessagePin(env, currentUser, decodeURIComponent(chatPinMatch[1]), corsHeaders, ctx);
   }
   const chatUserMatch = url.pathname.match(/^\/api\/chat\/messages\/([^/]+)$/);
   if (chatUserMatch && request.method === 'GET') {
@@ -1205,7 +1306,7 @@ export async function handleChatRoute(request, url, env, currentUser, corsHeader
     return await handleGetChatMessages(env, currentUser, decodeURIComponent(chatUserMatch[1]), limit, before, corsHeaders, ctx);
   }
   if (chatUserMatch && request.method === 'DELETE') {
-    return await handleDeleteChatMessage(env, currentUser, decodeURIComponent(chatUserMatch[1]), corsHeaders);
+    return await handleDeleteChatMessage(env, currentUser, decodeURIComponent(chatUserMatch[1]), corsHeaders, ctx);
   }
   return json({ error: 'Not Found' }, 404, corsHeaders);
 }

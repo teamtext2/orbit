@@ -120,6 +120,11 @@
     replyingTo: null,
     pushSubscribed: false,
     lastRealtimeTs: Date.now(),
+    lastChatSyncTs: Date.now(),
+    lastNotifSyncTs: Date.now(),
+    lastFeedCheckTs: Date.now(),
+    hasNewPostsBanner: false,
+    wsConnected: false,
     followingHandles: new Set(),
     followNotifyModes: {},
     openFollowNotifyMenu: false,
@@ -619,6 +624,382 @@
 
   let realtimeTimer = null;
   let realtimeBusy = false;
+  let userWs = null;
+  let wsReconnectTimer = null;
+  let wsPingTimer = null;
+  let wsFallbackTimer = null;
+  let feedCheckTimer = null;
+  let wsBackoffMs = 1500;
+  let catchUpInFlight = null;
+
+  function isWsPilotUser() {
+    return Boolean(state.token && state.user && state.user.ws_enabled);
+  }
+
+  function applyIncomingChatMessages(list) {
+    if (!Array.isArray(list) || !list.length) return;
+    const existingMids = new Set(state.chatMessages.map((m) => m.id));
+    let appendedToActive = false;
+    let latestIncomingOther = null;
+    for (const m of list) {
+      if (!m || !m.id) continue;
+      const isInThisRoom =
+        state.view === 'chat' &&
+        state.chatActiveHandle &&
+        m.partner_handle &&
+        m.partner_handle.toLowerCase() === state.chatActiveHandle.toLowerCase();
+      if (isInThisRoom) {
+        if (!existingMids.has(m.id)) {
+          state.chatMessages.push(m);
+          existingMids.add(m.id);
+          appendedToActive = true;
+        }
+      } else if (!m.is_mine) {
+        latestIncomingOther = m;
+      }
+    }
+    if (appendedToActive) {
+      state.chatMessages.sort((a, b) => Number(a.created_at || 0) - Number(b.created_at || 0));
+    }
+    if (latestIncomingOther) {
+      const callMatch = latestIncomingOther.content
+        ? String(latestIncomingOther.content).match(/#call\/([a-zA-Z0-9_-]+)/)
+        : null;
+      const previewText = callMatch
+        ? '📹 Đang gọi Video P2P cho bạn — Chạm để tham gia'
+        : latestIncomingOther.shared_post_id && !latestIncomingOther.content
+        ? 'Đã chia sẻ một bài viết với bạn'
+        : latestIncomingOther.content || 'Tin nhắn mới';
+      showInAppPopup({
+        avatar: latestIncomingOther.sender_avatar || '',
+        name: latestIncomingOther.sender_name || latestIncomingOther.sender_handle,
+        handle: latestIncomingOther.sender_handle,
+        text: previewText,
+        onClick: () => {
+          if (callMatch) navigate('call', { callRoomId: callMatch[1] });
+          else navigate('chat', { chatHandle: latestIncomingOther.partner_handle });
+        },
+      });
+    }
+    if (state.view === 'chat' && !state.chatActiveHandle) {
+      loadChatThreads();
+    } else if (appendedToActive) {
+      renderChatView();
+      scrollChatToBottom(false, true);
+      if (state.chatActiveHandle && !document.hidden) {
+        apiFetch(`/api/chat/messages/${encodeURIComponent(state.chatActiveHandle)}?limit=1`, { silent: true }).catch(() => null);
+      }
+    }
+  }
+
+  function applyIncomingChatReceipts(receipts) {
+    if (!Array.isArray(receipts) || !receipts.length || state.view !== 'chat' || !state.chatActiveHandle) return false;
+    const receiptMap = new Map(receipts.map((r) => [r.id, r]));
+    let receiptChanged = false;
+    state.chatMessages = state.chatMessages.map((m) => {
+      const r = receiptMap.get(m.id);
+      if (!r) return m;
+      const nextDelivered = r.is_delivered !== undefined ? Boolean(r.is_delivered) : Boolean(m.is_delivered);
+      const nextRead = r.is_read !== undefined ? Boolean(r.is_read) : Boolean(m.is_read);
+      const nextPinned = r.is_pinned !== undefined ? Boolean(r.is_pinned) : Boolean(m.is_pinned);
+      const nextDeleted = r.is_deleted !== undefined ? Boolean(r.is_deleted) : Boolean(m.is_deleted);
+      const nextLikes = r.likes_count !== undefined ? Number(r.likes_count || 0) : Number(m.likes_count || 0);
+      const nextLikedMe = r.liked_by_me !== undefined ? Boolean(r.liked_by_me) : Boolean(m.liked_by_me);
+      const nextMyRx = r.my_reaction !== undefined ? String(r.my_reaction || '') : String(m.my_reaction || '');
+      const nextRx = Array.isArray(r.reactions) ? r.reactions : (m.reactions || []);
+      if (
+        Boolean(m.is_delivered) !== nextDelivered ||
+        Boolean(m.is_read) !== nextRead ||
+        Boolean(m.is_pinned) !== nextPinned ||
+        Boolean(m.is_deleted) !== nextDeleted ||
+        Number(m.likes_count || 0) !== nextLikes ||
+        Boolean(m.liked_by_me) !== nextLikedMe ||
+        String(m.my_reaction || '') !== nextMyRx ||
+        JSON.stringify(m.reactions || []) !== JSON.stringify(nextRx)
+      ) {
+        receiptChanged = true;
+        return {
+          ...m,
+          is_delivered: nextDelivered,
+          is_read: nextRead,
+          is_pinned: nextPinned,
+          is_deleted: nextDeleted,
+          ...(nextDeleted ? { content: '', media_urls: [], shared_post_id: '', is_pinned: false } : {}),
+          likes_count: nextLikes,
+          liked_by_me: nextLikedMe,
+          my_reaction: nextMyRx,
+          reactions: nextRx,
+        };
+      }
+      return m;
+    });
+    if (receiptChanged) renderChatView();
+    return receiptChanged;
+  }
+
+  function applyIncomingNotifications(list) {
+    if (!Array.isArray(list) || !list.length) return false;
+    const existingNids = new Set(state.notifications.map((n) => n.id));
+    const freshNotifs = list.filter((n) => n && n.id && !existingNids.has(n.id));
+    if (!freshNotifs.length) return false;
+    state.notifications = [...freshNotifs, ...state.notifications];
+    const latest = freshNotifs[0];
+    if (latest && latest.actor_name && latest.type !== 'message') {
+      showInAppPopup({
+        avatar: latest.actor_avatar || '',
+        name: latest.actor_name,
+        handle: latest.actor_handle,
+        text: latest.message || '',
+        onClick: () => {
+          if (latest.post_id) navigate('post', { postId: latest.post_id });
+          else if (latest.actor_handle) navigate('profile', { profileHandle: latest.actor_handle });
+        },
+      });
+    }
+    return true;
+  }
+
+  function runCatchUpSync() {
+    if (!isWsPilotUser() || !state.workerOnline) return Promise.resolve();
+    if (catchUpInFlight) return catchUpInFlight;
+    catchUpInFlight = (async () => {
+      try {
+        for (let page = 0; page < 5; page += 1) {
+          const chatParam = state.view === 'chat' && state.chatActiveHandle
+            ? `&chat_partner=${encodeURIComponent(state.chatActiveHandle)}`
+            : '';
+          const data = await apiFetch(
+            `/api/realtime?scope=personal&since=${state.lastChatSyncTs}${chatParam}`,
+            { silent: true }
+          );
+          if (!data) break;
+          if (data.server_ts) {
+            state.lastChatSyncTs = data.server_ts;
+            state.lastNotifSyncTs = data.server_ts;
+          }
+          if (typeof data.unread_chat_count === 'number') {
+            state.chatUnreadCount = data.unread_chat_count;
+            updateChatBadges();
+          }
+          if (Array.isArray(data.chat_receipts) && data.chat_receipts.length) {
+            applyIncomingChatReceipts(data.chat_receipts);
+          }
+          if (Array.isArray(data.new_chat_messages) && data.new_chat_messages.length) {
+            applyIncomingChatMessages(data.new_chat_messages);
+            const lastMsgTs = Number(data.new_chat_messages[data.new_chat_messages.length - 1].created_at || 0);
+            if (data.has_more_chat && lastMsgTs > 0) {
+              state.lastChatSyncTs = lastMsgTs;
+              continue;
+            }
+          }
+          if (Array.isArray(data.new_notifications) && data.new_notifications.length) {
+            if (applyIncomingNotifications(data.new_notifications)) {
+              updateNotifBadges();
+            }
+          }
+          break;
+        }
+      } catch {
+        // Ignore transient catch-up errors
+      } finally {
+        catchUpInFlight = null;
+      }
+    })();
+    return catchUpInFlight;
+  }
+
+  function stopWsFallbackPoll() {
+    if (wsFallbackTimer) {
+      clearInterval(wsFallbackTimer);
+      wsFallbackTimer = null;
+    }
+  }
+
+  function startWsFallbackPoll() {
+    if (wsFallbackTimer || !isWsPilotUser()) return;
+    wsFallbackTimer = setInterval(() => {
+      if (!document.hidden && (!userWs || userWs.readyState !== WebSocket.OPEN)) {
+        runCatchUpSync();
+      }
+    }, 7000);
+  }
+
+  function disconnectUserWebSocket() {
+    if (wsReconnectTimer) {
+      clearTimeout(wsReconnectTimer);
+      wsReconnectTimer = null;
+    }
+    if (wsPingTimer) {
+      clearInterval(wsPingTimer);
+      wsPingTimer = null;
+    }
+    stopWsFallbackPoll();
+    if (userWs) {
+      try {
+        userWs.onopen = null;
+        userWs.onmessage = null;
+        userWs.onclose = null;
+        userWs.onerror = null;
+        userWs.close(1000, 'Reset');
+      } catch {}
+      userWs = null;
+    }
+    state.wsConnected = false;
+  }
+
+  function scheduleWsReconnect() {
+    if (wsReconnectTimer || document.hidden || !isWsPilotUser()) return;
+    const delay = wsBackoffMs;
+    wsBackoffMs = Math.min(15000, Math.round(wsBackoffMs * 1.8));
+    wsReconnectTimer = setTimeout(() => {
+      wsReconnectTimer = null;
+      connectUserWebSocket();
+    }, delay);
+  }
+
+  function connectUserWebSocket() {
+    if (!isWsPilotUser() || !state.workerOnline || document.hidden) return;
+    if (userWs && (userWs.readyState === WebSocket.OPEN || userWs.readyState === WebSocket.CONNECTING)) {
+      return;
+    }
+    const base = getApiBase();
+    const wsBase = base.replace(/^http:\/\//i, 'ws://').replace(/^https:\/\//i, 'wss://');
+    const wsUrl = `${wsBase}/api/ws?token=${encodeURIComponent(state.token)}`;
+    try {
+      userWs = new WebSocket(wsUrl);
+    } catch {
+      startWsFallbackPoll();
+      scheduleWsReconnect();
+      return;
+    }
+
+    userWs.onopen = () => {
+      state.wsConnected = true;
+      wsBackoffMs = 1500;
+      stopWsFallbackPoll();
+      runCatchUpSync();
+      if (wsPingTimer) clearInterval(wsPingTimer);
+      wsPingTimer = setInterval(() => {
+        if (userWs && userWs.readyState === WebSocket.OPEN && !document.hidden) {
+          try {
+            userWs.send('ping');
+          } catch {}
+        }
+      }, 25000);
+    };
+
+    userWs.onmessage = (ev) => {
+      let payload = null;
+      try {
+        payload = JSON.parse(ev.data);
+      } catch {
+        return;
+      }
+      if (!payload || !payload.type) return;
+      if (payload.server_ts && payload.type !== 'hello' && payload.type !== 'pong') {
+        state.lastChatSyncTs = Math.max(state.lastChatSyncTs || 0, Number(payload.server_ts) || 0);
+      }
+      if (payload.type === 'chat_message' && payload.message) {
+        if (payload.streak && state.view === 'chat' && state.chatActiveHandle && payload.message.partner_handle?.toLowerCase() === state.chatActiveHandle.toLowerCase()) {
+          state.chatActiveStreak = payload.streak;
+        }
+        const incoming = payload.milestone_message ? [payload.message, payload.milestone_message] : [payload.message];
+        applyIncomingChatMessages(incoming);
+        if (!payload.message.is_mine && !(state.view === 'chat' && state.chatActiveHandle && payload.message.partner_handle?.toLowerCase() === state.chatActiveHandle.toLowerCase())) {
+          state.chatUnreadCount = Number(state.chatUnreadCount || 0) + 1;
+          updateChatBadges();
+        }
+      } else if (payload.type === 'chat_read') {
+        if (
+          state.view === 'chat' &&
+          state.chatActiveHandle &&
+          payload.partner_handle &&
+          payload.partner_handle.toLowerCase() === state.chatActiveHandle.toLowerCase()
+        ) {
+          let changed = false;
+          state.chatMessages = state.chatMessages.map((m) => {
+            if (m.is_mine && !m.is_read) {
+              changed = true;
+              return { ...m, is_delivered: true, is_read: true };
+            }
+            return m;
+          });
+          if (changed) renderChatView();
+        }
+      } else if (payload.type === 'chat_receipt' && payload.receipt) {
+        applyIncomingChatReceipts([payload.receipt]);
+      } else if (payload.type === 'notification' && payload.notification) {
+        if (applyIncomingNotifications([payload.notification])) {
+          state.lastNotifSyncTs = Math.max(state.lastNotifSyncTs || 0, Number(payload.server_ts) || 0);
+          if (state.view === 'notifications') renderAll();
+          else updateNotifBadges();
+        }
+      }
+    };
+
+    userWs.onclose = () => {
+      state.wsConnected = false;
+      if (wsPingTimer) {
+        clearInterval(wsPingTimer);
+        wsPingTimer = null;
+      }
+      if (isWsPilotUser() && !document.hidden) {
+        startWsFallbackPoll();
+        scheduleWsReconnect();
+      }
+    };
+
+    userWs.onerror = () => {
+      state.wsConnected = false;
+      if (isWsPilotUser() && !document.hidden) {
+        startWsFallbackPoll();
+      }
+    };
+  }
+
+  async function checkFeedNewPostsOnce() {
+    if (
+      !isWsPilotUser() ||
+      !state.workerOnline ||
+      document.hidden ||
+      state.view !== 'feed' ||
+      (state.feedTab !== 'latest' && state.feedTab !== 'following') ||
+      state.hasNewPostsBanner
+    ) {
+      return;
+    }
+    try {
+      const data = await apiFetch(
+        `/api/realtime?scope=feed_check&since=${state.lastFeedCheckTs}&tab=${encodeURIComponent(state.feedTab)}`,
+        { silent: true }
+      );
+      if (data && data.has_new_posts) {
+        state.hasNewPostsBanner = true;
+        const wrap = document.getElementById('feedNewPostsWrap');
+        if (wrap) wrap.hidden = false;
+      }
+    } catch {
+      // Ignore transient feed check errors
+    }
+  }
+
+  if (typeof window !== 'undefined') {
+    window.addEventListener('online', () => {
+      if (isWsPilotUser()) {
+        connectUserWebSocket();
+        runCatchUpSync();
+      }
+    });
+    document.addEventListener('visibilitychange', () => {
+      if (!isWsPilotUser()) return;
+      if (document.hidden) {
+        stopWsFallbackPoll();
+      } else {
+        connectUserWebSocket();
+        runCatchUpSync();
+      }
+    });
+  }
 
   async function pollRealtimeOnce() {
     if (realtimeBusy || !state.workerOnline || document.hidden) return;
@@ -793,7 +1174,20 @@
   }
 
   function startRealtimeSync() {
-    if (realtimeTimer) clearInterval(realtimeTimer);
+    if (realtimeTimer) {
+      clearInterval(realtimeTimer);
+      realtimeTimer = null;
+    }
+    if (feedCheckTimer) {
+      clearInterval(feedCheckTimer);
+      feedCheckTimer = null;
+    }
+    if (isWsPilotUser()) {
+      connectUserWebSocket();
+      feedCheckTimer = setInterval(checkFeedNewPostsOnce, 40000);
+      return;
+    }
+    disconnectUserWebSocket();
     realtimeTimer = setInterval(pollRealtimeOnce, 2500);
   }
 
@@ -1375,6 +1769,7 @@
     state.feedTab = tab;
     state.feedVisibleCount = 10;
     state.feedAutoLoadBlocked = false;
+    state.hasNewPostsBanner = false;
     if (tab === 'foryou') {
       rotateForYouSeed();
     }
@@ -1403,6 +1798,7 @@
         state.feedCursor = Number.isFinite(Number(data.next_offset)) ? Number(data.next_offset) : data.posts.length;
         state.feedCache[tab] = { posts: data.posts, hasMore: state.feedHasMore, cursor: state.feedCursor };
         if (tab === 'foryou') rememberForYouPosts(data.posts);
+        state.lastFeedCheckTs = Date.now();
       }
     } catch {
       // Keep existing/cached posts on error
@@ -2196,6 +2592,10 @@
         </div>
       </div>
 
+      <div class="feed-new-posts-wrap" id="feedNewPostsWrap"${state.hasNewPostsBanner && (state.feedTab === 'latest' || state.feedTab === 'following') ? '' : ' hidden'}>
+        <button type="button" class="feed-new-posts-pill" id="feedNewPostsBtn">↑ Có bài viết mới</button>
+      </div>
+
       <div class="ptr-indicator" id="ptrIndicator" aria-hidden="true"></div>
       <div class="feed-list">
         ${
@@ -2255,6 +2655,17 @@
 
     const bannerLoginBtn = document.getElementById('bannerLoginBtn');
     if (bannerLoginBtn) bannerLoginBtn.addEventListener('click', redirectToSpac2Login);
+
+    const feedNewPostsBtn = document.getElementById('feedNewPostsBtn');
+    if (feedNewPostsBtn) {
+      feedNewPostsBtn.addEventListener('click', () => {
+        state.hasNewPostsBanner = false;
+        const wrap = document.getElementById('feedNewPostsWrap');
+        if (wrap) wrap.hidden = true;
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        loadFeedTab(state.feedTab);
+      });
+    }
   }
 
   let exploreSearchTimer = null;

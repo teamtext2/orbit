@@ -10,6 +10,8 @@
  */
 
 import { handleCallSignalRoute } from './call.js';
+import { UserSocketDO, isWsEnabledUserId, emitToUserSocket } from './ws.js';
+export { UserSocketDO };
 import {
   DEFAULT_AVATAR_URL,
   SAFE_MEDIA_MIME_EXT,
@@ -43,7 +45,7 @@ import {
 } from './recommend.js';
 
 let schemaReadyPromise = null;
-const SCHEMA_VERSION = '20261207-user-badges-v21';
+const SCHEMA_VERSION = '20261208-ws-chat-v22';
 
 async function ensureSchema(env) {
   if (!env.DB) return;
@@ -397,6 +399,12 @@ async function ensureSchema(env) {
       await env.DB.prepare(
         `CREATE INDEX IF NOT EXISTS idx_chat_receiver_delivered ON chat_messages(receiver_id, is_delivered)`
       ).run();
+      await env.DB.prepare(
+        `ALTER TABLE chat_messages ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0`
+      ).run().catch(() => null);
+      await env.DB.prepare(
+        `CREATE INDEX IF NOT EXISTS idx_chat_updated_at ON chat_messages(updated_at DESC)`
+      ).run().catch(() => null);
 
       await env.DB.prepare(
         `UPDATE users SET avatar_url = ? WHERE avatar_url IS NULL OR TRIM(avatar_url) = ''`
@@ -465,6 +473,28 @@ export default {
         return json({ status: 'ok', service: 'spac2-orbit-worker', db_ready: true, ts: Date.now() }, 200, corsHeaders);
       }
 
+      // Per-User WebSocket Upgrade Route (Hibernation DO)
+      if (url.pathname === '/api/ws' && request.method === 'GET') {
+        let wsAuthReq = request;
+        const qpToken = url.searchParams.get('token');
+        if (qpToken && !request.headers.get('Authorization')) {
+          const h = new Headers(request.headers);
+          h.set('Authorization', `Bearer ${qpToken}`);
+          wsAuthReq = new Request(request.url, { headers: h });
+        }
+        const wsAuthPayload = await verifySpac2Jwt(wsAuthReq, env);
+        const wsUser = wsAuthPayload ? await ensureOrbitUser(wsAuthPayload, env) : null;
+        if (!wsUser) return json({ error: 'Unauthorized' }, 401, corsHeaders);
+        if (!isWsEnabledUserId(env, wsUser.id)) {
+          return json({ error: 'WebSocket not enabled for this account' }, 403, corsHeaders);
+        }
+        if (!env.USER_SOCKET) {
+          return json({ error: 'USER_SOCKET binding unavailable' }, 501, corsHeaders);
+        }
+        const stub = env.USER_SOCKET.get(env.USER_SOCKET.idFromName(`u:${wsUser.id}`));
+        return await stub.fetch(request);
+      }
+
       // Resolve optional authenticated Spac2 user
       const authPayload = await verifySpac2Jwt(request, env);
       const currentUser = authPayload ? await ensureOrbitUser(authPayload, env) : null;
@@ -472,14 +502,14 @@ export default {
       // Auth & Session Sync
       if (url.pathname === '/api/auth/me' && request.method === 'GET') {
         if (!currentUser) return json({ error: 'Unauthorized' }, 401, corsHeaders);
-        return json({ user: currentUser }, 200, corsHeaders);
+        return json({ user: { ...currentUser, ws_enabled: isWsEnabledUserId(env, currentUser.id) } }, 200, corsHeaders);
       }
 
       if (url.pathname === '/api/auth/sync' && request.method === 'POST') {
         if (!authPayload) return json({ error: 'Unauthorized' }, 401, corsHeaders);
         const body = await request.json().catch(() => ({}));
         const synced = await ensureOrbitUser(authPayload, env, body.user || null);
-        return json({ user: synced }, 200, corsHeaders);
+        return json({ user: synced ? { ...synced, ws_enabled: isWsEnabledUserId(env, synced.id) } : synced }, 200, corsHeaders);
       }
 
       // Resolve Mobile Share Video Links (YouTube, Facebook, TikTok, X)
@@ -518,8 +548,9 @@ export default {
         const since = Math.max(0, Number(url.searchParams.get('since') || 0));
         const postId = (url.searchParams.get('post_id') || '').trim();
         const tab = url.searchParams.get('tab') || 'latest';
+        const scope = url.searchParams.get('scope') || 'full';
         const chatPartner = (url.searchParams.get('chat_partner') || '').replace(/^@+/, '').trim();
-        return await handleRealtimeSync(env, currentUser, since, postId, tab, corsHeaders, chatPartner);
+        return await handleRealtimeSync(env, currentUser, since, postId, tab, corsHeaders, chatPartner, scope);
       }
 
       // Impression Event Tracking
@@ -988,73 +1019,122 @@ async function handleServeMedia(key, env) {
 // ============================================================================
 
 
-async function handleRealtimeSync(env, currentUser, since, postId, tab, corsHeaders, chatPartner = '') {
+async function handleRealtimeSync(env, currentUser, since, postId, tab, corsHeaders, chatPartner = '', scope = 'full') {
   const viewerId = currentUser ? currentUser.id : -1;
   const serverTs = Date.now();
   const safeSince = since > 0 ? since : serverTs - 10000;
 
-  let newPostsSql;
-  let newPostsParams;
-  if (tab === 'following' && currentUser) {
-    newPostsSql = `
-      SELECT p.*, u.handle, u.is_verified, u.badge_country, u.badge_org_name, u.badge_org_icon,
-             COALESCE(NULLIF(op.display_name, ''), u.name) AS name,
-             COALESCE(NULLIF(op.avatar_url, ''), u.avatar_url) AS avatar_url,
-             COALESCE(NULLIF(op.bio, ''), u.bio) AS bio,
-             EXISTS(SELECT 1 FROM likes l WHERE l.post_id = p.id AND l.user_id = ?) AS liked_by_me,
-             EXISTS(SELECT 1 FROM reposts r WHERE r.post_id = p.id AND r.user_id = ?) AS reposted_by_me
-      FROM posts p
-      JOIN users u ON u.id = p.user_id
-      LEFT JOIN orbit_user_profiles op ON op.user_id = u.id
-      WHERE p.created_at > ?
-        AND (p.user_id = ? OR p.user_id IN (SELECT following_id FROM follows WHERE follower_id = ?))
-        AND p.user_id NOT IN (SELECT blocked_id FROM blocks WHERE blocker_id = ?)
-        AND p.id NOT IN (SELECT post_id FROM hidden_posts WHERE user_id = ?)
-        AND (
-          p.visibility = 'public'
-          OR (
-            p.visibility IN ('friends', 'followers')
-            AND (? > 0)
-            AND (
-              p.user_id = ?
-              OR (
-                EXISTS(SELECT 1 FROM follows f2 WHERE f2.follower_id = ? AND f2.following_id = p.user_id)
-                AND (
-                  p.visibility = 'followers'
-                  OR EXISTS(SELECT 1 FROM follows f1 WHERE f1.follower_id = p.user_id AND f1.following_id = ?)
+  if (scope === 'feed_check') {
+    let checkSql;
+    let checkParams;
+    if (tab === 'following' && currentUser) {
+      checkSql = `
+        SELECT p.id
+        FROM posts p
+        WHERE p.created_at > ?
+          AND (p.user_id = ? OR p.user_id IN (SELECT following_id FROM follows WHERE follower_id = ?))
+          AND p.user_id NOT IN (SELECT blocked_id FROM blocks WHERE blocker_id = ?)
+          AND p.id NOT IN (SELECT post_id FROM hidden_posts WHERE user_id = ?)
+          AND (
+            p.visibility = 'public'
+            OR (
+              p.visibility IN ('friends', 'followers')
+              AND (? > 0)
+              AND (
+                p.user_id = ?
+                OR (
+                  EXISTS(SELECT 1 FROM follows f2 WHERE f2.follower_id = ? AND f2.following_id = p.user_id)
+                  AND (
+                    p.visibility = 'followers'
+                    OR EXISTS(SELECT 1 FROM follows f1 WHERE f1.follower_id = p.user_id AND f1.following_id = ?)
+                  )
                 )
               )
             )
           )
-        )
-      ORDER BY p.created_at DESC LIMIT 20
-    `;
-    newPostsParams = [viewerId, viewerId, safeSince, viewerId, viewerId, viewerId, viewerId, viewerId, viewerId, viewerId, viewerId];
-  } else {
-    newPostsSql = `
-      SELECT p.*, u.handle, u.is_verified, u.badge_country, u.badge_org_name, u.badge_org_icon,
-             COALESCE(NULLIF(op.display_name, ''), u.name) AS name,
-             COALESCE(NULLIF(op.avatar_url, ''), u.avatar_url) AS avatar_url,
-             COALESCE(NULLIF(op.bio, ''), u.bio) AS bio,
-             EXISTS(SELECT 1 FROM likes l WHERE l.post_id = p.id AND l.user_id = ?) AS liked_by_me,
-             EXISTS(SELECT 1 FROM reposts r WHERE r.post_id = p.id AND r.user_id = ?) AS reposted_by_me
-      FROM posts p
-      JOIN users u ON u.id = p.user_id
-      LEFT JOIN orbit_user_profiles op ON op.user_id = u.id
-      WHERE p.created_at > ?
-        AND p.visibility = 'public'
-        AND p.user_id NOT IN (SELECT blocked_id FROM blocks WHERE blocker_id = ?)
-        AND p.id NOT IN (SELECT post_id FROM hidden_posts WHERE user_id = ?)
-      ORDER BY p.created_at DESC LIMIT 20
-    `;
-    newPostsParams = [viewerId, viewerId, safeSince, viewerId, viewerId];
+        LIMIT 1
+      `;
+      checkParams = [safeSince, viewerId, viewerId, viewerId, viewerId, viewerId, viewerId, viewerId, viewerId];
+    } else {
+      checkSql = `
+        SELECT p.id
+        FROM posts p
+        WHERE p.created_at > ?
+          AND p.visibility = 'public'
+          AND p.user_id NOT IN (SELECT blocked_id FROM blocks WHERE blocker_id = ?)
+          AND p.id NOT IN (SELECT post_id FROM hidden_posts WHERE user_id = ?)
+        LIMIT 1
+      `;
+      checkParams = [safeSince, viewerId, viewerId];
+    }
+    const checkRes = await env.DB.prepare(checkSql).bind(...checkParams).first().catch(() => null);
+    return json({ server_ts: serverTs, has_new_posts: Boolean(checkRes && checkRes.id) }, 200, corsHeaders);
+  }
+
+  let newPostsSql = '';
+  let newPostsParams = [];
+  if (scope !== 'personal') {
+    if (tab === 'following' && currentUser) {
+      newPostsSql = `
+        SELECT p.*, u.handle, u.is_verified, u.badge_country, u.badge_org_name, u.badge_org_icon,
+               COALESCE(NULLIF(op.display_name, ''), u.name) AS name,
+               COALESCE(NULLIF(op.avatar_url, ''), u.avatar_url) AS avatar_url,
+               COALESCE(NULLIF(op.bio, ''), u.bio) AS bio,
+               EXISTS(SELECT 1 FROM likes l WHERE l.post_id = p.id AND l.user_id = ?) AS liked_by_me,
+               EXISTS(SELECT 1 FROM reposts r WHERE r.post_id = p.id AND r.user_id = ?) AS reposted_by_me
+        FROM posts p
+        JOIN users u ON u.id = p.user_id
+        LEFT JOIN orbit_user_profiles op ON op.user_id = u.id
+        WHERE p.created_at > ?
+          AND (p.user_id = ? OR p.user_id IN (SELECT following_id FROM follows WHERE follower_id = ?))
+          AND p.user_id NOT IN (SELECT blocked_id FROM blocks WHERE blocker_id = ?)
+          AND p.id NOT IN (SELECT post_id FROM hidden_posts WHERE user_id = ?)
+          AND (
+            p.visibility = 'public'
+            OR (
+              p.visibility IN ('friends', 'followers')
+              AND (? > 0)
+              AND (
+                p.user_id = ?
+                OR (
+                  EXISTS(SELECT 1 FROM follows f2 WHERE f2.follower_id = ? AND f2.following_id = p.user_id)
+                  AND (
+                    p.visibility = 'followers'
+                    OR EXISTS(SELECT 1 FROM follows f1 WHERE f1.follower_id = p.user_id AND f1.following_id = ?)
+                  )
+                )
+              )
+            )
+          )
+        ORDER BY p.created_at DESC LIMIT 20
+      `;
+      newPostsParams = [viewerId, viewerId, safeSince, viewerId, viewerId, viewerId, viewerId, viewerId, viewerId, viewerId, viewerId];
+    } else {
+      newPostsSql = `
+        SELECT p.*, u.handle, u.is_verified, u.badge_country, u.badge_org_name, u.badge_org_icon,
+               COALESCE(NULLIF(op.display_name, ''), u.name) AS name,
+               COALESCE(NULLIF(op.avatar_url, ''), u.avatar_url) AS avatar_url,
+               COALESCE(NULLIF(op.bio, ''), u.bio) AS bio,
+               EXISTS(SELECT 1 FROM likes l WHERE l.post_id = p.id AND l.user_id = ?) AS liked_by_me,
+               EXISTS(SELECT 1 FROM reposts r WHERE r.post_id = p.id AND r.user_id = ?) AS reposted_by_me
+        FROM posts p
+        JOIN users u ON u.id = p.user_id
+        LEFT JOIN orbit_user_profiles op ON op.user_id = u.id
+        WHERE p.created_at > ?
+          AND p.visibility = 'public'
+          AND p.user_id NOT IN (SELECT blocked_id FROM blocks WHERE blocker_id = ?)
+          AND p.id NOT IN (SELECT post_id FROM hidden_posts WHERE user_id = ?)
+        ORDER BY p.created_at DESC LIMIT 20
+      `;
+      newPostsParams = [viewerId, viewerId, safeSince, viewerId, viewerId];
+    }
   }
 
   const promises = [
-    env.DB.prepare(newPostsSql).bind(...newPostsParams).all(),
+    newPostsSql ? env.DB.prepare(newPostsSql).bind(...newPostsParams).all() : Promise.resolve({ results: [] }),
   ];
 
-  if (postId) {
+  if (postId && scope !== 'personal') {
     promises.push(
       env.DB.prepare(
         `SELECT c.id, c.post_id, c.parent_id, c.reply_to_handle, c.reply_to_name, c.content, c.likes_count, c.created_at,
@@ -1097,14 +1177,15 @@ async function handleRealtimeSync(env, currentUser, since, postId, tab, corsHead
   let unreadChatCount = 0;
   let newChatMessages = [];
   let chatReceipts = [];
+  let hasMoreChat = false;
   if (currentUser) {
     try {
       const nowMs = Date.now();
       await env.DB.batch([
         env.DB.prepare(`UPDATE users SET last_active_at = ? WHERE id = ?`).bind(nowMs, currentUser.id),
         env.DB.prepare(
-          `UPDATE chat_messages SET is_delivered = 1, delivered_at = ? WHERE receiver_id = ? AND is_delivered = 0`
-        ).bind(nowMs, currentUser.id),
+          `UPDATE chat_messages SET is_delivered = 1, delivered_at = ?, updated_at = ? WHERE receiver_id = ? AND is_delivered = 0`
+        ).bind(nowMs, nowMs, currentUser.id),
       ]);
 
       const chatQueries = [
@@ -1123,7 +1204,7 @@ async function handleRealtimeSync(env, currentUser, since, postId, tab, corsHead
            LEFT JOIN orbit_user_profiles sop ON sop.user_id = su.id
            JOIN users ru ON ru.id = m.receiver_id
            WHERE (m.receiver_id = ? OR m.sender_id = ?) AND m.created_at > ?
-           ORDER BY m.created_at ASC LIMIT 20`
+           ORDER BY m.created_at ASC LIMIT 21`
         ).bind(currentUser.id, currentUser.id, safeSince).all(),
       ];
 
@@ -1136,15 +1217,28 @@ async function handleRealtimeSync(env, currentUser, since, postId, tab, corsHead
             env.DB.prepare(
               `SELECT m.id, m.is_delivered, m.is_read, m.is_pinned, m.deleted_at, m.liked_by_ids
                FROM chat_messages m
-               WHERE (m.sender_id = ? AND m.receiver_id = ?) OR (m.sender_id = ? AND m.receiver_id = ?)
-               ORDER BY m.created_at DESC LIMIT 20`
-            ).bind(currentUser.id, partnerRow.id, partnerRow.id, currentUser.id).all()
+               WHERE ((m.sender_id = ? AND m.receiver_id = ?) OR (m.sender_id = ? AND m.receiver_id = ?))
+                 AND (m.updated_at > ? OR m.created_at > ? OR m.updated_at = 0)
+               ORDER BY m.created_at DESC LIMIT 30`
+            ).bind(currentUser.id, partnerRow.id, partnerRow.id, currentUser.id, safeSince, safeSince).all()
           );
         }
+      } else if (scope === 'personal') {
+        chatQueries.push(
+          env.DB.prepare(
+            `SELECT m.id, m.is_delivered, m.is_read, m.is_pinned, m.deleted_at, m.liked_by_ids
+             FROM chat_messages m
+             WHERE (m.sender_id = ? OR m.receiver_id = ?) AND m.updated_at > ?
+             ORDER BY m.updated_at DESC LIMIT 30`
+          ).bind(currentUser.id, currentUser.id, safeSince).all()
+        );
       }
 
       const [unreadRow, chatRows, receiptRows] = await Promise.all(chatQueries);
       unreadChatCount = Number(unreadRow?.cnt || 0);
+      const rawChatList = chatRows && Array.isArray(chatRows.results) ? chatRows.results : [];
+      hasMoreChat = rawChatList.length > 20;
+      const slicedChatRows = rawChatList.slice(0, 20);
       if (receiptRows && Array.isArray(receiptRows.results)) {
         chatReceipts = receiptRows.results.map((r) => {
           const rx = parseChatReactions(r.liked_by_ids, currentUser.id);
@@ -1163,7 +1257,7 @@ async function handleRealtimeSync(env, currentUser, since, postId, tab, corsHead
       }
       newChatMessages = await attachSharedPostsToMessages(
         env,
-        (chatRows.results || []).map((m) => {
+        slicedChatRows.map((m) => {
           const rx = parseChatReactions(m.liked_by_ids, currentUser.id);
           const isDeleted = Number(m.deleted_at || 0) > 0;
           return {
@@ -1219,6 +1313,7 @@ async function handleRealtimeSync(env, currentUser, since, postId, tab, corsHead
       unread_chat_count: unreadChatCount,
       new_chat_messages: newChatMessages,
       chat_receipts: chatReceipts,
+      has_more_chat: hasMoreChat,
     },
     200,
     corsHeaders
@@ -2276,12 +2371,28 @@ async function handleAddComment(env, currentUser, postId, body, corsHeaders, ctx
 
   const pushTargets = [];
 
+  const wsNotifs = [];
   if (parentAuthorId && parentAuthorId !== currentUser.id) {
+    const replyNotifId = crypto.randomUUID();
     batch.push(
       env.DB.prepare(
         `INSERT INTO notifications (id, user_id, actor_id, type, post_id, message, created_at) VALUES (?, ?, ?, 'reply', ?, ?, ?)`
-      ).bind(crypto.randomUUID(), parentAuthorId, currentUser.id, postId, 'replied to your comment.', now)
+      ).bind(replyNotifId, parentAuthorId, currentUser.id, postId, 'replied to your comment.', now)
     );
+    wsNotifs.push({
+      targetUserId: parentAuthorId,
+      notification: {
+        id: replyNotifId,
+        type: 'reply',
+        post_id: postId,
+        message: 'replied to your comment.',
+        actor_handle: currentUser.handle,
+        actor_name: currentUser.name,
+        actor_avatar: currentUser.avatar_url || DEFAULT_AVATAR_URL,
+        is_read: false,
+        created_at: now,
+      },
+    });
     pushTargets.push({
       userIds: [parentAuthorId],
       payload: {
@@ -2295,11 +2406,26 @@ async function handleAddComment(env, currentUser, postId, body, corsHeaders, ctx
   }
 
   if (post.user_id !== currentUser.id && post.user_id !== parentAuthorId) {
+    const commentNotifId = crypto.randomUUID();
     batch.push(
       env.DB.prepare(
         `INSERT INTO notifications (id, user_id, actor_id, type, post_id, message, created_at) VALUES (?, ?, ?, 'comment', ?, ?, ?)`
-      ).bind(crypto.randomUUID(), post.user_id, currentUser.id, postId, 'commented on your post.', now)
+      ).bind(commentNotifId, post.user_id, currentUser.id, postId, 'commented on your post.', now)
     );
+    wsNotifs.push({
+      targetUserId: post.user_id,
+      notification: {
+        id: commentNotifId,
+        type: 'comment',
+        post_id: postId,
+        message: 'commented on your post.',
+        actor_handle: currentUser.handle,
+        actor_name: currentUser.name,
+        actor_avatar: currentUser.avatar_url || DEFAULT_AVATAR_URL,
+        is_read: false,
+        created_at: now,
+      },
+    });
     pushTargets.push({
       userIds: [post.user_id],
       payload: {
@@ -2313,6 +2439,9 @@ async function handleAddComment(env, currentUser, postId, body, corsHeaders, ctx
   }
 
   await env.DB.batch(batch);
+  for (const wn of wsNotifs) {
+    emitToUserSocket(env, wn.targetUserId, { type: 'notification', notification: wn.notification, server_ts: now }, ctx);
+  }
 
   if (pushTargets.length && ctx && typeof ctx.waitUntil === 'function') {
     ctx.waitUntil(

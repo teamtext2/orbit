@@ -6492,3 +6492,48 @@ body.is-call-view .floating-compose-fab {
   grid-template-columns: 1fr 1.35fr;
   gap: 8px;
 }
+
+/* --- New Posts Pill Banner (Latest / Following 40s Check) --- */
+.feed-new-posts-wrap {
+  display: flex;
+  justify-content: center;
+  padding: 10px 12px 2px;
+  position: sticky;
+  top: 96px;
+  z-index: 35;
+  pointer-events: none;
+}
+
+.feed-new-posts-wrap[hidden] {
+  display: none !important;
+}
+
+.feed-new-posts-pill {
+  pointer-events: auto;
+  padding: 8px 16px;
+  border-radius: 999px;
+  background: var(--accent, #FC8424);
+  color: #ffffff;
+  font-size: 13.5px;
+  font-weight: 700;
+  border: none;
+  box-shadow: 0 8px 22px rgba(252, 132, 36, 0.34);
+  cursor: pointer;
+  animation: feedNewPillDrop 0.24s cubic-bezier(0.22, 1.25, 0.36, 1) both;
+  transition: transform 0.12s ease, background-color 0.15s ease;
+}
+
+.feed-new-posts-pill:active {
+  transform: scale(0.95);
+}
+
+@keyframes feedNewPillDrop {
+  from {
+    opacity: 0;
+    transform: translateY(-10px) scale(0.92);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
