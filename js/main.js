@@ -4346,31 +4346,64 @@
         openChatMessageMenu(msg, { x: e.clientX, y: e.clientY });
       });
 
+      let clickTimer = null;
+      let pressTimer = null;
+      let startX = 0;
+      let startY = 0;
+      let moved = false;
+      let swiping = false;
+      let currentDx = 0;
+      let lastTapTime = 0;
+      const bubbleRow = row.querySelector('.chat-bubble-row');
       const bubbleEl = row.querySelector('.chat-bubble');
+      const dblWrap = row.querySelector('[data-chat-dbl-like]');
+
+      const triggerHeartLike = () => {
+        clearTimeout(clickTimer);
+        clickTimer = null;
+        document.getElementById('orbitChatMsgMenuBackdrop')?.remove();
+        toggleChatMessageLike(mid, '❤️');
+      };
+
       if (bubbleEl) {
         bubbleEl.addEventListener('click', (e) => {
           if (e.target.closest('a, button, [data-chat-gallery], [data-open-quoted-post], [data-scroll-chat-msg], [data-chat-like]')) return;
           if (window.getSelection && window.getSelection().toString().trim().length > 0) return;
           e.stopPropagation();
-          openChatMessageMenu(msg, { x: e.clientX, y: e.clientY });
+          if (e.detail >= 2) {
+            triggerHeartLike();
+            return;
+          }
+          clearTimeout(clickTimer);
+          const cx = e.clientX;
+          const cy = e.clientY;
+          clickTimer = setTimeout(() => {
+            clickTimer = null;
+            openChatMessageMenu(msg, { x: cx, y: cy });
+          }, 230);
         });
       }
 
-      let pressTimer = null;
-      let startX = 0;
-      let startY = 0;
-      let swiping = false;
-      let currentDx = 0;
-      const bubbleRow = row.querySelector('.chat-bubble-row');
+      if (dblWrap) {
+        dblWrap.addEventListener('dblclick', (e) => {
+          if (e.target.closest('[data-open-quoted-post]') || e.target.closest('a, button, [data-chat-like]')) return;
+          e.preventDefault();
+          e.stopPropagation();
+          triggerHeartLike();
+        });
+      }
 
       row.addEventListener('touchstart', (e) => {
         if (!e.touches || !e.touches[0]) return;
         startX = e.touches[0].clientX;
         startY = e.touches[0].clientY;
         currentDx = 0;
+        moved = false;
         swiping = false;
         pressTimer = setTimeout(() => {
           pressTimer = null;
+          clearTimeout(clickTimer);
+          clickTimer = null;
           try { window.getSelection()?.removeAllRanges?.(); } catch {}
           openChatMessageMenu(msg, { x: startX, y: startY });
         }, 430);
@@ -4381,46 +4414,53 @@
         const dx = e.touches[0].clientX - startX;
         const dy = e.touches[0].clientY - startY;
         if (Math.abs(dx) > 10 || Math.abs(dy) > 10) {
+          moved = true;
           clearTimeout(pressTimer);
           pressTimer = null;
         }
-        if (dx > 12 && Math.abs(dx) > Math.abs(dy) * 1.2) {
-          swiping = true;
-          currentDx = Math.min(58, dx);
-          if (bubbleRow) bubbleRow.style.transform = `translateX(${currentDx}px)`;
+        if (msg.is_mine) {
+          if (dx < -12 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+            swiping = true;
+            currentDx = Math.max(-58, dx);
+            if (bubbleRow) bubbleRow.style.transform = `translateX(${currentDx}px)`;
+          }
+        } else {
+          if (dx > 12 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+            swiping = true;
+            currentDx = Math.min(58, dx);
+            if (bubbleRow) bubbleRow.style.transform = `translateX(${currentDx}px)`;
+          }
         }
       }, { passive: true });
 
-      const finishTouch = () => {
+      const finishTouch = (e) => {
         clearTimeout(pressTimer);
         pressTimer = null;
         if (bubbleRow) bubbleRow.style.transform = '';
-        if (swiping && currentDx >= 42) {
+        if (swiping && (msg.is_mine ? currentDx <= -42 : currentDx >= 42)) {
           setChatReplyTarget(msg);
+          swiping = false;
+          currentDx = 0;
+          lastTapTime = 0;
+          return;
+        }
+        if (!swiping && !moved && e && e.type === 'touchend' && dblWrap && dblWrap.contains(e.target)) {
+          if (!e.target.closest('[data-open-quoted-post], a, button, [data-chat-like]')) {
+            const now = Date.now();
+            if (now - lastTapTime < 260) {
+              if (e.cancelable) e.preventDefault();
+              triggerHeartLike();
+              lastTapTime = 0;
+            } else {
+              lastTapTime = now;
+            }
+          }
         }
         swiping = false;
         currentDx = 0;
       };
-      row.addEventListener('touchend', finishTouch, { passive: true });
+      row.addEventListener('touchend', finishTouch);
       row.addEventListener('touchcancel', finishTouch, { passive: true });
-    });
-    chatListEl.querySelectorAll('[data-chat-dbl-like]').forEach((wrap) => {
-      let lastTap = 0;
-      wrap.addEventListener('dblclick', (e) => {
-        if (e.target.closest('[data-open-quoted-post]') || e.target.closest('a')) return;
-        toggleChatMessageLike(wrap.getAttribute('data-chat-dbl-like'));
-      });
-      wrap.addEventListener('touchend', (e) => {
-        if (e.target.closest('[data-open-quoted-post]') || e.target.closest('a') || e.target.closest('[data-chat-like]')) return;
-        const now = Date.now();
-        if (now - lastTap < 280) {
-          e.preventDefault();
-          toggleChatMessageLike(wrap.getAttribute('data-chat-dbl-like'));
-          lastTap = 0;
-        } else {
-          lastTap = now;
-        }
-      });
     });
   }
 
