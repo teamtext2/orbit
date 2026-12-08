@@ -446,6 +446,11 @@ video {
   align-items: center;
   gap: 12px;
   cursor: pointer;
+  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.18s ease;
+}
+
+.composer-launch-bar:active {
+  transform: scale(0.986);
 }
 
 .composer-launch-prompt {
@@ -457,13 +462,21 @@ video {
   border: 1px solid var(--border);
   color: var(--text-soft);
   font-size: 14.5px;
-  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+  transition:
+    transform 0.18s cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 0.18s ease,
+    border-color 0.18s ease,
+    color 0.18s ease;
 }
 
 .composer-launch-bar:hover .composer-launch-prompt {
   background: var(--bg-hover);
   border-color: var(--border-strong);
   color: var(--text-muted);
+}
+
+.composer-launch-bar:active .composer-launch-prompt {
+  background: var(--bg-hover);
 }
 
 .composer-launch-tools {
@@ -2909,6 +2922,23 @@ video {
   justify-content: center;
 }
 
+#composeModal.modal-backdrop {
+  animation: none;
+  opacity: 0;
+  transition: opacity 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: opacity;
+}
+
+#composeModal.modal-backdrop.is-open {
+  opacity: 1;
+}
+
+#composeModal.modal-backdrop.is-closing {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.22s cubic-bezier(0.4, 0, 1, 1);
+}
+
 .compose-sheet {
   width: 100%;
   height: auto;
@@ -2923,6 +2953,31 @@ video {
   user-select: none;
   -webkit-user-select: none;
   -webkit-touch-callout: none;
+}
+
+#composeModal .compose-sheet {
+  animation: none;
+  opacity: 0;
+  transform: translate3d(0, 56px, 0) scale(0.985);
+  transform-origin: center bottom;
+  backface-visibility: hidden;
+  will-change: transform, opacity;
+  transition:
+    transform 0.36s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+#composeModal.is-open .compose-sheet {
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
+}
+
+#composeModal.is-closing .compose-sheet {
+  opacity: 0;
+  transform: translate3d(0, 40px, 0) scale(0.985);
+  transition:
+    transform 0.22s cubic-bezier(0.4, 0, 1, 1),
+    opacity 0.18s ease-in;
 }
 
 @keyframes sheetSlideUp {
@@ -3410,6 +3465,27 @@ video {
     max-height: 88vh;
     border-radius: var(--radius-lg);
     box-shadow: var(--shadow-lg);
+  }
+
+  #composeModal .compose-sheet {
+    transform: translate3d(0, 22px, 0) scale(0.96);
+    transform-origin: center center;
+    transition:
+      transform 0.32s cubic-bezier(0.22, 1, 0.36, 1),
+      opacity 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  #composeModal.is-open .compose-sheet {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+
+  #composeModal.is-closing .compose-sheet {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0) scale(0.97);
+    transition:
+      transform 0.2s cubic-bezier(0.4, 0, 1, 1),
+      opacity 0.16s ease-in;
   }
 
   .compose-body {
@@ -4959,16 +5035,20 @@ video {
 }
 
 .chat-msg-row.is-mine .chat-bubble {
-  background: linear-gradient(135deg, #fc8424 0%, #f07314 100%);
-  color: #fff;
+  background: var(--bg-subtle);
+  color: var(--text);
+  border: 1px solid var(--border);
   border-bottom-right-radius: 6px;
 }
 
-.chat-msg-row.is-mine .chat-bubble a,
+.chat-msg-row.is-mine .chat-bubble a {
+  color: var(--accent);
+  text-decoration: underline;
+}
+
 .chat-msg-row.is-mine .chat-bubble .mention,
 .chat-msg-row.is-mine .chat-bubble .hashtag {
-  color: #fff;
-  text-decoration: underline;
+  color: var(--accent);
 }
 
 .chat-msg-row.is-theirs .chat-bubble {

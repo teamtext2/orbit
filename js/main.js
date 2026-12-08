@@ -8373,7 +8373,7 @@
 
   function syncComposeModalViewport() {
     const modal = document.getElementById('composeModal');
-    if (!modal || modal.hidden) return;
+    if (!modal || modal.hidden || modal.classList.contains('is-closing')) return;
     const sheet = modal.querySelector('.compose-sheet');
     if (window.visualViewport) {
       const vv = window.visualViewport;
@@ -8392,8 +8392,18 @@
   }
 
   // --- Compose Modal ---
+  let composeCloseTimer = null;
+  let composeOpenSeq = 0;
+
   async function openComposeModal(initialAction, quotePost = null) {
     if (!requireAuth()) return;
+    const action = typeof initialAction === 'string' ? initialAction : null;
+    const seq = ++composeOpenSeq;
+    if (composeCloseTimer) {
+      clearTimeout(composeCloseTimer);
+      composeCloseTimer = null;
+    }
+
     const modal = document.getElementById('composeModal');
     const avatarEl = document.getElementById('composeAvatar');
     document.getElementById('composeDisplayName').textContent = state.user.name;
@@ -8414,17 +8424,15 @@
       try {
         const rawDraft = localStorage.getItem(COMPOSE_DRAFT_KEY);
         const draftMeta = rawDraft ? JSON.parse(rawDraft) : null;
-        const draftMedia = await loadDraftMediaFromIdb();
-        if (draftMeta || draftMedia.length) {
-          if (draftMeta?.content) textarea.value = draftMeta.content;
-          if (draftMeta?.visibility && visibilityEl) visibilityEl.value = draftMeta.visibility;
-          if (nsfwToggle) nsfwToggle.checked = Boolean(draftMeta?.isNsfw);
-          if (draftMeta?.quotingPost) {
+        if (draftMeta) {
+          if (draftMeta.content) textarea.value = draftMeta.content;
+          if (draftMeta.visibility && visibilityEl) visibilityEl.value = draftMeta.visibility;
+          if (nsfwToggle) nsfwToggle.checked = Boolean(draftMeta.isNsfw);
+          if (draftMeta.quotingPost) {
             state.quotingPost = draftMeta.quotingPost;
             textarea.placeholder = 'Add a comment...';
           }
-          if (draftMedia.length) state.modalMediaItems = draftMedia;
-          restoredDraft = Boolean((draftMeta?.content || '').trim() || draftMedia.length || draftMeta?.quotingPost);
+          restoredDraft = Boolean((draftMeta.content || '').trim() || draftMeta.quotingPost);
         }
       } catch {}
     }
@@ -8433,21 +8441,54 @@
     updateComposeQuotePreview();
     updateComposeCounter();
     updateDiscardDraftBtn(restoredDraft);
+
+    modal.classList.remove('is-closing', 'is-open');
     modal.hidden = false;
     syncComposeModalViewport();
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        if (seq !== composeOpenSeq || modal.hidden || modal.classList.contains('is-closing')) return;
+        modal.classList.add('is-open');
+      });
+    });
+
     if (restoredDraft) showToast('Đã khôi phục bản nháp.');
+
+    if (!quotePost) {
+      loadDraftMediaFromIdb()
+        .then((draftMedia) => {
+          if (seq !== composeOpenSeq || modal.hidden || modal.classList.contains('is-closing')) return;
+          if (Array.isArray(draftMedia) && draftMedia.length) {
+            state.modalMediaItems = draftMedia;
+            updateComposeModalMedia();
+            updateComposeCounter();
+            updateDiscardDraftBtn(true);
+            if (!restoredDraft) showToast('Đã khôi phục bản nháp.');
+          }
+        })
+        .catch(() => {});
+    }
+
+    if (action === 'image' || action === 'camera') {
+      setTimeout(() => {
+        if (seq !== composeOpenSeq || modal.hidden || modal.classList.contains('is-closing')) return;
+        if (action === 'image') {
+          document.getElementById('composeImageInput')?.click();
+        } else {
+          document.getElementById('composeCameraInput')?.click();
+        }
+      }, 50);
+    }
+
     setTimeout(() => {
-      textarea.focus();
+      if (seq !== composeOpenSeq || modal.hidden || modal.classList.contains('is-closing')) return;
+      textarea.focus({ preventScroll: true });
       syncComposeModalViewport();
-      if (initialAction === 'image') {
-        document.getElementById('composeImageInput')?.click();
-      } else if (initialAction === 'camera') {
-        document.getElementById('composeCameraInput')?.click();
-      }
-    }, 50);
+    }, 260);
   }
 
   function closeComposeModal(discardDraft = false) {
+    ++composeOpenSeq;
     const modal = document.getElementById('composeModal');
     const textarea = document.getElementById('composeTextarea');
     const hasUnsaved = Boolean((textarea && textarea.value.trim()) || state.modalMediaItems.length || state.quotingPost);
@@ -8459,14 +8500,45 @@
       saveComposeDraft({ immediate: true });
       if (hasUnsaved) showToast('Đã lưu bản nháp.');
     }
-    if (modal) {
+    if (!modal || modal.hidden || modal.classList.contains('is-closing')) return;
+
+    if (composeCloseTimer) {
+      clearTimeout(composeCloseTimer);
+      composeCloseTimer = null;
+    }
+
+    const sheet = modal.querySelector('.compose-sheet');
+    if (textarea && document.activeElement === textarea) {
+      textarea.blur();
+    }
+    modal.classList.remove('is-open');
+    modal.classList.add('is-closing');
+
+    let finished = false;
+    const finishClose = () => {
+      if (finished) return;
+      finished = true;
+      if (composeCloseTimer) {
+        clearTimeout(composeCloseTimer);
+        composeCloseTimer = null;
+      }
+      if (sheet) sheet.removeEventListener('transitionend', onTransitionEnd);
       modal.hidden = true;
+      modal.classList.remove('is-closing', 'is-open');
       modal.style.top = '';
       modal.style.height = '';
       modal.style.bottom = '';
-      const sheet = modal.querySelector('.compose-sheet');
       if (sheet) sheet.style.maxHeight = '';
-    }
+    };
+
+    const onTransitionEnd = (e) => {
+      if (e.target === sheet && e.propertyName === 'transform') {
+        finishClose();
+      }
+    };
+
+    if (sheet) sheet.addEventListener('transitionend', onTransitionEnd);
+    composeCloseTimer = setTimeout(finishClose, 260);
   }
 
   function updateComposeModalMedia() {
