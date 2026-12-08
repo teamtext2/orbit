@@ -5376,6 +5376,7 @@
     const allThreads = state.chatThreads || [];
     const archivedThreads = allThreads.filter((t) => Boolean(t.is_archived));
     const inboxThreads = allThreads.filter((t) => !t.is_archived);
+    const archivedUnreadCount = archivedThreads.reduce((sum, t) => sum + Number(t.unread_count || 0), 0);
     const isArchivedTab = state.chatListTab === 'archived';
     const threads = isArchivedTab ? archivedThreads : inboxThreads;
     const threadHandles = new Set(allThreads.map((t) => t.user.handle.toLowerCase()));
@@ -5398,7 +5399,10 @@
         !q
           ? `<div class="feed-tabs">
               <button type="button" class="tab-btn ${!isArchivedTab ? 'is-active' : ''}" data-chat-list-tab="inbox">Tin nhắn</button>
-              <button type="button" class="tab-btn ${isArchivedTab ? 'is-active' : ''}" data-chat-list-tab="archived">Lưu trữ${archivedThreads.length ? ` (${archivedThreads.length})` : ''}</button>
+              <button type="button" class="tab-btn ${isArchivedTab ? 'is-active' : ''}" data-chat-list-tab="archived">
+                <span>Lưu trữ${archivedThreads.length ? ` (${archivedThreads.length})` : ''}</span>
+                ${archivedUnreadCount > 0 ? `<span class="chat-archive-dot" title="Có tin nhắn chưa đọc từ người lạ" aria-label="Có tin nhắn chưa đọc"></span>` : ''}
+              </button>
             </div>`
           : ''
       }

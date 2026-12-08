@@ -2154,6 +2154,17 @@ video {
   color: var(--accent, #FC8424);
 }
 
+.chat-archive-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-left: 6px;
+  border-radius: 50%;
+  background: #ef4444;
+  box-shadow: 0 0 0 2px rgba(239, 68, 68, 0.22);
+  vertical-align: middle;
+}
+
 /* Notifications */
 .notif-item {
   display: flex;

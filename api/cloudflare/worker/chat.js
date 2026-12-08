@@ -235,6 +235,7 @@ async function handleGetChatThreads(env, currentUser, corsHeaders, ctx) {
       const mUrls = isDeleted ? [] : parseMediaUrls(r.media_urls);
       partnerMap.set(partnerId, {
         partner_id: partnerId,
+        has_sent: isMine,
         last_message: {
           id: r.id,
           content: isDeleted ? 'Tin nhắn đã bị xóa' : r.content,
@@ -248,8 +249,9 @@ async function handleGetChatThreads(env, currentUser, corsHeaders, ctx) {
         },
         unread_count: isUnread ? 1 : 0,
       });
-    } else if (isUnread) {
-      partnerMap.get(partnerId).unread_count += 1;
+    } else {
+      if (isMine) partnerMap.get(partnerId).has_sent = true;
+      if (isUnread) partnerMap.get(partnerId).unread_count += 1;
     }
   }
 
@@ -259,7 +261,7 @@ async function handleGetChatThreads(env, currentUser, corsHeaders, ctx) {
   }
 
   const placeholders = partnerIds.map(() => '?').join(',');
-  const [usersRes, prefsRes, streaksRes] = await Promise.all([
+  const [usersRes, prefsRes, streaksRes, followingRes] = await Promise.all([
     env.DB.prepare(
       `SELECT u.id, u.handle, u.is_verified, u.badge_country, u.badge_org_name, u.badge_org_icon,
               COALESCE(NULLIF(op.display_name, ''), u.name) AS name,
@@ -275,9 +277,13 @@ async function handleGetChatThreads(env, currentUser, corsHeaders, ctx) {
     env.DB.prepare(
       `SELECT * FROM chat_streaks WHERE min_user_id = ? OR max_user_id = ?`
     ).bind(currentUser.id, currentUser.id).all().catch(() => ({ results: [] })),
+    env.DB.prepare(
+      `SELECT following_id FROM follows WHERE follower_id = ? AND following_id IN (${placeholders})`
+    ).bind(currentUser.id, ...partnerIds).all().catch(() => ({ results: [] })),
   ]);
 
   const { todayKey, yesterdayKey } = getOrbitDayKeys();
+  const followingSet = new Set((followingRes.results || []).map((f) => f.following_id));
   const streakMap = new Map();
   for (const s of streaksRes.results || []) {
     const pid = s.min_user_id === currentUser.id ? s.max_user_id : s.min_user_id;
@@ -288,14 +294,20 @@ async function handleGetChatThreads(env, currentUser, corsHeaders, ctx) {
   const threads = [];
   let inboxUnread = 0;
   let archivedCount = 0;
+  let archivedUnread = 0;
   for (const [pid, meta] of partnerMap.entries()) {
     const u = userById.get(pid);
     if (!u) continue;
     const pref = prefMap.get(pid);
+    const isStranger = !followingSet.has(pid) && !meta.has_sent;
     const isPinned = Boolean(pref && pref.is_pinned);
-    const isArchived = Boolean(pref && pref.is_archived);
-    if (isArchived) archivedCount += 1;
-    else inboxUnread += meta.unread_count;
+    const isArchived = pref ? Boolean(pref.is_archived) : isStranger;
+    if (isArchived) {
+      archivedCount += 1;
+      archivedUnread += meta.unread_count;
+    } else {
+      inboxUnread += meta.unread_count;
+    }
     threads.push({
       user: {
         handle: u.handle,
@@ -310,6 +322,7 @@ async function handleGetChatThreads(env, currentUser, corsHeaders, ctx) {
       unread_count: meta.unread_count,
       is_pinned: isPinned,
       is_archived: isArchived,
+      is_stranger: isStranger,
       streak: streakMap.get(pid) || { days: 0, active: false, today_done: false },
     });
   }
@@ -320,7 +333,7 @@ async function handleGetChatThreads(env, currentUser, corsHeaders, ctx) {
       Number(b.last_message?.created_at || 0) - Number(a.last_message?.created_at || 0)
   );
 
-  return json({ threads, total_unread: inboxUnread, archived_count: archivedCount }, 200, corsHeaders);
+  return json({ threads, total_unread: inboxUnread, archived_count: archivedCount, archived_unread: archivedUnread }, 200, corsHeaders);
 }
 
 async function handleGetChatUsers(env, currentUser, q, corsHeaders) {
@@ -904,7 +917,16 @@ async function handleToggleChatThreadPref(env, currentUser, targetHandle, action
   if (action === 'pin') {
     nextPinned = nextPinned ? 0 : 1;
   } else if (action === 'archive') {
-    nextArchived = nextArchived ? 0 : 1;
+    if (!existing) {
+      const [followRow, sentRow] = await Promise.all([
+        env.DB.prepare(`SELECT 1 FROM follows WHERE follower_id = ? AND following_id = ? LIMIT 1`).bind(currentUser.id, partner.id).first(),
+        env.DB.prepare(`SELECT 1 FROM chat_messages WHERE sender_id = ? AND receiver_id = ? LIMIT 1`).bind(currentUser.id, partner.id).first(),
+      ]);
+      const isStrangerDefaultArchived = !followRow && !sentRow;
+      nextArchived = isStrangerDefaultArchived ? 0 : 1;
+    } else {
+      nextArchived = nextArchived ? 0 : 1;
+    }
     if (nextArchived) nextPinned = 0;
   }
 
