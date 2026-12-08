@@ -5686,7 +5686,7 @@ body.is-call-view .floating-compose-fab {
 .chat-composer-bar {
   flex-shrink: 0;
   display: flex;
-  align-items: flex-end;
+  align-items: center;
   gap: 8px;
   padding: 10px 14px calc(10px + env(safe-area-inset-bottom, 0px));
   background: rgba(255, 255, 255, 0.96);
@@ -5695,84 +5695,22 @@ body.is-call-view .floating-compose-fab {
   border-top: 1px solid var(--border);
 }
 
-.chat-composer-tools {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  max-width: 140px;
-  overflow: hidden;
-  flex-shrink: 0;
-  transition: max-width 0.22s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.18s ease, transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), margin 0.22s ease;
-}
-
-.chat-composer-bar.is-typing .chat-composer-tools {
-  max-width: 0;
-  opacity: 0;
-  transform: scale(0.8);
-  pointer-events: none;
-  margin-right: -8px;
-}
-
-.chat-composer-expand-btn {
-  width: 34px;
-  height: 36px;
-  border-radius: 50%;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  color: var(--accent, #FC8424);
-  background: rgba(252, 132, 36, 0.1);
-  transition: transform 0.14s ease, background-color 0.15s ease;
-  animation: chatExpandBtnIn 0.2s cubic-bezier(0.22, 1.2, 0.36, 1) both;
-}
-
-.chat-composer-expand-btn[hidden] {
-  display: none !important;
-}
-
-.chat-composer-expand-btn:active {
-  transform: scale(0.9);
-}
-
-.chat-composer-expand-btn svg {
-  width: 18px;
-  height: 18px;
-}
-
-@keyframes chatExpandBtnIn {
-  from {
-    opacity: 0;
-    transform: scale(0.75);
-  }
-  to {
-    opacity: 1;
-    transform: scale(1);
-  }
-}
-
 .chat-composer-bar textarea {
   flex: 1;
   min-width: 0;
-  padding: 9px 15px;
+  padding: 10px 15px;
   border-radius: 20px;
   border: 1px solid var(--border-strong);
   background: var(--bg-subtle);
   font-size: 15px;
-  line-height: 1.42;
-  max-height: 132px;
+  line-height: 1.38;
+  max-height: 110px;
   resize: none;
   outline: none;
   overflow-y: auto;
   scrollbar-width: none;
   -ms-overflow-style: none;
-  transition: border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
-}
-
-.chat-composer-bar textarea:focus {
-  background: #ffffff;
-  border-color: rgba(252, 132, 36, 0.55);
-  box-shadow: 0 0 0 3px rgba(252, 132, 36, 0.12);
+  transition: border-color 0.15s ease, background 0.15s ease;
 }
 
 .chat-composer-bar textarea::-webkit-scrollbar {
