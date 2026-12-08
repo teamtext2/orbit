@@ -6338,3 +6338,157 @@ body.is-call-view .floating-compose-fab {
   background: rgba(15, 20, 25, 0.06);
   color: var(--text, #0f1419);
 }
+
+/* --- iOS-Style Minimalist Report Modal --- */
+.ios-report-card {
+  width: 100%;
+  max-width: 370px;
+  padding: 20px 18px 16px;
+  border-radius: 26px;
+  background: rgba(255, 255, 255, 0.94);
+  backdrop-filter: blur(28px) saturate(180%);
+  -webkit-backdrop-filter: blur(28px) saturate(180%);
+  border: 1px solid rgba(255, 255, 255, 0.85);
+  box-shadow: 0 24px 60px rgba(15, 20, 25, 0.24), 0 4px 14px rgba(15, 20, 25, 0.08);
+  animation: iosSaveSpring 0.22s cubic-bezier(0.22, 1.2, 0.36, 1) both;
+}
+
+.ios-report-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.ios-report-icon {
+  width: 42px;
+  height: 42px;
+  border-radius: 14px;
+  background: rgba(252, 132, 36, 0.12);
+  color: var(--accent, #FC8424);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.ios-report-icon svg {
+  width: 21px;
+  height: 21px;
+}
+
+.ios-report-head-text {
+  min-width: 0;
+  flex: 1;
+}
+
+.ios-report-head-text h3 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--text, #0f1419);
+  letter-spacing: -0.01em;
+}
+
+.ios-report-head-text p {
+  margin: 2px 0 0;
+  font-size: 13px;
+  color: var(--text-muted, #536471);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ios-report-reasons {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 14px;
+}
+
+.ios-report-reason-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 13px;
+  border-radius: 14px;
+  background: rgba(15, 20, 25, 0.04);
+  border: 1.5px solid transparent;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text, #0f1419);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.1s ease;
+}
+
+.ios-report-reason-item:active {
+  transform: scale(0.98);
+}
+
+.ios-report-reason-item.is-selected {
+  background: rgba(252, 132, 36, 0.1);
+  border-color: rgba(252, 132, 36, 0.45);
+  color: #c25500;
+}
+
+.ios-report-radio {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 1.8px solid rgba(15, 20, 25, 0.22);
+  flex-shrink: 0;
+  position: relative;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.ios-report-reason-item.is-selected .ios-report-radio {
+  border-color: var(--accent, #FC8424);
+  background: var(--accent, #FC8424);
+}
+
+.ios-report-reason-item.is-selected .ios-report-radio::after {
+  content: '';
+  position: absolute;
+  inset: 4px;
+  border-radius: 50%;
+  background: #fff;
+}
+
+.ios-report-details-wrap {
+  margin-bottom: 14px;
+}
+
+.ios-report-details-wrap label {
+  display: block;
+  margin-bottom: 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-muted, #536471);
+}
+
+.ios-report-details-wrap textarea {
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 14px;
+  border: 1px solid rgba(15, 20, 25, 0.1);
+  background: rgba(15, 20, 25, 0.03);
+  font-family: inherit;
+  font-size: 13.5px;
+  color: var(--text, #0f1419);
+  resize: none;
+  outline: none;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.ios-report-details-wrap textarea:focus {
+  border-color: var(--accent, #FC8424);
+  background: #fff;
+}
+
+.ios-report-actions {
+  display: grid;
+  grid-template-columns: 1fr 1.35fr;
+  gap: 8px;
+}

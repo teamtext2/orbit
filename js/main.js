@@ -8220,97 +8220,166 @@
     document.getElementById('closeHelpBtn').onclick = () => (modal.hidden = true);
   }
 
-  function openReportChatModal(handle, displayName = '') {
-    if (!requireAuth()) return;
-    const modal = document.getElementById('genericModal');
-    const content = document.getElementById('genericModalContent');
-    content.innerHTML = `
-      <h3>Báo cáo đoạn chat</h3>
-      <p style="margin:-4px 0 12px; font-size:13px; color:var(--text-muted);">${escapeHtml(displayName || `@${handle}`)}</p>
-      <div class="form-field">
-        <label for="reportReasonSelect">Lý do</label>
-        <select id="reportReasonSelect">
-          <option value="Spam">Spam / Tin nhắn rác</option>
-          <option value="Harassment or hate speech">Quấy rối hoặc ngôn từ thù ghét</option>
-          <option value="Inappropriate content">Nội dung không phù hợp</option>
-          <option value="Scam or impersonation">Lừa đảo / Giả mạo</option>
-          <option value="Other">Khác</option>
-        </select>
-      </div>
-      <div class="form-field">
-        <label for="reportDetailsInput">Chi tiết thêm (không bắt buộc)</label>
-        <textarea id="reportDetailsInput" rows="3" maxlength="400" placeholder="Mô tả vấn đề bạn gặp phải..."></textarea>
-      </div>
-      <div style="display:flex; justify-content:flex-end; gap:10px;">
-        <button type="button" class="btn-secondary btn-sm" id="cancelReportBtn">Hủy</button>
-        <button type="button" class="btn-primary btn-sm" id="submitReportBtn">Gửi báo cáo</button>
+  function openStyledReportModal({ title, subtitle = '', reasons, detailsLabel, detailsPlaceholder, cancelText, submitText, onSubmit }) {
+    document.getElementById('orbitReportModal')?.remove();
+    let selectedReason = reasons[0]?.value || 'Spam';
+    let submitting = false;
+
+    const backdrop = document.createElement('div');
+    backdrop.id = 'orbitReportModal';
+    backdrop.className = 'ios-save-modal-backdrop';
+    backdrop.innerHTML = `
+      <div class="ios-report-card" role="dialog" aria-modal="true" aria-label="${escapeHtml(title)}">
+        <div class="ios-report-head">
+          <div class="ios-report-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+              <line x1="12" y1="8" x2="12" y2="12"/>
+              <line x1="12" y1="16" x2="12.01" y2="16"/>
+            </svg>
+          </div>
+          <div class="ios-report-head-text">
+            <h3>${escapeHtml(title)}</h3>
+            ${subtitle ? `<p>${escapeHtml(subtitle)}</p>` : ''}
+          </div>
+        </div>
+
+        <div class="ios-report-reasons" role="radiogroup" aria-label="${escapeHtml(title)}">
+          ${reasons
+            .map(
+              (r, i) => `
+            <button type="button" class="ios-report-reason-item${i === 0 ? ' is-selected' : ''}" data-report-reason="${escapeHtml(r.value)}" role="radio" aria-checked="${i === 0 ? 'true' : 'false'}">
+              <span>${escapeHtml(r.label)}</span>
+              <span class="ios-report-radio" aria-hidden="true"></span>
+            </button>`
+            )
+            .join('')}
+        </div>
+
+        <div class="ios-report-details-wrap">
+          <label for="iosReportDetailsInput">${escapeHtml(detailsLabel)}</label>
+          <textarea id="iosReportDetailsInput" rows="2" maxlength="400" placeholder="${escapeHtml(detailsPlaceholder)}"></textarea>
+        </div>
+
+        <div class="ios-report-actions">
+          <button type="button" class="ios-save-btn is-secondary" id="iosReportCancelBtn">${escapeHtml(cancelText)}</button>
+          <button type="button" class="ios-save-btn is-primary" id="iosReportSubmitBtn">${escapeHtml(submitText)}</button>
+        </div>
       </div>
     `;
-    modal.hidden = false;
-    document.getElementById('cancelReportBtn').onclick = () => (modal.hidden = true);
-    document.getElementById('submitReportBtn').onclick = async () => {
-      const reason = document.getElementById('reportReasonSelect').value;
-      const details = document.getElementById('reportDetailsInput').value.trim();
-      if (state.workerOnline) {
-        try {
-          await apiFetch(`/api/chat/threads/${encodeURIComponent(handle)}/report`, {
-            method: 'POST',
-            body: JSON.stringify({ reason, details }),
-          });
-        } catch (err) {
-          showToast(`Không thể gửi báo cáo: ${err.message || 'Lỗi máy chủ'}`);
+    document.body.appendChild(backdrop);
+
+    const close = () => {
+      backdrop.classList.add('is-closing');
+      setTimeout(() => backdrop.remove(), 170);
+    };
+
+    backdrop.addEventListener('click', (e) => {
+      if (e.target === backdrop && !submitting) close();
+    });
+    document.getElementById('iosReportCancelBtn')?.addEventListener('click', () => {
+      if (!submitting) close();
+    });
+
+    backdrop.querySelectorAll('[data-report-reason]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        selectedReason = btn.getAttribute('data-report-reason') || reasons[0].value;
+        backdrop.querySelectorAll('[data-report-reason]').forEach((el) => {
+          const active = el === btn;
+          el.classList.toggle('is-selected', active);
+          el.setAttribute('aria-checked', active ? 'true' : 'false');
+        });
+      });
+    });
+
+    const submitBtn = document.getElementById('iosReportSubmitBtn');
+    submitBtn?.addEventListener('click', async () => {
+      if (submitting) return;
+      submitting = true;
+      submitBtn.disabled = true;
+      const origLabel = submitBtn.textContent;
+      submitBtn.textContent = 'Đang gửi...';
+      const details = document.getElementById('iosReportDetailsInput')?.value.trim() || '';
+      try {
+        const ok = await onSubmit(selectedReason, details);
+        if (ok) {
+          close();
           return;
         }
+      } finally {
+        submitting = false;
+        submitBtn.disabled = false;
+        submitBtn.textContent = origLabel;
       }
-      modal.hidden = true;
-      showToast('Đã gửi báo cáo. Cảm ơn bạn!');
-    };
+    });
+  }
+
+  function openReportChatModal(handle, displayName = '') {
+    if (!requireAuth()) return;
+    openStyledReportModal({
+      title: 'Báo cáo đoạn chat',
+      subtitle: displayName || `@${handle}`,
+      reasons: [
+        { value: 'Spam', label: 'Spam / Tin nhắn rác' },
+        { value: 'Harassment or hate speech', label: 'Quấy rối hoặc ngôn từ thù ghét' },
+        { value: 'Inappropriate content', label: 'Nội dung không phù hợp' },
+        { value: 'Scam or impersonation', label: 'Lừa đảo / Giả mạo' },
+        { value: 'Other', label: 'Khác' },
+      ],
+      detailsLabel: 'Chi tiết thêm (không bắt buộc)',
+      detailsPlaceholder: 'Mô tả vấn đề bạn gặp phải...',
+      cancelText: 'Hủy',
+      submitText: 'Gửi báo cáo',
+      onSubmit: async (reason, details) => {
+        if (state.workerOnline) {
+          try {
+            await apiFetch(`/api/chat/threads/${encodeURIComponent(handle)}/report`, {
+              method: 'POST',
+              body: JSON.stringify({ reason, details }),
+            });
+          } catch (err) {
+            showToast(`Không thể gửi báo cáo: ${err.message || 'Lỗi máy chủ'}`);
+            return false;
+          }
+        }
+        showToast('Đã gửi báo cáo. Cảm ơn bạn!');
+        return true;
+      },
+    });
   }
 
   function openReportPostModal(postId) {
     if (!requireAuth()) return;
-    const modal = document.getElementById('genericModal');
-    const content = document.getElementById('genericModalContent');
-    content.innerHTML = `
-      <h3>Report Post</h3>
-      <div class="form-field">
-        <label for="reportReasonSelect">Reason</label>
-        <select id="reportReasonSelect">
-          <option value="Spam">Spam</option>
-          <option value="Harassment or hate speech">Harassment or hate speech</option>
-          <option value="Inappropriate content">Inappropriate content</option>
-          <option value="Misinformation">Misinformation</option>
-          <option value="Other">Other</option>
-        </select>
-      </div>
-      <div class="form-field">
-        <label for="reportDetailsInput">Additional details (optional)</label>
-        <textarea id="reportDetailsInput" rows="3" maxlength="400" placeholder="Describe the issue..."></textarea>
-      </div>
-      <div style="display:flex; justify-content:flex-end; gap:10px;">
-        <button type="button" class="btn-secondary btn-sm" id="cancelReportBtn">Cancel</button>
-        <button type="button" class="btn-primary btn-sm" id="submitReportBtn">Submit Report</button>
-      </div>
-    `;
-    modal.hidden = false;
-    document.getElementById('cancelReportBtn').onclick = () => (modal.hidden = true);
-    document.getElementById('submitReportBtn').onclick = async () => {
-      const reason = document.getElementById('reportReasonSelect').value;
-      const details = document.getElementById('reportDetailsInput').value.trim();
-      if (state.workerOnline) {
-        try {
-          await apiFetch(`/api/posts/${encodeURIComponent(postId)}/report`, {
-            method: 'POST',
-            body: JSON.stringify({ reason, details }),
-          });
-        } catch (err) {
-          showToast(`Failed to report: ${err.message || 'Server error'}`);
-          return;
+    openStyledReportModal({
+      title: 'Báo cáo bài viết',
+      subtitle: 'Chọn lý do phù hợp nhất',
+      reasons: [
+        { value: 'Spam', label: 'Spam / Quảng cáo rác' },
+        { value: 'Harassment or hate speech', label: 'Quấy rối hoặc ngôn từ thù ghét' },
+        { value: 'Inappropriate content', label: 'Nội dung không phù hợp' },
+        { value: 'Misinformation', label: 'Thông tin sai lệch' },
+        { value: 'Other', label: 'Khác' },
+      ],
+      detailsLabel: 'Chi tiết thêm (không bắt buộc)',
+      detailsPlaceholder: 'Mô tả thêm vấn đề...',
+      cancelText: 'Hủy',
+      submitText: 'Gửi báo cáo',
+      onSubmit: async (reason, details) => {
+        if (state.workerOnline) {
+          try {
+            await apiFetch(`/api/posts/${encodeURIComponent(postId)}/report`, {
+              method: 'POST',
+              body: JSON.stringify({ reason, details }),
+            });
+          } catch (err) {
+            showToast(`Không thể gửi báo cáo: ${err.message || 'Lỗi máy chủ'}`);
+            return false;
+          }
         }
-      }
-      modal.hidden = true;
-      showToast('Report submitted. Thank you!');
-    };
+        showToast('Đã gửi báo cáo. Cảm ơn bạn!');
+        return true;
+      },
+    });
   }
 
   function isIOSDevice() {
