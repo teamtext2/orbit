@@ -3984,48 +3984,57 @@
     }
   }
 
-  function buildChatMessagesHtml(p) {
-    const loadingOlderHtml = state.chatLoadingMore
-      ? `<div class="loading-more-row" style="padding:6px 0;"><span class="mini-spinner" aria-hidden="true"></span><span>Loading older messages...</span></div>`
+  function getChatMessageSig(m, isLastMine) {
+    const rxSig = Array.isArray(m.reactions)
+      ? m.reactions.map((r) => `${r.emoji}:${r.count}`).join(',')
       : '';
-    if (state.chatLoading) {
-      return `${loadingOlderHtml}<div class="empty-state"><p>Loading messages...</p></div>`;
+    const mediaLen = Array.isArray(m.media_urls) ? m.media_urls.length : 0;
+    return [
+      m.id,
+      m.is_mine ? 1 : 0,
+      isLastMine ? 1 : 0,
+      m._sending ? 1 : 0,
+      m.is_read ? 1 : 0,
+      m.is_delivered ? 1 : 0,
+      m.is_pinned ? 1 : 0,
+      m.is_deleted ? 1 : 0,
+      m.likes_count || 0,
+      m.my_reaction || '',
+      rxSig,
+      mediaLen,
+      m.shared_post_id || '',
+      m.content || '',
+    ].join('|');
+  }
+
+  function buildSingleChatMessageHtml(m, isLastMine) {
+    const msgSig = escapeHtml(getChatMessageSig(m, isLastMine));
+    let statusHtml = '';
+    if (m.is_mine) {
+      if (m._sending) {
+        statusHtml = ` · <span class="chat-msg-status">Đang gửi...</span>`;
+      } else if (m.is_read) {
+        statusHtml = isLastMine
+          ? ` · <span class="chat-msg-status is-seen">✓✓ Đã xem</span>`
+          : ` <span class="chat-msg-status is-seen" title="Đã xem">✓✓</span>`;
+      } else if (m.is_delivered) {
+        statusHtml = isLastMine
+          ? ` · <span class="chat-msg-status is-delivered">✓✓ Đã nhận</span>`
+          : ` <span class="chat-msg-status is-delivered" title="Đã nhận">✓✓</span>`;
+      } else {
+        statusHtml = isLastMine
+          ? ` · <span class="chat-msg-status">✓ Đã gửi</span>`
+          : ` <span class="chat-msg-status" title="Đã gửi">✓</span>`;
+      }
     }
-    if (!state.chatMessages.length) {
-      return `${loadingOlderHtml}<div class="empty-state"><h3>Say hi to @${escapeHtml(p.handle)}</h3><p>Send a text message or share a post from your feed.</p></div>`;
-    }
-    const lastMineIdx = state.chatMessages.map((x) => x.is_mine).lastIndexOf(true);
-    return (
-      loadingOlderHtml +
-      state.chatMessages
-        .map((m, idx) => {
-          const isLastMine = m.is_mine && idx === lastMineIdx;
-          let statusHtml = '';
-          if (m.is_mine) {
-            if (m._sending) {
-              statusHtml = ` · <span class="chat-msg-status">Đang gửi...</span>`;
-            } else if (m.is_read) {
-              statusHtml = isLastMine
-                ? ` · <span class="chat-msg-status is-seen">✓✓ Đã xem</span>`
-                : ` <span class="chat-msg-status is-seen" title="Đã xem">✓✓</span>`;
-            } else if (m.is_delivered) {
-              statusHtml = isLastMine
-                ? ` · <span class="chat-msg-status is-delivered">✓✓ Đã nhận</span>`
-                : ` <span class="chat-msg-status is-delivered" title="Đã nhận">✓✓</span>`;
-            } else {
-              statusHtml = isLastMine
-                ? ` · <span class="chat-msg-status">✓ Đã gửi</span>`
-                : ` <span class="chat-msg-status" title="Đã gửi">✓</span>`;
-            }
-          }
-          const milestoneMeta = !m.is_deleted ? parseStreakMilestoneMessage(m) : null;
-          if (milestoneMeta) {
-            const cachedCard = streakCardBlobCache.get(m.id);
-            const cardSrc = cachedCard
-              ? `src="${escapeHtml(cachedCard.url)}"`
-              : `data-streak-card-id="${escapeHtml(m.id)}" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"`;
-            return `
-            <div class="chat-streak-milestone-row" data-chat-msg-id="${escapeHtml(m.id)}">
+    const milestoneMeta = !m.is_deleted ? parseStreakMilestoneMessage(m) : null;
+    if (milestoneMeta) {
+      const cachedCard = streakCardBlobCache.get(m.id);
+      const cardSrc = cachedCard
+        ? `src="${escapeHtml(cachedCard.url)}"`
+        : `data-streak-card-id="${escapeHtml(m.id)}" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"`;
+      return `
+            <div class="chat-streak-milestone-row" data-chat-msg-id="${escapeHtml(m.id)}" data-msg-sig="${msgSig}">
               <div class="chat-streak-milestone-card" data-streak-open="${escapeHtml(m.id)}">
                 <img ${cardSrc} alt="Chuỗi ${milestoneMeta.days} ngày" />
                 <div class="chat-streak-milestone-footer">
@@ -4034,17 +4043,17 @@
                 </div>
               </div>
             </div>`;
-          }
-          const callLinkMatch = m.content ? String(m.content).match(/#call\/([a-zA-Z0-9_-]+)/) : null;
-          const callRoomId = callLinkMatch ? callLinkMatch[1] : '';
-          const callEnded = Boolean(callRoomId && /\[ended\]/i.test(String(m.content || '')));
-          const stickerId =
-            typeof m.content === 'string' && m.content.startsWith('__ORBIT_STICKER__:')
-              ? m.content.slice('__ORBIT_STICKER__:'.length).trim()
-              : '';
-          const emojiStickerCount = !callRoomId && !stickerId ? isPureEmojiSticker(m.content) : 0;
-          const bubbleHtml = callRoomId
-            ? `<div class="call-invite-card ${callEnded ? 'is-ended' : ''}">
+    }
+    const callLinkMatch = m.content ? String(m.content).match(/#call\/([a-zA-Z0-9_-]+)/) : null;
+    const callRoomId = callLinkMatch ? callLinkMatch[1] : '';
+    const callEnded = Boolean(callRoomId && /\[ended\]/i.test(String(m.content || '')));
+    const stickerId =
+      typeof m.content === 'string' && m.content.startsWith('__ORBIT_STICKER__:')
+        ? m.content.slice('__ORBIT_STICKER__:'.length).trim()
+        : '';
+    const emojiStickerCount = !callRoomId && !stickerId ? isPureEmojiSticker(m.content) : 0;
+    const bubbleHtml = callRoomId
+      ? `<div class="call-invite-card ${callEnded ? 'is-ended' : ''}">
                 <div class="call-invite-head">
                   <span class="call-invite-icon">${ICONS.video}</span>
                   <div class="call-invite-meta">
@@ -4058,34 +4067,34 @@
                     : `<button type="button" class="btn-primary btn-sm" data-join-call="${escapeHtml(callRoomId)}">Tham gia cuộc gọi</button>`
                 }
               </div>`
-            : stickerId
-            ? `<div class="chat-sticker-bubble">${renderOrbitBadgeStickerSvg(stickerId, 126) || escapeHtml(stickerId)}</div>`
-            : emojiStickerCount > 0
-            ? `<div class="chat-emoji-sticker-bubble ${emojiStickerCount === 1 ? 'is-single' : ''}">${escapeHtml(String(m.content).trim())}</div>`
-            : m.content
-            ? `<div class="chat-bubble">${formatPostText(m.content)}</div>`
-            : '';
-          const mUrls = (Array.isArray(m.media_urls) ? m.media_urls : [])
-            .map((u) => sanitizeSafeUrl(u, { allowDataImage: true, allowBlob: true }))
-            .filter(Boolean);
-          let chatMediaHtml = '';
-          if (mUrls.length === 1) {
-            const raw = mUrls[0];
-            const cached = chatMediaBlobCache.get(raw);
-            const srcAttr = cached
-              ? `src="${escapeHtml(cached)}"`
-              : raw.startsWith('/api/chat/media/')
-              ? `data-chat-enc-src="${escapeHtml(raw)}" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"`
-              : `src="${escapeHtml(raw)}"`;
-            chatMediaHtml = `
+      : stickerId
+      ? `<div class="chat-sticker-bubble">${renderOrbitBadgeStickerSvg(stickerId, 126) || escapeHtml(stickerId)}</div>`
+      : emojiStickerCount > 0
+      ? `<div class="chat-emoji-sticker-bubble ${emojiStickerCount === 1 ? 'is-single' : ''}">${escapeHtml(String(m.content).trim())}</div>`
+      : m.content
+      ? `<div class="chat-bubble">${formatPostText(m.content)}</div>`
+      : '';
+    const mUrls = (Array.isArray(m.media_urls) ? m.media_urls : [])
+      .map((u) => sanitizeSafeUrl(u, { allowDataImage: true, allowBlob: true }))
+      .filter(Boolean);
+    let chatMediaHtml = '';
+    if (mUrls.length === 1) {
+      const raw = mUrls[0];
+      const cached = chatMediaBlobCache.get(raw);
+      const srcAttr = cached
+        ? `src="${escapeHtml(cached)}"`
+        : raw.startsWith('/api/chat/media/')
+        ? `data-chat-enc-src="${escapeHtml(raw)}" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"`
+        : `src="${escapeHtml(raw)}"`;
+      chatMediaHtml = `
               <div class="chat-media-box is-single" data-chat-gallery="${escapeHtml(m.id)}" data-chat-gallery-idx="0">
                 <img ${srcAttr} alt="Chat photo" loading="lazy" />
               </div>`;
-          } else if (mUrls.length > 1) {
-            const visible = mUrls.slice(0, 4);
-            const extra = mUrls.length - 4;
-            const gridCls = mUrls.length === 3 ? 'is-three' : '';
-            chatMediaHtml = `
+    } else if (mUrls.length > 1) {
+      const visible = mUrls.slice(0, 4);
+      const extra = mUrls.length - 4;
+      const gridCls = mUrls.length === 3 ? 'is-three' : '';
+      chatMediaHtml = `
               <div class="chat-media-box">
                 <div class="chat-media-grid ${gridCls}">
                   ${visible
@@ -4105,24 +4114,24 @@
                     .join('')}
                 </div>
               </div>`;
-          }
-          if (m.is_deleted) {
-            return `
-            <div class="chat-msg-row ${m.is_mine ? 'is-mine' : 'is-theirs'}" data-chat-msg-id="${escapeHtml(m.id)}">
+    }
+    if (m.is_deleted) {
+      return `
+            <div class="chat-msg-row ${m.is_mine ? 'is-mine' : 'is-theirs'}" data-chat-msg-id="${escapeHtml(m.id)}" data-msg-sig="${msgSig}">
               <div class="chat-bubble-row">
                 <div class="chat-bubble is-deleted">Tin nhắn đã bị xóa</div>
               </div>
               <div class="chat-msg-time">${formatRelativeTime(m.created_at)}</div>
             </div>`;
-          }
-          const replyQuoteHtml = m.reply_to_preview
-            ? `<div class="chat-reply-quote" data-scroll-chat-msg="${escapeHtml(m.reply_to_id)}">
+    }
+    const replyQuoteHtml = m.reply_to_preview
+      ? `<div class="chat-reply-quote" data-scroll-chat-msg="${escapeHtml(m.reply_to_id)}">
                 <strong>${escapeHtml(m.reply_to_sender || 'Trả lời')}</strong>
                 <span>${escapeHtml(m.reply_to_preview)}</span>
               </div>`
-            : '';
-          return `
-            <div class="chat-msg-row ${m.is_mine ? 'is-mine' : 'is-theirs'}" data-chat-msg-id="${escapeHtml(m.id)}">
+      : '';
+    return `
+            <div class="chat-msg-row ${m.is_mine ? 'is-mine' : 'is-theirs'}" data-chat-msg-id="${escapeHtml(m.id)}" data-msg-sig="${msgSig}">
               <div class="chat-bubble-row">
                 <div class="chat-bubble-wrap" data-chat-dbl-like="${escapeHtml(m.id)}">
                   ${replyQuoteHtml}
@@ -4150,9 +4159,107 @@
               </div>
               <div class="chat-msg-time">${formatRelativeTime(m.created_at)}${m.is_pinned ? ' · 📌 Đã ghim' : ''}${statusHtml}</div>
             </div>`;
-        })
-        .join('')
+  }
+
+  function buildChatMessagesHtml(p) {
+    const loadingOlderHtml = state.chatLoadingMore
+      ? `<div class="loading-more-row" style="padding:6px 0;"><span class="mini-spinner" aria-hidden="true"></span><span>Loading older messages...</span></div>`
+      : '';
+    if (state.chatLoading) {
+      return `${loadingOlderHtml}<div class="empty-state chat-loading-state"><p>Loading messages...</p></div>`;
+    }
+    if (!state.chatMessages.length) {
+      return `${loadingOlderHtml}<div class="empty-state chat-empty-state"><h3>Say hi to @${escapeHtml(p.handle)}</h3><p>Send a text message or share a post from your feed.</p></div>`;
+    }
+    const lastMineIdx = state.chatMessages.map((x) => x.is_mine).lastIndexOf(true);
+    return (
+      loadingOlderHtml +
+      state.chatMessages.map((m, idx) => buildSingleChatMessageHtml(m, Boolean(m.is_mine && idx === lastMineIdx))).join('')
     );
+  }
+
+  function syncChatMessagesDom(existingList, p) {
+    if (!existingList) return;
+    if (state.chatLoading) {
+      if (!existingList.querySelector('.chat-loading-state')) {
+        existingList.innerHTML = buildChatMessagesHtml(p);
+      }
+      return;
+    }
+    if (!state.chatMessages.length) {
+      if (!existingList.querySelector('.chat-empty-state')) {
+        existingList.innerHTML = buildChatMessagesHtml(p);
+      }
+      return;
+    }
+
+    existingList.querySelectorAll('.empty-state').forEach((el) => el.remove());
+
+    const existingLoadingRow = existingList.querySelector('.loading-more-row');
+    if (state.chatLoadingMore) {
+      if (!existingLoadingRow) {
+        const loader = document.createElement('div');
+        loader.className = 'loading-more-row';
+        loader.style.padding = '6px 0';
+        loader.innerHTML = '<span class="mini-spinner" aria-hidden="true"></span><span>Loading older messages...</span>';
+        existingList.prepend(loader);
+      }
+    } else if (existingLoadingRow) {
+      existingLoadingRow.remove();
+    }
+
+    const existingNodesMap = new Map();
+    existingList.querySelectorAll(':scope > [data-chat-msg-id]').forEach((node) => {
+      const mid = node.getAttribute('data-chat-msg-id');
+      if (mid) existingNodesMap.set(mid, node);
+    });
+
+    const targetIds = new Set(state.chatMessages.map((m) => String(m.id)));
+    for (const [mid, node] of existingNodesMap.entries()) {
+      if (!targetIds.has(mid)) {
+        node.remove();
+        existingNodesMap.delete(mid);
+      }
+    }
+
+    const lastMineIdx = state.chatMessages.map((x) => x.is_mine).lastIndexOf(true);
+    for (let idx = 0; idx < state.chatMessages.length; idx += 1) {
+      const m = state.chatMessages[idx];
+      const mid = String(m.id);
+      const isLastMine = Boolean(m.is_mine && idx === lastMineIdx);
+      const sig = getChatMessageSig(m, isLastMine);
+      const existingNode = existingNodesMap.get(mid);
+
+      if (existingNode && existingNode.getAttribute('data-msg-sig') === sig) {
+        continue;
+      }
+
+      const tmpWrap = document.createElement('div');
+      tmpWrap.innerHTML = buildSingleChatMessageHtml(m, isLastMine).trim();
+      const newNode = tmpWrap.firstElementChild;
+      if (!newNode) continue;
+      bindChatMessagesEvents(tmpWrap);
+
+      if (existingNode) {
+        existingNode.replaceWith(newNode);
+        existingNodesMap.set(mid, newNode);
+      } else {
+        let anchorNode = null;
+        for (let j = idx + 1; j < state.chatMessages.length; j += 1) {
+          const candidate = existingNodesMap.get(String(state.chatMessages[j].id));
+          if (candidate && candidate.parentNode === existingList) {
+            anchorNode = candidate;
+            break;
+          }
+        }
+        if (anchorNode) {
+          existingList.insertBefore(newNode, anchorNode);
+        } else {
+          existingList.appendChild(newNode);
+        }
+        existingNodesMap.set(mid, newNode);
+      }
+    }
   }
 
   function bindChatMessagesEvents(chatListEl) {
@@ -4364,11 +4471,13 @@
         const prevTop = existingList.scrollTop;
         const prevHeight = existingList.scrollHeight;
         const wasNearBottom = prevHeight - prevTop - existingList.clientHeight < 140;
-        existingList.innerHTML = buildChatMessagesHtml(p);
-        bindChatMessagesEvents(existingList);
+        syncChatMessagesDom(existingList, p);
         updateChatPinnedBar();
         const headerUser = el.querySelector('.chat-room-header-user');
-        if (headerUser && p.name) {
+        const st = state.chatActiveStreak;
+        const headerSig = `${p.name || ''}|${p.handle || ''}|${p.avatar_url || ''}|${p.is_verified || 0}|${p.badge_country || ''}|${p.badge_org_icon || ''}|${st ? st.days : 0}|${st && st.today_done ? 1 : 0}`;
+        if (headerUser && p.name && headerUser.getAttribute('data-header-sig') !== headerSig) {
+          headerUser.setAttribute('data-header-sig', headerSig);
           headerUser.innerHTML = `
             ${renderStreakAvatar(p, state.chatActiveStreak, 'avatar-sm')}
             <div class="chat-room-header-meta">
@@ -4378,12 +4487,12 @@
           `;
           document.getElementById('chatHeaderStreakBtn')?.addEventListener('click', (e) => {
             e.stopPropagation();
-            const st = state.chatActiveStreak;
-            if (!st || st.days < 1) return;
+            const curSt = state.chatActiveStreak;
+            if (!curSt || curSt.days < 1) return;
             showToast(
-              st.today_done
-                ? `🔥 Chuỗi ${st.days} ngày liên tiếp · Hôm nay cả 2 đã nhắn!`
-                : `🔥 Chuỗi ${st.days} ngày liên tiếp · Nhắn thêm hôm nay để giữ chuỗi!`
+              curSt.today_done
+                ? `🔥 Chuỗi ${curSt.days} ngày liên tiếp · Hôm nay cả 2 đã nhắn!`
+                : `🔥 Chuỗi ${curSt.days} ngày liên tiếp · Nhắn thêm hôm nay để giữ chuỗi!`
             );
           });
         }
