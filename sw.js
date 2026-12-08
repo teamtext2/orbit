@@ -1,5 +1,5 @@
 /**
- * Spac2 Orbit — PWA Service Worker (Aggressive No-Cache + Web Push, v123)
+ * Spac2 Orbit — PWA Service Worker (Aggressive No-Cache + Web Push, v124)
  * Deletes all caches on activation and forces fresh network fetches for app shell assets.
  */
 

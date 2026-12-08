@@ -6458,41 +6458,34 @@
     const myHandle = String(state.user?.handle || '').toLowerCase();
     const isPostOwner = Boolean(myHandle && String(post.user?.handle || '').toLowerCase() === myHandle);
 
-    const renderCommentHtml = (c, isReply = false) => {
+    const renderCommentHtml = (c, isReply = false, hasReplies = false) => {
       const canDeleteComment = Boolean(
         myHandle && (String(c.user?.handle || '').toLowerCase() === myHandle || isPostOwner)
       );
       const commentImgUrl = c.media_url
         ? sanitizeSafeUrl(c.media_url, { allowDataImage: true, allowBlob: true })
         : '';
-      const targetCmt = isReply ? comments.find((x) => x.id === (c.reply_to_id || c.parent_id)) : null;
-      const quotePreview = isReply
+      const isReplyToNested = Boolean(
+        isReply && c.reply_to_id && c.parent_id && c.reply_to_id !== c.parent_id
+      );
+      const targetCmt = isReplyToNested ? comments.find((x) => x.id === c.reply_to_id) : null;
+      const quotePreview = isReplyToNested
         ? (c.reply_to_preview ||
             (targetCmt
               ? targetCmt.content
-                ? String(targetCmt.content).replace(/\s+/g, ' ').trim().slice(0, 90)
+                ? String(targetCmt.content).replace(/\s+/g, ' ').trim().slice(0, 60)
                 : targetCmt.media_url
                 ? '[Hình ảnh]'
                 : ''
               : ''))
         : '';
-      const quoteMediaRaw = isReply ? (c.reply_to_media || (targetCmt && targetCmt.media_url) || '') : '';
-      const quoteMediaSafe = quoteMediaRaw
-        ? sanitizeSafeUrl(quoteMediaRaw, { allowDataImage: true, allowBlob: true })
+      const replyChipHtml = isReplyToNested
+        ? `<div class="comment-reply-chip" data-scroll-comment="${escapeHtml(c.reply_to_id)}">
+             <span>↳ Trả lời <strong>@${escapeHtml(c.reply_to_handle || '')}</strong>${quotePreview ? `: ${escapeHtml(quotePreview)}` : ''}</span>
+           </div>`
         : '';
-      const quoteTargetId = c.reply_to_id || c.parent_id || '';
-      const replyQuoteHtml =
-        isReply && (quotePreview || quoteMediaSafe)
-          ? `<div class="comment-reply-quote${quoteMediaSafe ? ' has-thumb' : ''}" data-scroll-comment="${escapeHtml(quoteTargetId)}">
-               ${quoteMediaSafe ? `<img class="comment-reply-thumb" src="${escapeHtml(quoteMediaSafe)}" alt="Ảnh bình luận gốc" loading="lazy" />` : ''}
-               <div class="comment-reply-quote-text">
-                 <strong>Trả lời @${escapeHtml(c.reply_to_handle || (targetCmt && targetCmt.user ? targetCmt.user.handle : ''))}</strong>
-                 ${quotePreview ? `<span>${escapeHtml(quotePreview)}</span>` : ''}
-               </div>
-             </div>`
-          : '';
-      const isReplyingHere = Boolean(state.replyingTo && state.replyingTo.id === c.id);
-      const inlineReplyBoxHtml = isReplyingHere
+      const isInlineReplyingHere = Boolean(state.replyingTo && state.replyingTo.id === c.id);
+      const inlineReplyBoxHtml = isInlineReplyingHere
         ? `<div class="inline-reply-composer-box${isReply ? ' is-nested' : ''}" id="inlineReplyBox">
              <div class="inline-reply-head">
                <span>Đang trả lời <strong>@${escapeHtml(state.replyingTo.handle)}</strong></span>
@@ -6518,24 +6511,27 @@
            </div>`
         : '';
       return `
-      <div class="comment-item" data-comment-id="${escapeHtml(c.id)}">
-        ${renderAvatar(c.user, 'avatar-sm')}
+      <div class="comment-item${!isReply ? ' is-root' : ' is-reply'}${hasReplies ? ' has-children' : ''}" data-comment-id="${escapeHtml(c.id)}">
+        <div class="comment-avatar-col">
+          ${renderAvatar(c.user, 'avatar-sm')}
+        </div>
         <div class="post-body">
-          <div class="post-author-line">
-            <span class="post-name">${escapeHtml(c.user.name)}${renderVerifiedBadge(c.user)}</span>
-            <span class="post-handle">@${escapeHtml(c.user.handle)}</span>
-            <span class="post-time">· ${formatRelativeTime(c.created_at)}</span>
+          <div class="comment-bubble-box">
+            <div class="post-author-line">
+              <span class="post-name">${escapeHtml(c.user.name)}${renderVerifiedBadge(c.user)}</span>
+              <span class="post-handle">@${escapeHtml(c.user.handle)}</span>
+            </div>
+            ${replyChipHtml}
+            ${
+              c.content || (isReply && !isReplyToNested && c.reply_to_handle)
+                ? `<p class="post-text">${
+                    isReply && !isReplyToNested && c.reply_to_handle
+                      ? `<span class="comment-reply-mention">@${escapeHtml(c.reply_to_handle)}</span>`
+                      : ''
+                  }${c.content ? formatPostText(c.content) : ''}</p>`
+                : ''
+            }
           </div>
-          ${replyQuoteHtml}
-          ${
-            c.content || (isReply && !replyQuoteHtml && c.reply_to_handle)
-              ? `<p class="post-text">${
-                  isReply && !replyQuoteHtml && c.reply_to_handle
-                    ? `<span class="comment-reply-mention">@${escapeHtml(c.reply_to_handle)}</span>`
-                    : ''
-                }${c.content ? formatPostText(c.content) : ''}</p>`
-              : ''
-          }
           ${
             commentImgUrl
               ? `<div class="comment-media">
@@ -6544,6 +6540,7 @@
               : ''
           }
           <div class="comment-actions-row">
+            <span class="comment-time-label">${formatRelativeTime(c.created_at)}</span>
             <button type="button" class="comment-like-btn ${c.liked_by_me ? 'is-liked' : ''}" data-like-comment="${escapeHtml(c.id)}" aria-label="Like comment">
               ${c.liked_by_me ? ICONS.heartFilled : ICONS.heart}
               <span>${c.likes_count || ''}</span>
@@ -6597,12 +6594,14 @@
                 .map((c) => {
                   const replies = repliesByParent.get(c.id) || [];
                   return `
-                    ${renderCommentHtml(c, false)}
-                    ${
-                      replies.length
-                        ? `<div class="comment-replies">${replies.map((r) => renderCommentHtml(r, true)).join('')}</div>`
-                        : ''
-                    }
+                    <div class="comment-thread-group${replies.length ? ' has-replies' : ''}">
+                      ${renderCommentHtml(c, false, replies.length > 0)}
+                      ${
+                        replies.length
+                          ? `<div class="comment-replies">${replies.map((r) => renderCommentHtml(r, true, false)).join('')}</div>`
+                          : ''
+                      }
+                    </div>
                   `;
                 })
                 .join('')
