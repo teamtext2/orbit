@@ -118,6 +118,7 @@
     hiddenPostIds: new Set(),
     revealedNsfwPosts: new Set(),
     replyingTo: null,
+    commentMediaItem: null,
     pushSubscribed: false,
     lastRealtimeTs: Date.now(),
     lastChatSyncTs: Date.now(),
@@ -1778,6 +1779,7 @@
     }
     if (view === 'post' && state.activePostId) {
       state.replyingTo = null;
+      state.commentMediaItem = null;
       loadPostDetail(state.activePostId);
     }
 
@@ -6426,6 +6428,9 @@
       const canDeleteComment = Boolean(
         myHandle && (String(c.user?.handle || '').toLowerCase() === myHandle || isPostOwner)
       );
+      const commentImgUrl = c.media_url
+        ? sanitizeSafeUrl(c.media_url, { allowDataImage: true, allowBlob: true })
+        : '';
       return `
       <div class="comment-item">
         ${renderAvatar(c.user, 'avatar-sm')}
@@ -6435,11 +6440,22 @@
             <span class="post-handle">@${escapeHtml(c.user.handle)}</span>
             <span class="post-time">· ${formatRelativeTime(c.created_at)}</span>
           </div>
-          <p class="post-text">${
-            isReply && c.reply_to_handle
-              ? `<span class="comment-reply-mention">@${escapeHtml(c.reply_to_handle)}</span>`
+          ${
+            c.content || (isReply && c.reply_to_handle)
+              ? `<p class="post-text">${
+                  isReply && c.reply_to_handle
+                    ? `<span class="comment-reply-mention">@${escapeHtml(c.reply_to_handle)}</span>`
+                    : ''
+                }${c.content ? formatPostText(c.content) : ''}</p>`
               : ''
-          }${formatPostText(c.content)}</p>
+          }
+          ${
+            commentImgUrl
+              ? `<div class="comment-media">
+                   <img src="${escapeHtml(commentImgUrl)}" alt="Comment image" loading="lazy" data-open-comment-img="${escapeHtml(commentImgUrl)}" />
+                 </div>`
+              : ''
+          }
           <div class="comment-actions-row">
             <button type="button" class="comment-like-btn ${c.liked_by_me ? 'is-liked' : ''}" data-like-comment="${escapeHtml(c.id)}" aria-label="Like comment">
               ${c.liked_by_me ? ICONS.heartFilled : ICONS.heart}
@@ -6475,12 +6491,26 @@
              </div>`
           : ''
       }
-      <div class="comment-composer">
-        ${renderAvatar(state.user || { name: 'G' }, 'avatar-sm')}
-        <input type="text" id="commentInput" class="comment-input" placeholder="${
-          state.replyingTo ? `Reply to @${escapeHtml(state.replyingTo.handle)}...` : 'Write comment...'
-        }" maxlength="500" />
-        <button type="button" class="btn-primary btn-sm" id="commentSubmitBtn">Send</button>
+      <div class="comment-composer-wrap">
+        <div class="comment-composer">
+          ${renderAvatar(state.user || { name: 'G' }, 'avatar-sm')}
+          <label class="comment-media-btn" title="Thêm ảnh bình luận" aria-label="Thêm ảnh bình luận">
+            <input type="file" id="commentImageInput" accept="image/*" hidden />
+            ${ICONS.image}
+          </label>
+          <input type="text" id="commentInput" class="comment-input" placeholder="${
+            state.replyingTo ? `Reply to @${escapeHtml(state.replyingTo.handle)}...` : 'Write comment...'
+          }" maxlength="500" />
+          <button type="button" class="btn-primary btn-sm" id="commentSubmitBtn">Send</button>
+        </div>
+        ${
+          state.commentMediaItem
+            ? `<div class="comment-media-preview">
+                 <img src="${escapeHtml(state.commentMediaItem.previewUrl)}" alt="Preview" />
+                 <button type="button" class="media-remove-btn" id="removeCommentMediaBtn" aria-label="Remove image">×</button>
+               </div>`
+            : ''
+        }
       </div>
       <div>
         ${
@@ -6570,11 +6600,78 @@
       });
     });
 
+    const commentInputEl = document.getElementById('commentInput');
+    const commentImageInput = document.getElementById('commentImageInput');
+    const removeCommentMediaBtn = document.getElementById('removeCommentMediaBtn');
+
+    if (commentImageInput) {
+      commentImageInput.addEventListener('change', () => {
+        if (!requireAuth()) return;
+        const f = commentImageInput.files && commentImageInput.files[0];
+        if (!f || !f.type.startsWith('image/')) return;
+        if (state.commentMediaItem && state.commentMediaItem.previewUrl) {
+          try { URL.revokeObjectURL(state.commentMediaItem.previewUrl); } catch {}
+        }
+        state.commentMediaItem = { file: f, previewUrl: URL.createObjectURL(f) };
+        const draftText = commentInputEl ? commentInputEl.value : '';
+        renderPostDetailView();
+        const nextInput = document.getElementById('commentInput');
+        if (nextInput) {
+          nextInput.value = draftText;
+          nextInput.focus({ preventScroll: true });
+        }
+      });
+    }
+
+    if (commentInputEl) {
+      commentInputEl.addEventListener('paste', (e) => {
+        const items = e.clipboardData && e.clipboardData.items ? Array.from(e.clipboardData.items) : [];
+        const imgItem = items.find((it) => it.type && it.type.startsWith('image/'));
+        if (!imgItem) return;
+        const f = imgItem.getAsFile();
+        if (!f) return;
+        e.preventDefault();
+        if (state.commentMediaItem && state.commentMediaItem.previewUrl) {
+          try { URL.revokeObjectURL(state.commentMediaItem.previewUrl); } catch {}
+        }
+        state.commentMediaItem = { file: f, previewUrl: URL.createObjectURL(f) };
+        const draftText = commentInputEl.value;
+        renderPostDetailView();
+        const nextInput = document.getElementById('commentInput');
+        if (nextInput) {
+          nextInput.value = draftText;
+          nextInput.focus({ preventScroll: true });
+        }
+      });
+    }
+
+    if (removeCommentMediaBtn) {
+      removeCommentMediaBtn.addEventListener('click', () => {
+        if (state.commentMediaItem && state.commentMediaItem.previewUrl) {
+          try { URL.revokeObjectURL(state.commentMediaItem.previewUrl); } catch {}
+        }
+        state.commentMediaItem = null;
+        const draftText = commentInputEl ? commentInputEl.value : '';
+        renderPostDetailView();
+        const nextInput = document.getElementById('commentInput');
+        if (nextInput) nextInput.value = draftText;
+      });
+    }
+
+    el.querySelectorAll('[data-open-comment-img]').forEach((imgEl) => {
+      imgEl.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const url = imgEl.getAttribute('data-open-comment-img');
+        if (url) openGalleryLightbox([url], 0);
+      });
+    });
+
     const submitComment = async () => {
       if (!requireAuth()) return;
       const input = document.getElementById('commentInput');
-      const text = input.value.trim();
-      if (!text) return;
+      const text = input ? input.value.trim() : '';
+      const mediaItem = state.commentMediaItem;
+      if (!text && !mediaItem) return;
 
       const replyTarget = state.replyingTo;
       const parentId = replyTarget ? replyTarget.rootParentId : '';
@@ -6589,25 +6686,38 @@
           avatar_url: state.user.avatar_url,
         },
         content: text,
+        media_url: mediaItem ? mediaItem.previewUrl : '',
         created_at: Date.now(),
       };
       post.comments = post.comments || [];
       post.comments.push(newComment);
       post.comments_count = (post.comments_count || 0) + 1;
       state.replyingTo = null;
+      state.commentMediaItem = null;
       saveDemoPosts();
       renderPostDetailView();
 
       if (state.workerOnline) {
-        const res = await apiFetch(`/api/posts/${encodeURIComponent(post.id)}/comments`, {
-          method: 'POST',
-          body: JSON.stringify({
-            content: text,
-            parent_id: replyTarget ? replyTarget.id : '',
-          }),
-        }).catch(() => null);
-        if (res && res.comment) {
-          newComment.id = res.comment.id;
+        try {
+          let uploadedUrl = '';
+          if (mediaItem && mediaItem.file) {
+            const compressed = await compressCommentImage(mediaItem.file);
+            uploadedUrl = await uploadMediaToR2(compressed, 'comment');
+          }
+          const res = await apiFetch(`/api/posts/${encodeURIComponent(post.id)}/comments`, {
+            method: 'POST',
+            body: JSON.stringify({
+              content: text,
+              media_url: uploadedUrl,
+              parent_id: replyTarget ? replyTarget.id : '',
+            }),
+          });
+          if (res && res.comment) {
+            newComment.id = res.comment.id;
+            if (res.comment.media_url) newComment.media_url = res.comment.media_url;
+          }
+        } catch (err) {
+          showToast(err?.message || 'Không thể gửi bình luận.');
         }
       }
     };
@@ -7614,6 +7724,37 @@
     }
 
     const fallbackBlob = await compressImageFallback(file, maxBytes, 1600);
+    return new File([fallbackBlob], file.name.replace(/\.[^.]+$/, '') + '.webp', {
+      type: fallbackBlob.type || 'image/webp',
+    });
+  }
+
+  async function compressCommentImage(file) {
+    const maxBytes = 75 * 1024; // Nén mạnh <= 75KB cho ảnh bình luận
+    const maxDim = 960;
+    if (!file || !file.type.startsWith('image/') || file.size <= maxBytes) {
+      return file;
+    }
+
+    const worker = getImageWorker();
+    if (worker) {
+      try {
+        const res = await new Promise((resolve, reject) => {
+          const id = `${Date.now()}-${Math.random()}`;
+          workerCallbacks.set(id, { resolve, reject });
+          worker.postMessage({ id, file, maxBytes, maxDim });
+        });
+        if (res.blob) {
+          return new File([res.blob], file.name.replace(/\.[^.]+$/, '') + '.webp', {
+            type: res.blob.type || 'image/webp',
+          });
+        }
+      } catch {
+        // Fallback to main thread canvas below
+      }
+    }
+
+    const fallbackBlob = await compressImageFallback(file, maxBytes, maxDim);
     return new File([fallbackBlob], file.name.replace(/\.[^.]+$/, '') + '.webp', {
       type: fallbackBlob.type || 'image/webp',
     });

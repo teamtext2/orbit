@@ -6560,3 +6560,74 @@ body.is-call-view .floating-compose-fab {
     display: none !important;
   }
 }
+
+/* --- Comment Image Picker, Preview & Display --- */
+.comment-composer-wrap {
+  display: flex;
+  flex-direction: column;
+  border-bottom: 1px solid var(--border);
+}
+
+.comment-composer-wrap .comment-composer {
+  border-bottom: none;
+}
+
+.comment-media-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--accent, #FC8424);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 0.15s ease, transform 0.12s ease;
+}
+
+.comment-media-btn:hover {
+  background: rgba(252, 132, 36, 0.1);
+}
+
+.comment-media-btn:active {
+  transform: scale(0.92);
+}
+
+.comment-media-btn svg {
+  width: 19px;
+  height: 19px;
+}
+
+.comment-media-preview {
+  position: relative;
+  width: fit-content;
+  margin: 0 16px 12px 58px;
+  border-radius: 14px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+}
+
+.comment-media-preview img {
+  display: block;
+  max-width: 180px;
+  max-height: 140px;
+  object-fit: cover;
+}
+
+.comment-media {
+  margin-top: 6px;
+  max-width: 260px;
+  border-radius: 14px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+}
+
+.comment-media img {
+  display: block;
+  width: 100%;
+  max-height: 240px;
+  object-fit: cover;
+  cursor: pointer;
+}

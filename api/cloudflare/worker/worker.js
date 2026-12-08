@@ -45,7 +45,7 @@ import {
 } from './recommend.js';
 
 let schemaReadyPromise = null;
-const SCHEMA_VERSION = '20261208-ws-chat-v22';
+const SCHEMA_VERSION = '20261208-comment-media-v23';
 
 async function ensureSchema(env) {
   if (!env.DB) return;
@@ -112,6 +112,7 @@ async function ensureSchema(env) {
           reply_to_handle TEXT NOT NULL DEFAULT '',
           reply_to_name TEXT NOT NULL DEFAULT '',
           content TEXT NOT NULL,
+          media_url TEXT NOT NULL DEFAULT '',
           created_at INTEGER NOT NULL,
           FOREIGN KEY (post_id) REFERENCES posts(id) ON DELETE CASCADE,
           FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
@@ -404,6 +405,9 @@ async function ensureSchema(env) {
       ).run().catch(() => null);
       await env.DB.prepare(
         `CREATE INDEX IF NOT EXISTS idx_chat_updated_at ON chat_messages(updated_at DESC)`
+      ).run().catch(() => null);
+      await env.DB.prepare(
+        `ALTER TABLE comments ADD COLUMN media_url TEXT NOT NULL DEFAULT ''`
       ).run().catch(() => null);
 
       await env.DB.prepare(
@@ -976,8 +980,14 @@ async function handleMediaUpload(request, url, env, currentUser, corsHeaders) {
   }
 
   const rawFolder = String(formData.get('folder') || 'orbit').trim().toLowerCase();
-  const folder = rawFolder === 'avatar' ? 'avatar' : rawFolder === 'banner' ? 'banner' : 'orbit';
-  const key = `${folder}/${currentUser.id}/${Date.now()}-${crypto.randomUUID().slice(0, 8)}.${ext}`;
+  let key;
+  if (rawFolder === 'comment' || rawFolder === 'comments') {
+    const dayStr = new Date().toISOString().slice(0, 10);
+    key = `comments/${dayStr}/${currentUser.id}-${Date.now()}-${crypto.randomUUID().slice(0, 8)}.${ext}`;
+  } else {
+    const folder = rawFolder === 'avatar' ? 'avatar' : rawFolder === 'banner' ? 'banner' : 'orbit';
+    key = `${folder}/${currentUser.id}/${Date.now()}-${crypto.randomUUID().slice(0, 8)}.${ext}`;
+  }
 
   await env.MEDIA_BUCKET.put(key, file.stream(), {
     httpMetadata: { contentType: mime },
@@ -1137,7 +1147,7 @@ async function handleRealtimeSync(env, currentUser, since, postId, tab, corsHead
   if (postId && scope !== 'personal') {
     promises.push(
       env.DB.prepare(
-        `SELECT c.id, c.post_id, c.parent_id, c.reply_to_handle, c.reply_to_name, c.content, c.likes_count, c.created_at,
+        `SELECT c.id, c.post_id, c.parent_id, c.reply_to_handle, c.reply_to_name, c.content, c.media_url, c.likes_count, c.created_at,
                 u.handle, u.is_verified, u.badge_country, u.badge_org_name, u.badge_org_icon,
                 COALESCE(NULLIF(op.display_name, ''), u.name) AS name,
                 COALESCE(NULLIF(op.avatar_url, ''), u.avatar_url) AS avatar_url,
@@ -1304,6 +1314,7 @@ async function handleRealtimeSync(env, currentUser, since, postId, tab, corsHead
         reply_to_handle: c.reply_to_handle || '',
         reply_to_name: c.reply_to_name || '',
         content: c.content,
+        media_url: c.media_url || '',
         likes_count: c.likes_count || 0,
         liked_by_me: Boolean(c.liked_by_me),
         created_at: c.created_at,
@@ -2112,7 +2123,7 @@ async function handleGetPostDetail(env, currentUser, postId, corsHeaders) {
   }
 
   const commentsRes = await env.DB.prepare(
-    `SELECT c.id, c.post_id, c.parent_id, c.reply_to_handle, c.reply_to_name, c.content, c.likes_count, c.created_at,
+    `SELECT c.id, c.post_id, c.parent_id, c.reply_to_handle, c.reply_to_name, c.content, c.media_url, c.likes_count, c.created_at,
             u.handle, u.is_verified,
             COALESCE(NULLIF(op.display_name, ''), u.name) AS name,
             COALESCE(NULLIF(op.avatar_url, ''), u.avatar_url) AS avatar_url,
@@ -2130,6 +2141,7 @@ async function handleGetPostDetail(env, currentUser, postId, corsHeaders) {
     reply_to_handle: c.reply_to_handle || '',
     reply_to_name: c.reply_to_name || '',
     content: c.content,
+    media_url: c.media_url || '',
     likes_count: c.likes_count || 0,
     liked_by_me: Boolean(c.liked_by_me),
     created_at: c.created_at,
@@ -2330,7 +2342,8 @@ async function handleToggleRepost(env, currentUser, postId, corsHeaders) {
 
 async function handleAddComment(env, currentUser, postId, body, corsHeaders, ctx) {
   const content = String(body.content || '').trim().slice(0, 500);
-  if (!content) return json({ error: 'Comment cannot be empty' }, 400, corsHeaders);
+  const mediaUrl = sanitizeStoredMediaUrl(body.media_url || '');
+  if (!content && !mediaUrl) return json({ error: 'Comment cannot be empty' }, 400, corsHeaders);
 
   const post = await env.DB.prepare(`SELECT user_id FROM posts WHERE id = ?`).bind(postId).first();
   if (!post) return json({ error: 'Post not found' }, 404, corsHeaders);
@@ -2363,9 +2376,9 @@ async function handleAddComment(env, currentUser, postId, body, corsHeaders, ctx
   const now = Date.now();
   const batch = [
     env.DB.prepare(
-      `INSERT INTO comments (id, post_id, user_id, parent_id, reply_to_handle, reply_to_name, content, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-    ).bind(id, postId, currentUser.id, parentId, replyToHandle, replyToName, content, now),
+      `INSERT INTO comments (id, post_id, user_id, parent_id, reply_to_handle, reply_to_name, content, media_url, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).bind(id, postId, currentUser.id, parentId, replyToHandle, replyToName, content, mediaUrl, now),
     env.DB.prepare(`UPDATE posts SET comments_count = comments_count + 1 WHERE id = ?`).bind(postId),
   ];
 
@@ -2461,6 +2474,7 @@ async function handleAddComment(env, currentUser, postId, body, corsHeaders, ctx
         reply_to_handle: replyToHandle,
         reply_to_name: replyToName,
         content,
+        media_url: mediaUrl,
         created_at: now,
         user: {
           handle: currentUser.handle,
