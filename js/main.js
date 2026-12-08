@@ -4654,15 +4654,20 @@
           <div class="chat-sticker-panel" id="chatStickerPanel" hidden></div>
 
           <div class="chat-composer-bar" id="chatMessageForm">
-            <label class="chat-img-picker-btn" title="Chọn ảnh từ thư viện" aria-label="Chọn ảnh từ thư viện">
-              <input type="file" id="chatImageInput" accept="image/*" multiple hidden />
-              ${ICONS.image}
-            </label>
-            <button type="button" class="chat-img-picker-btn" id="chatCameraBtn" title="Chụp ảnh nhanh" aria-label="Chụp ảnh nhanh">
-              ${ICONS.camera}
-            </button>
-            <button type="button" class="chat-img-picker-btn" id="chatStickerBtn" title="Nhãn dán & Sticker" aria-label="Nhãn dán">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><line x1="9" y1="9" x2="9.01" y2="9"/><line x1="15" y1="9" x2="15.01" y2="9"/></svg>
+            <div class="chat-composer-tools" id="chatComposerTools">
+              <label class="chat-img-picker-btn" title="Chọn ảnh từ thư viện" aria-label="Chọn ảnh từ thư viện">
+                <input type="file" id="chatImageInput" accept="image/*" multiple hidden />
+                ${ICONS.image}
+              </label>
+              <button type="button" class="chat-img-picker-btn" id="chatCameraBtn" title="Chụp ảnh nhanh" aria-label="Chụp ảnh nhanh">
+                ${ICONS.camera}
+              </button>
+              <button type="button" class="chat-img-picker-btn" id="chatStickerBtn" title="Nhãn dán & Sticker" aria-label="Nhãn dán">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><line x1="9" y1="9" x2="9.01" y2="9"/><line x1="15" y1="9" x2="15.01" y2="9"/></svg>
+              </button>
+            </div>
+            <button type="button" class="chat-composer-expand-btn" id="chatComposerExpandBtn" title="Mở công cụ" aria-label="Mở công cụ" hidden>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
             </button>
             <textarea id="chatMessageInput" rows="1" placeholder="message..." maxlength="2000" autocomplete="off" autocorrect="on" autocapitalize="sentences" spellcheck="true" enterkeyhint="send" data-lpignore="true" data-form-type="other" aria-autocomplete="none"></textarea>
             <button type="button" class="btn-primary btn-sm" id="chatSendBtn" disabled>Send</button>
@@ -4787,10 +4792,28 @@
       }
 
       const sendBtn = document.getElementById('chatSendBtn');
+      const formBar = document.getElementById('chatMessageForm');
+      const expandToolsBtn = document.getElementById('chatComposerExpandBtn');
+      let toolsExpandedManually = false;
+      const syncComposerExpandState = () => {
+        if (!formBar || !input) return;
+        const hasText = input.value.trim().length > 0;
+        const collapsed = hasText && !toolsExpandedManually;
+        formBar.classList.toggle('is-typing', collapsed);
+        if (expandToolsBtn) expandToolsBtn.hidden = !collapsed;
+      };
+      if (expandToolsBtn) {
+        expandToolsBtn.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          toolsExpandedManually = true;
+          syncComposerExpandState();
+          input?.focus({ preventScroll: true });
+        });
+      }
       if (input && sendBtn) {
         const autoResize = () => {
           input.style.height = 'auto';
-          input.style.height = `${Math.min(110, input.scrollHeight)}px`;
+          input.style.height = `${Math.min(132, input.scrollHeight)}px`;
         };
         const syncSendBtn = () => {
           sendBtn.disabled = (!input.value.trim() && state.chatPendingImages.length === 0) || state.chatSending;
@@ -4800,14 +4823,22 @@
           const mediaToSend = [...state.chatPendingImages];
           if ((!val && !mediaToSend.length) || state.chatSending) return;
           input.value = '';
+          toolsExpandedManually = false;
           state.chatPendingImages = [];
           autoResize();
           updateChatMediaPreviewBar();
           syncSendBtn();
+          syncComposerExpandState();
           input.focus({ preventScroll: true });
           sendChatMessage(p.handle, val, '', mediaToSend);
         };
         input.addEventListener('input', () => {
+          toolsExpandedManually = false;
+          autoResize();
+          syncSendBtn();
+          syncComposerExpandState();
+        });
+        syncComposerExpandState();
           autoResize();
           syncSendBtn();
         });
