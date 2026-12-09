@@ -180,3 +180,20 @@ CREATE TABLE IF NOT EXISTS call_signals (
 );
 
 CREATE INDEX IF NOT EXISTS idx_call_signals_room ON call_signals(room_id, created_at ASC);
+
+-- 11. User Custom Stickers (D1 metadata + R2 stickers/ folder)
+CREATE TABLE IF NOT EXISTS user_stickers (
+  id TEXT PRIMARY KEY,
+  user_id INTEGER NOT NULL,
+  r2_key TEXT NOT NULL,
+  url TEXT NOT NULL,
+  mime_type TEXT NOT NULL DEFAULT 'image/webp',
+  is_animated INTEGER NOT NULL DEFAULT 0,
+  width INTEGER NOT NULL DEFAULT 0,
+  height INTEGER NOT NULL DEFAULT 0,
+  size_bytes INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_user_stickers_user_created ON user_stickers(user_id, created_at DESC);

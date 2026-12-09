@@ -97,6 +97,11 @@
     chatSending: false,
     chatUserSearchQuery: '',
     chatPickerUsers: [],
+    customStickers: [],
+    customStickersLoaded: false,
+    customStickersLoading: false,
+    customStickersHasMore: false,
+    customStickersCreating: false,
     profileHandle: null,
     activePostId: null,
     postDetailLoading: false,
@@ -4407,7 +4412,7 @@
     if (!m || m.is_deleted) return 'Tin nhắn đã bị xóa';
     const milestone = parseStreakMilestoneMessage(m);
     if (milestone) return `🔥 Đạt cột mốc chuỗi ${milestone.days} ngày nhắn tin!`;
-    if (typeof m.content === 'string' && m.content.startsWith('__ORBIT_STICKER__:')) return '[Nhãn dán]';
+    if (typeof m.content === 'string' && (m.content.startsWith('__ORBIT_STICKER__:') || m.content.startsWith('__ORBIT_STICKER_URL__:'))) return '[Nhãn dán]';
     if (m.content) return String(m.content).replace(/\s+/g, ' ').trim().slice(0, 120);
     if (Array.isArray(m.media_urls) && m.media_urls.length) {
       return m.media_urls.length > 1 ? `[${m.media_urls.length} ảnh]` : '[Hình ảnh]';
@@ -4789,7 +4794,11 @@
       typeof m.content === 'string' && m.content.startsWith('__ORBIT_STICKER__:')
         ? m.content.slice('__ORBIT_STICKER__:'.length).trim()
         : '';
-    const emojiStickerCount = !callRoomId && !stickerId ? isPureEmojiSticker(m.content) : 0;
+    const customStickerUrl =
+      typeof m.content === 'string' && m.content.startsWith('__ORBIT_STICKER_URL__:')
+        ? sanitizeSafeUrl(m.content.slice('__ORBIT_STICKER_URL__:'.length).trim(), { allowDataImage: true, allowBlob: true })
+        : '';
+    const emojiStickerCount = !callRoomId && !stickerId && !customStickerUrl ? isPureEmojiSticker(m.content) : 0;
     const bubbleHtml = callRoomId
       ? `<div class="call-invite-card ${callEnded ? 'is-ended' : ''}">
                 <div class="call-invite-head">
@@ -4807,6 +4816,8 @@
               </div>`
       : stickerId
       ? `<div class="chat-sticker-bubble">${renderOrbitBadgeStickerSvg(stickerId, 126) || escapeHtml(stickerId)}</div>`
+      : customStickerUrl
+      ? `<div class="chat-custom-sticker-bubble" data-open-sticker-img="${escapeHtml(customStickerUrl)}"><img src="${escapeHtml(customStickerUrl)}" alt="Sticker" loading="lazy" /></div>`
       : emojiStickerCount > 0
       ? `<div class="chat-emoji-sticker-bubble ${emojiStickerCount === 1 ? 'is-single' : ''}">${escapeHtml(String(m.content).trim())}</div>`
       : m.content
@@ -5096,6 +5107,13 @@
         if (resolvedUrls.length) {
           openGalleryLightbox(resolvedUrls, Math.min(idx, resolvedUrls.length - 1));
         }
+      });
+    });
+    chatListEl.querySelectorAll('[data-open-sticker-img]').forEach((el) => {
+      el.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const url = el.getAttribute('data-open-sticker-img');
+        if (url) openGalleryLightbox([url], 0);
       });
     });
     chatListEl.querySelectorAll('[data-chat-like]').forEach((btn) => {
@@ -5493,40 +5511,194 @@
       // Sticker picker panel
       const stickerBtn = document.getElementById('chatStickerBtn');
       const stickerPanel = document.getElementById('chatStickerPanel');
-      let activeStickerPack = 'orbit';
+      let activeStickerPack = 'custom';
+
+      const loadCustomStickers = async ({ reset = false } = {}) => {
+        if (!state.token || state.customStickersLoading) return;
+        state.customStickersLoading = true;
+        if (reset) {
+          state.customStickersLoaded = true;
+        }
+        renderStickerPanel();
+        try {
+          const offset = reset ? 0 : state.customStickers.length;
+          const data = await apiFetch(`/api/stickers?limit=20&offset=${offset}`, { silent: true });
+          const fresh = Array.isArray(data.stickers) ? data.stickers : [];
+          if (reset) {
+            state.customStickers = fresh;
+          } else {
+            const seen = new Set(state.customStickers.map((s) => s.id));
+            state.customStickers = [...state.customStickers, ...fresh.filter((s) => !seen.has(s.id))];
+          }
+          state.customStickersHasMore = Boolean(data.has_more);
+          state.customStickersLoaded = true;
+        } catch {
+          if (reset) state.customStickersLoaded = false;
+        } finally {
+          state.customStickersLoading = false;
+          if (stickerPanel && !stickerPanel.hidden) renderStickerPanel();
+        }
+      };
+
       const renderStickerPanel = () => {
         if (!stickerPanel) return;
-        const pack = ORBIT_STICKER_PACKS.find((x) => x.id === activeStickerPack) || ORBIT_STICKER_PACKS[0];
+        const allTabs = [
+          { id: 'custom', label: 'Của tôi', type: 'custom' },
+          ...ORBIT_STICKER_PACKS,
+        ];
+        const pack = allTabs.find((x) => x.id === activeStickerPack) || allTabs[0];
+        let gridHtml = '';
+        if (pack.type === 'custom') {
+          const addBtnHtml = `
+            <button type="button" class="chat-sticker-add-btn" id="chatAddCustomStickerBtn" ${state.customStickersCreating ? 'disabled' : ''} title="Tạo sticker từ ảnh hoặc video ngắn (≤ 5s)">
+              ${state.customStickersCreating
+                ? `<span class="mini-spinner" aria-hidden="true"></span><span>Đang tạo</span>`
+                : `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg><span>Thêm</span>`}
+            </button>
+            <input type="file" id="chatCustomStickerFileInput" accept="image/*,video/*" hidden />
+          `;
+          const stickersHtml = state.customStickers
+            .map(
+              (st) => `
+              <button type="button" class="chat-sticker-custom-item" data-send-sticker="__ORBIT_STICKER_URL__:${escapeHtml(st.url)}" data-custom-sticker-id="${escapeHtml(st.id)}" title="Nhấn để gửi · Ấn giữ để xóa">
+                <img src="${escapeHtml(sanitizeSafeUrl(st.url))}" alt="Sticker" loading="lazy" />
+                ${st.is_animated ? '<span class="chat-sticker-gif-badge">GIF</span>' : ''}
+              </button>`
+            )
+            .join('');
+          const loadingHtml = state.customStickersLoading
+            ? `<div class="chat-sticker-hint">Đang tải sticker...</div>`
+            : !state.customStickers.length && state.customStickersLoaded
+            ? `<div class="chat-sticker-hint">Chưa có sticker riêng. Nhấn + Thêm để tạo từ ảnh hoặc video ngắn (≤ 5s).</div>`
+            : `<div class="chat-sticker-hint">Nhấn để gửi · Ấn giữ để xóa</div>`;
+          const loadMoreHtml = state.customStickersHasMore && !state.customStickersLoading
+            ? `<button type="button" class="chat-sticker-load-more" id="chatLoadMoreStickersBtn">Tải thêm sticker</button>`
+            : '';
+          gridHtml = `${addBtnHtml}${stickersHtml}${loadMoreHtml}${loadingHtml}`;
+        } else if (pack.type === 'svg') {
+          gridHtml = pack.items
+            .map(
+              (st) => `<button type="button" class="chat-sticker-item is-svg" data-send-sticker="__ORBIT_STICKER__:${st.id}" title="${escapeHtml(st.label)}">${renderOrbitBadgeStickerSvg(st.id, 92)}</button>`
+            )
+            .join('');
+        } else {
+          gridHtml = pack.items
+            .map(
+              (em) => `<button type="button" class="chat-sticker-item" data-send-sticker="${escapeHtml(em)}">${escapeHtml(em)}</button>`
+            )
+            .join('');
+        }
+
         stickerPanel.innerHTML = `
           <div class="chat-sticker-tabs">
-            ${ORBIT_STICKER_PACKS.map(
+            ${allTabs.map(
               (pk) => `<button type="button" class="chat-sticker-tab ${pk.id === pack.id ? 'is-active' : ''}" data-sticker-pack="${pk.id}">${escapeHtml(pk.label)}</button>`
             ).join('')}
           </div>
-          <div class="chat-sticker-grid ${pack.type === 'svg' ? 'is-svg' : ''}">
-            ${
-              pack.type === 'svg'
-                ? pack.items
-                    .map(
-                      (st) => `<button type="button" class="chat-sticker-item is-svg" data-send-sticker="__ORBIT_STICKER__:${st.id}" title="${escapeHtml(st.label)}">${renderOrbitBadgeStickerSvg(st.id, 92)}</button>`
-                    )
-                    .join('')
-                : pack.items
-                    .map(
-                      (em) => `<button type="button" class="chat-sticker-item" data-send-sticker="${escapeHtml(em)}">${escapeHtml(em)}</button>`
-                    )
-                    .join('')
-            }
+          <div class="chat-sticker-grid ${pack.type === 'svg' ? 'is-svg' : pack.type === 'custom' ? 'is-custom' : ''}">
+            ${gridHtml}
           </div>
         `;
         stickerPanel.querySelectorAll('[data-sticker-pack]').forEach((tb) => {
           tb.onclick = () => {
             activeStickerPack = tb.getAttribute('data-sticker-pack');
-            renderStickerPanel();
+            if (activeStickerPack === 'custom' && !state.customStickersLoaded && !state.customStickersLoading) {
+              loadCustomStickers({ reset: true });
+            } else {
+              renderStickerPanel();
+            }
           };
         });
+
+        const addBtn = document.getElementById('chatAddCustomStickerBtn');
+        const fileInp = document.getElementById('chatCustomStickerFileInput');
+        if (addBtn && fileInp) {
+          addBtn.onclick = (ev) => {
+            ev.stopPropagation();
+            if (!requireAuth()) return;
+            fileInp.click();
+          };
+          fileInp.onchange = async () => {
+            const file = fileInp.files && fileInp.files[0];
+            fileInp.value = '';
+            if (!file) return;
+            state.customStickersCreating = true;
+            renderStickerPanel();
+            try {
+              const prepared = await prepareCustomStickerFile(file);
+              const formData = new FormData();
+              formData.append('file', prepared.file);
+              formData.append('width', String(prepared.width || 0));
+              formData.append('height', String(prepared.height || 0));
+              const res = await fetch(`${CONFIG.WORKER_URL}/api/stickers`, {
+                method: 'POST',
+                headers: state.token ? { Authorization: `Bearer ${state.token}` } : {},
+                body: formData,
+              });
+              const data = await res.json().catch(() => ({}));
+              if (!res.ok) throw new Error(data.error || 'Không thể tạo sticker');
+              if (data.sticker) {
+                state.customStickers = [data.sticker, ...state.customStickers];
+                state.customStickersLoaded = true;
+                showToast(data.sticker.is_animated ? 'Đã tạo sticker GIF!' : 'Đã tạo sticker mới!');
+              }
+            } catch (err) {
+              showToast(err?.message || 'Không thể tạo sticker');
+            } finally {
+              state.customStickersCreating = false;
+              if (stickerPanel && !stickerPanel.hidden) renderStickerPanel();
+            }
+          };
+        }
+
+        document.getElementById('chatLoadMoreStickersBtn')?.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          loadCustomStickers({ reset: false });
+        });
+
         stickerPanel.querySelectorAll('[data-send-sticker]').forEach((sb) => {
+          const customId = sb.getAttribute('data-custom-sticker-id');
+          let holdTimer = null;
+          let longPressed = false;
+          const promptDeleteCustomSticker = async () => {
+            if (!customId) return;
+            const ok = window.confirm('Xóa sticker này khỏi bộ sưu tập của bạn?');
+            if (!ok) return;
+            try {
+              await apiFetch(`/api/stickers/${encodeURIComponent(customId)}`, { method: 'DELETE' });
+              state.customStickers = state.customStickers.filter((x) => x.id !== customId);
+              renderStickerPanel();
+              showToast('Đã xóa sticker');
+            } catch (err) {
+              showToast(err?.message || 'Không thể xóa sticker');
+            }
+          };
+
+          if (customId) {
+            sb.addEventListener('pointerdown', () => {
+              longPressed = false;
+              clearTimeout(holdTimer);
+              holdTimer = setTimeout(() => {
+                longPressed = true;
+                promptDeleteCustomSticker();
+              }, 520);
+            });
+            ['pointerup', 'pointerleave', 'pointercancel', 'pointermove'].forEach((evt) => {
+              sb.addEventListener(evt, () => clearTimeout(holdTimer));
+            });
+            sb.addEventListener('contextmenu', (ev) => {
+              ev.preventDefault();
+              clearTimeout(holdTimer);
+              longPressed = true;
+              promptDeleteCustomSticker();
+            });
+          }
+
           sb.onclick = () => {
+            if (longPressed) {
+              longPressed = false;
+              return;
+            }
             const payload = sb.getAttribute('data-send-sticker');
             stickerPanel.hidden = true;
             if (payload) sendChatMessage(p.handle, payload, '', []);
@@ -5537,7 +5709,13 @@
         stickerBtn.addEventListener('click', (ev) => {
           ev.stopPropagation();
           stickerPanel.hidden = !stickerPanel.hidden;
-          if (!stickerPanel.hidden) renderStickerPanel();
+          if (!stickerPanel.hidden) {
+            if (activeStickerPack === 'custom' && !state.customStickersLoaded && !state.customStickersLoading) {
+              loadCustomStickers({ reset: true });
+            } else {
+              renderStickerPanel();
+            }
+          }
         });
       }
 
@@ -8217,7 +8395,13 @@
 
   async function compressImageUnder200KB(file) {
     const maxBytes = 200 * 1024;
-    if (!file || !file.type.startsWith('image/') || file.size <= maxBytes) {
+    if (!file || !file.type.startsWith('image/')) {
+      return file;
+    }
+    if (file.type === 'image/gif') {
+      return file;
+    }
+    if (file.size <= maxBytes) {
       return file;
     }
 
@@ -8248,7 +8432,13 @@
   async function compressCommentImage(file) {
     const maxBytes = 75 * 1024; // Nén mạnh <= 75KB cho ảnh bình luận
     const maxDim = 960;
-    if (!file || !file.type.startsWith('image/') || file.size <= maxBytes) {
+    if (!file || !file.type.startsWith('image/')) {
+      return file;
+    }
+    if (file.type === 'image/gif') {
+      return file;
+    }
+    if (file.size <= maxBytes) {
       return file;
     }
 
@@ -8274,6 +8464,243 @@
     return new File([fallbackBlob], file.name.replace(/\.[^.]+$/, '') + '.webp', {
       type: fallbackBlob.type || 'image/webp',
     });
+  }
+
+  // --- Custom Sticker Compressor & Video-to-GIF Encoder (max 5s) ---
+  function encodeCanvasFramesToGif(frames, width, height, delayCs = 10) {
+    // Build 256-color table (216 web-safe 6x6x6 RGB cube + 40 padding)
+    const palette = new Uint8Array(256 * 3);
+    let pIdx = 0;
+    for (let r = 0; r < 6; r++) {
+      for (let g = 0; g < 6; g++) {
+        for (let b = 0; b < 6; b++) {
+          palette[pIdx++] = Math.round((r * 255) / 5);
+          palette[pIdx++] = Math.round((g * 255) / 5);
+          palette[pIdx++] = Math.round((b * 255) / 5);
+        }
+      }
+    }
+
+    const out = [];
+    const pushStr = (s) => {
+      for (let i = 0; i < s.length; i++) out.push(s.charCodeAt(i));
+    };
+    const pushU16 = (v) => {
+      out.push(v & 0xff, (v >> 8) & 0xff);
+    };
+
+    // GIF89a Header & Logical Screen Descriptor
+    pushStr('GIF89a');
+    pushU16(width);
+    pushU16(height);
+    out.push(0xf7, 0, 0); // Global Color Table flag=1, 8-bit color, 256 entries (2^(7+1))
+    for (let i = 0; i < palette.length; i++) out.push(palette[i]);
+
+    // Netscape 2.0 Looping Application Extension (infinite loop)
+    out.push(0x21, 0xff, 0x0b);
+    pushStr('NETSCAPE2.0');
+    out.push(0x03, 0x01);
+    pushU16(0);
+    out.push(0x00);
+
+    const lzwEncode = (indices) => {
+      const minCodeSize = 8;
+      const clearCode = 256;
+      const eoiCode = 257;
+      const encoded = [minCodeSize];
+      let curBytes = [];
+      let bitBuf = 0;
+      let bitCnt = 0;
+
+      const writeBits = (code, size) => {
+        bitBuf |= code << bitCnt;
+        bitCnt += size;
+        while (bitCnt >= 8) {
+          curBytes.push(bitBuf & 0xff);
+          bitBuf >>= 8;
+          bitCnt -= 8;
+          if (curBytes.length === 255) {
+            encoded.push(255, ...curBytes);
+            curBytes = [];
+          }
+        }
+      };
+
+      let dict = new Map();
+      let nextCode = eoiCode + 1;
+      let codeSize = minCodeSize + 1;
+
+      const resetDict = () => {
+        dict = new Map();
+        nextCode = eoiCode + 1;
+        codeSize = minCodeSize + 1;
+      };
+
+      writeBits(clearCode, codeSize);
+      let prefix = indices[0];
+      for (let i = 1; i < indices.length; i++) {
+        const k = indices[i];
+        const key = (prefix << 8) | k;
+        const found = dict.get(key);
+        if (found !== undefined) {
+          prefix = found;
+        } else {
+          writeBits(prefix, codeSize);
+          if (nextCode < 4096) {
+            dict.set(key, nextCode++);
+            if (nextCode > 1 << codeSize && codeSize < 12) {
+              codeSize += 1;
+            }
+          } else {
+            writeBits(clearCode, codeSize);
+            resetDict();
+          }
+          prefix = k;
+        }
+      }
+      writeBits(prefix, codeSize);
+      writeBits(eoiCode, codeSize);
+      if (bitCnt > 0) curBytes.push(bitBuf & 0xff);
+      if (curBytes.length) encoded.push(curBytes.length, ...curBytes);
+      encoded.push(0x00);
+      return encoded;
+    };
+
+    const totalPixels = width * height;
+    const indices = new Uint8Array(totalPixels);
+
+    for (const rgba of frames) {
+      // Graphic Control Extension
+      out.push(0x21, 0xf9, 0x04, 0x04);
+      pushU16(delayCs);
+      out.push(0x00, 0x00);
+
+      // Image Descriptor
+      out.push(0x2c);
+      pushU16(0);
+      pushU16(0);
+      pushU16(width);
+      pushU16(height);
+      out.push(0x00);
+
+      for (let p = 0, q = 0; p < totalPixels; p++, q += 4) {
+        const r = Math.min(5, Math.floor((rgba[q] * 5 + 127) / 255));
+        const g = Math.min(5, Math.floor((rgba[q + 1] * 5 + 127) / 255));
+        const b = Math.min(5, Math.floor((rgba[q + 2] * 5 + 127) / 255));
+        indices[p] = r * 36 + g * 6 + b;
+      }
+
+      const lzwBytes = lzwEncode(indices);
+      for (let i = 0; i < lzwBytes.length; i++) out.push(lzwBytes[i]);
+    }
+
+    out.push(0x3b); // GIF Trailer
+    return new Blob([new Uint8Array(out)], { type: 'image/gif' });
+  }
+
+  async function convertVideoToStickerGif(videoFile, maxDurationSec = 5, maxDim = 156, fps = 10) {
+    const objUrl = URL.createObjectURL(videoFile);
+    const video = document.createElement('video');
+    video.muted = true;
+    video.playsInline = true;
+    video.preload = 'auto';
+    video.src = objUrl;
+
+    try {
+      await new Promise((resolve, reject) => {
+        video.onloadedmetadata = resolve;
+        video.onerror = () => reject(new Error('Không thể đọc file video'));
+      });
+
+      const vw = video.videoWidth || 156;
+      const vh = video.videoHeight || 156;
+      const scale = Math.min(1, maxDim / Math.max(vw, vh));
+      const w = Math.max(32, Math.round(vw * scale));
+      const h = Math.max(32, Math.round(vh * scale));
+
+      const rawDur = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 3;
+      const clipDur = Math.min(maxDurationSec, rawDur);
+      const step = 1 / fps;
+      const frameCount = Math.max(2, Math.min(50, Math.floor(clipDur * fps)));
+
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+
+      const frames = [];
+      for (let i = 0; i < frameCount; i++) {
+        const t = Math.min(clipDur - 0.01, i * step);
+        video.currentTime = Math.max(0, t);
+        await new Promise((resolve) => {
+          const onSeeked = () => {
+            video.removeEventListener('seeked', onSeeked);
+            resolve();
+          };
+          video.addEventListener('seeked', onSeeked);
+          setTimeout(resolve, 250);
+        });
+        ctx.drawImage(video, 0, 0, w, h);
+        frames.push(ctx.getImageData(0, 0, w, h).data);
+      }
+
+      const gifBlob = encodeCanvasFramesToGif(frames, w, h, Math.round(100 / fps));
+      const gifFile = new File([gifBlob], `sticker-${Date.now()}.gif`, { type: 'image/gif' });
+      return { file: gifFile, width: w, height: h };
+    } finally {
+      URL.revokeObjectURL(objUrl);
+    }
+  }
+
+  async function prepareCustomStickerFile(file) {
+    if (!file) throw new Error('Thiếu file');
+    if (file.type && file.type.startsWith('video/')) {
+      showToast('Đang nén video thành sticker GIF...');
+      return await convertVideoToStickerGif(file, 5, 156, 10);
+    }
+    if (file.type === 'image/gif') {
+      if (file.size <= 1.4 * 1024 * 1024) {
+        return { file, width: 160, height: 160 };
+      }
+      throw new Error('Ảnh GIF quá lớn (> 1.4MB), hãy chọn GIF nhẹ hơn.');
+    }
+    if (!file.type || !file.type.startsWith('image/')) {
+      throw new Error('Vui lòng chọn file ảnh hoặc video ngắn.');
+    }
+
+    // Ultra-compact static sticker (max 200x200px, WebP <= 35KB)
+    const imgUrl = URL.createObjectURL(file);
+    try {
+      const img = await new Promise((resolve, reject) => {
+        const i = new Image();
+        i.onload = () => resolve(i);
+        i.onerror = () => reject(new Error('Không thể đọc ảnh'));
+        i.src = imgUrl;
+      });
+      const maxDim = 200;
+      const scale = Math.min(1, maxDim / Math.max(img.naturalWidth || 200, img.naturalHeight || 200));
+      const w = Math.max(24, Math.round((img.naturalWidth || 200) * scale));
+      const h = Math.max(24, Math.round((img.naturalHeight || 200) * scale));
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(img, 0, 0, w, h);
+
+      let blob = null;
+      for (const q of [0.72, 0.56, 0.42]) {
+        blob = await new Promise((res) => canvas.toBlob(res, 'image/webp', q));
+        if (blob && blob.size <= 35 * 1024) break;
+      }
+      if (!blob) {
+        blob = await new Promise((res) => canvas.toBlob(res, 'image/png'));
+      }
+      const ext = blob.type === 'image/png' ? 'png' : 'webp';
+      const outFile = new File([blob], `sticker-${Date.now()}.${ext}`, { type: blob.type });
+      return { file: outFile, width: w, height: h };
+    } finally {
+      URL.revokeObjectURL(imgUrl);
+    }
   }
 
   function updateUploadStatusUI() {

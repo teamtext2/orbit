@@ -552,6 +552,23 @@ export default {
         return await handleMediaUpload(request, url, env, currentUser, corsHeaders);
       }
 
+      // Custom User Stickers (D1 + R2 stickers/ folder)
+      if (url.pathname === '/api/stickers' && request.method === 'GET') {
+        if (!currentUser) return json({ error: 'Unauthorized' }, 401, corsHeaders);
+        return await handleGetStickers(url, env, currentUser, corsHeaders);
+      }
+
+      if (url.pathname === '/api/stickers' && request.method === 'POST') {
+        if (!currentUser) return json({ error: 'Unauthorized' }, 401, corsHeaders);
+        return await handleCreateSticker(request, url, env, currentUser, corsHeaders);
+      }
+
+      const stickerDeleteMatch = url.pathname.match(/^\/api\/stickers\/([a-zA-Z0-9_-]+)$/);
+      if (stickerDeleteMatch && request.method === 'DELETE') {
+        if (!currentUser) return json({ error: 'Unauthorized' }, 401, corsHeaders);
+        return await handleDeleteSticker(stickerDeleteMatch[1], env, currentUser, corsHeaders);
+      }
+
       // Feed (10 posts per page by default)
       if (url.pathname === '/api/feed' && request.method === 'GET') {
         const tab = url.searchParams.get('tab') || 'latest';
@@ -1038,6 +1055,147 @@ async function handleServeMedia(key, env) {
   headers.set('Cache-Control', 'public, max-age=31536000, immutable');
   headers.set('X-Robots-Tag', 'noindex, noimageindex, noarchive');
   return new Response(obj.body, { headers });
+}
+
+let userStickersTableReady = false;
+async function ensureUserStickersTable(env) {
+  if (userStickersTableReady) return;
+  await env.DB.prepare(
+    `CREATE TABLE IF NOT EXISTS user_stickers (
+      id TEXT PRIMARY KEY,
+      user_id INTEGER NOT NULL,
+      r2_key TEXT NOT NULL,
+      url TEXT NOT NULL,
+      mime_type TEXT NOT NULL DEFAULT 'image/webp',
+      is_animated INTEGER NOT NULL DEFAULT 0,
+      width INTEGER NOT NULL DEFAULT 0,
+      height INTEGER NOT NULL DEFAULT 0,
+      size_bytes INTEGER NOT NULL DEFAULT 0,
+      created_at INTEGER NOT NULL,
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    )`
+  ).run();
+  await env.DB.prepare(
+    `CREATE INDEX IF NOT EXISTS idx_user_stickers_user_created ON user_stickers(user_id, created_at DESC)`
+  ).run();
+  userStickersTableReady = true;
+}
+
+async function handleGetStickers(url, env, currentUser, corsHeaders) {
+  await ensureUserStickersTable(env);
+  const limit = Math.min(20, Math.max(1, Number(url.searchParams.get('limit') || 20)));
+  const offset = Math.max(0, Number(url.searchParams.get('offset') || 0));
+
+  const res = await env.DB.prepare(
+    `SELECT id, url, mime_type, is_animated, width, height, size_bytes, created_at
+     FROM user_stickers
+     WHERE user_id = ?
+     ORDER BY created_at DESC
+     LIMIT ? OFFSET ?`
+  )
+    .bind(currentUser.id, limit + 1, offset)
+    .all();
+
+  const rows = res.results || [];
+  const hasMore = rows.length > limit;
+  const stickers = (hasMore ? rows.slice(0, limit) : rows).map((r) => ({
+    id: r.id,
+    url: r.url,
+    mime_type: r.mime_type,
+    is_animated: Boolean(r.is_animated),
+    width: Number(r.width || 0),
+    height: Number(r.height || 0),
+    size_bytes: Number(r.size_bytes || 0),
+    created_at: Number(r.created_at || 0),
+  }));
+
+  return json({ stickers, has_more: hasMore }, 200, corsHeaders);
+}
+
+async function handleCreateSticker(request, url, env, currentUser, corsHeaders) {
+  await ensureUserStickersTable(env);
+  const formData = await request.formData();
+  const file = formData.get('file');
+  if (!file || typeof file === 'string') {
+    return json({ error: 'Missing sticker file' }, 400, corsHeaders);
+  }
+
+  const maxBytes = 1.5 * 1024 * 1024; // 1.5MB max for compressed stickers/GIFs
+  if (file.size > maxBytes) {
+    return json({ error: 'Sticker quá lớn (tối đa 1.5MB)' }, 413, corsHeaders);
+  }
+
+  const mime = String(file.type || '').toLowerCase().split(';')[0].trim();
+  const ext = SAFE_MEDIA_MIME_EXT[mime];
+  if (!ext || !['webp', 'gif', 'png', 'jpg'].includes(ext)) {
+    return json({ error: 'Chỉ hỗ trợ WebP, GIF, PNG hoặc JPG cho sticker' }, 400, corsHeaders);
+  }
+
+  const id = `stk-${Date.now().toString(36)}-${crypto.randomUUID().slice(0, 8)}`;
+  const key = `stickers/${currentUser.id}/${id}.${ext}`;
+  const width = Math.max(0, Math.min(512, Number(formData.get('width') || 0) || 0));
+  const height = Math.max(0, Math.min(512, Number(formData.get('height') || 0) || 0));
+  const isAnimated = mime === 'image/gif' ? 1 : 0;
+  const now = Date.now();
+
+  await env.MEDIA_BUCKET.put(key, file.stream(), {
+    httpMetadata: { contentType: mime },
+  });
+
+  const publicUrl = env.R2_PUBLIC_URL
+    ? `${env.R2_PUBLIC_URL.replace(/\/+$/, '')}/${key}`
+    : `${url.origin}/media/${key}`;
+
+  await env.DB.prepare(
+    `INSERT INTO user_stickers (id, user_id, r2_key, url, mime_type, is_animated, width, height, size_bytes, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  )
+    .bind(id, currentUser.id, key, publicUrl, mime, isAnimated, width, height, file.size, now)
+    .run();
+
+  return json(
+    {
+      sticker: {
+        id,
+        url: publicUrl,
+        mime_type: mime,
+        is_animated: Boolean(isAnimated),
+        width,
+        height,
+        size_bytes: file.size,
+        created_at: now,
+      },
+    },
+    201,
+    corsHeaders
+  );
+}
+
+async function handleDeleteSticker(stickerId, env, currentUser, corsHeaders) {
+  await ensureUserStickersTable(env);
+  const row = await env.DB.prepare(
+    `SELECT id, r2_key FROM user_stickers WHERE id = ? AND user_id = ?`
+  )
+    .bind(stickerId, currentUser.id)
+    .first();
+
+  if (!row) {
+    return json({ error: 'Không tìm thấy sticker' }, 404, corsHeaders);
+  }
+
+  if (row.r2_key) {
+    try {
+      await env.MEDIA_BUCKET.delete(row.r2_key);
+    } catch {
+      // Proceed to delete DB record even if R2 object is already absent
+    }
+  }
+
+  await env.DB.prepare(`DELETE FROM user_stickers WHERE id = ? AND user_id = ?`)
+    .bind(stickerId, currentUser.id)
+    .run();
+
+  return json({ ok: true, id: stickerId }, 200, corsHeaders);
 }
 
 // ============================================================================
