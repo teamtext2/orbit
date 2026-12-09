@@ -2084,7 +2084,7 @@ video {
   gap: 10px;
   padding: 12px 16px;
   border-bottom: 1px solid var(--border);
-  align-items: center;
+  align-items: flex-end;
   max-width: 100%;
   overflow: hidden;
 }
@@ -2094,15 +2094,28 @@ video {
   min-width: 0;
   width: 100%;
   border: 1px solid var(--border-strong);
-  border-radius: var(--radius-pill);
+  border-radius: 20px;
   padding: 8px 14px;
+  font-family: inherit;
   font-size: 14px;
+  line-height: 1.4;
+  max-height: 112px;
+  resize: none;
   outline: none;
+  overflow-y: auto;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
   background: var(--bg-subtle);
+  transition: border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
+}
+
+.comment-input::-webkit-scrollbar {
+  display: none;
 }
 
 .comment-input:focus {
-  border-color: var(--accent);
+  border-color: rgba(252, 132, 36, 0.55);
+  box-shadow: 0 0 0 3px rgba(252, 132, 36, 0.12);
   background: var(--bg);
 }
 
@@ -6276,7 +6289,8 @@ body.is-call-view .floating-compose-fab {
   .chat-composer-bar textarea,
   .chat-composer-bar input,
   .chat-search-bar input,
-  .share-chat-search {
+  .share-chat-search,
+  .comment-input {
     font-size: 16px;
   }
 
@@ -7044,7 +7058,7 @@ body.is-call-view .floating-compose-fab {
 
 .inline-reply-row {
   display: flex;
-  align-items: center;
+  align-items: flex-end;
   gap: 8px;
 }
 

@@ -5360,7 +5360,7 @@
           setTimeout(() => scrollChatToBottom(false), 180);
         });
         input.addEventListener('keydown', (e) => {
-          if (e.key === 'Enter' && !e.shiftKey) {
+          if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
             e.preventDefault();
             submitCurrentMessage();
           }
@@ -5986,16 +5986,16 @@
                 <div class="account-form-divider"></div>
                 <div class="form-field">
                   <label for="accHandleInput">Username (Orbit @handle)</label>
-                  <input type="text" id="accHandleInput" value="${escapeHtml(u.handle)}" maxlength="30" autocomplete="off" autocapitalize="none" spellcheck="false" />
+                  <input type="text" id="accHandleInput" value="${escapeHtml(u.handle)}" maxlength="30" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" data-lpignore="true" data-form-type="other" aria-autocomplete="none" />
                   <div class="account-readonly-hint">3–30 ký tự: chữ cái, số, dấu chấm (.), gạch dưới (_) hoặc gạch ngang (-).</div>
                 </div>
                 <div class="form-field">
                   <label for="accNameInput">Display Name</label>
-                  <input type="text" id="accNameInput" value="${escapeHtml(u.name)}" maxlength="60" />
+                  <input type="text" id="accNameInput" value="${escapeHtml(u.name)}" maxlength="60" autocomplete="off" data-lpignore="true" data-form-type="other" aria-autocomplete="none" />
                 </div>
                 <div class="form-field">
                   <label for="accBioInput">Bio</label>
-                  <textarea id="accBioInput" rows="3" maxlength="160" placeholder="Tell people about yourself...">${escapeHtml(u.bio || '')}</textarea>
+                  <textarea id="accBioInput" rows="3" maxlength="160" placeholder="Tell people about yourself..." autocomplete="off" autocorrect="on" autocapitalize="sentences" spellcheck="true" data-lpignore="true" data-form-type="other" aria-autocomplete="none">${escapeHtml(u.bio || '')}</textarea>
                 </div>
                 <div style="display:flex; justify-content:flex-end;">
                   <button type="button" class="btn-primary btn-sm" id="accSaveProfileBtn">Save Changes</button>
@@ -6516,7 +6516,7 @@
                  <input type="file" id="inlineReplyImageInput" accept="image/*" hidden />
                  ${ICONS.image}
                </label>
-               <input type="text" id="inlineReplyInput" class="comment-input" placeholder="Trả lời @${escapeHtml(state.replyingTo.handle)}..." maxlength="500" />
+               <textarea id="inlineReplyInput" class="comment-input" rows="1" placeholder="Trả lời @${escapeHtml(state.replyingTo.handle)}..." maxlength="500" autocomplete="off" autocorrect="on" autocapitalize="sentences" spellcheck="true" enterkeyhint="send" data-lpignore="true" data-form-type="other" aria-autocomplete="none"></textarea>
                <button type="button" class="btn-primary btn-sm" id="inlineReplySubmitBtn">Send</button>
              </div>
              ${
@@ -6594,7 +6594,7 @@
             <input type="file" id="commentImageInput" accept="image/*" hidden />
             ${ICONS.image}
           </label>
-          <input type="text" id="commentInput" class="comment-input" placeholder="Write comment..." maxlength="500" />
+          <textarea id="commentInput" class="comment-input" rows="1" placeholder="Write comment..." maxlength="500" autocomplete="off" autocorrect="on" autocapitalize="sentences" spellcheck="true" enterkeyhint="send" data-lpignore="true" data-form-type="other" aria-autocomplete="none"></textarea>
           <button type="button" class="btn-primary btn-sm" id="commentSubmitBtn">Send</button>
         </div>
         ${
@@ -6890,16 +6890,39 @@
       }
     };
 
+    const bindAppCommentInput = (textareaEl, submitBtnEl, onSubmit) => {
+      if (!textareaEl) return;
+      const autoResize = () => {
+        textareaEl.style.height = 'auto';
+        textareaEl.style.height = `${Math.min(112, textareaEl.scrollHeight)}px`;
+      };
+      textareaEl.addEventListener('input', autoResize);
+      textareaEl.addEventListener('compositionupdate', autoResize);
+      autoResize();
+      textareaEl.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
+          e.preventDefault();
+          onSubmit();
+        }
+      });
+      if (submitBtnEl) {
+        submitBtnEl.addEventListener('mousedown', (e) => e.preventDefault());
+        submitBtnEl.addEventListener('pointerdown', (e) => e.preventDefault());
+        submitBtnEl.addEventListener('click', onSubmit);
+      }
+    };
+
     const submitTopComment = () => {
       const input = document.getElementById('commentInput');
       const text = input ? input.value.trim() : '';
       submitCommentPayload({ text, mediaItem: state.commentMediaItem, replyTarget: null });
     };
 
-    document.getElementById('commentSubmitBtn').addEventListener('click', submitTopComment);
-    document.getElementById('commentInput').addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') submitTopComment();
-    });
+    bindAppCommentInput(
+      document.getElementById('commentInput'),
+      document.getElementById('commentSubmitBtn'),
+      submitTopComment
+    );
 
     const inlineReplyInputEl = document.getElementById('inlineReplyInput');
     const inlineReplyImageInput = document.getElementById('inlineReplyImageInput');
@@ -6961,20 +6984,8 @@
           nextInline.focus({ preventScroll: true });
         }
       });
-      inlineReplyInputEl.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter') {
-          submitCommentPayload({
-            text: inlineReplyInputEl.value.trim(),
-            mediaItem: state.inlineReplyMediaItem,
-            replyTarget: state.replyingTo,
-          });
-        }
-      });
-    }
-
-    if (inlineReplySubmitBtn) {
-      inlineReplySubmitBtn.addEventListener('click', () => {
-        const text = inlineReplyInputEl ? inlineReplyInputEl.value.trim() : '';
+      bindAppCommentInput(inlineReplyInputEl, inlineReplySubmitBtn, () => {
+        const text = inlineReplyInputEl.value.trim();
         submitCommentPayload({
           text,
           mediaItem: state.inlineReplyMediaItem,
@@ -9067,15 +9078,15 @@
       <h3>Edit Orbit Profile</h3>
       <div class="form-field">
         <label for="editHandleInput">Username (@handle)</label>
-        <input type="text" id="editHandleInput" value="${escapeHtml(state.user?.handle || '')}" maxlength="30" autocomplete="off" autocapitalize="none" spellcheck="false" />
+        <input type="text" id="editHandleInput" value="${escapeHtml(state.user?.handle || '')}" maxlength="30" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" data-lpignore="true" data-form-type="other" aria-autocomplete="none" />
       </div>
       <div class="form-field">
         <label for="editNameInput">Display Name</label>
-        <input type="text" id="editNameInput" value="${escapeHtml(state.user?.name || '')}" maxlength="60" />
+        <input type="text" id="editNameInput" value="${escapeHtml(state.user?.name || '')}" maxlength="60" autocomplete="off" data-lpignore="true" data-form-type="other" aria-autocomplete="none" />
       </div>
       <div class="form-field">
         <label for="editBioInput">Bio</label>
-        <textarea id="editBioInput" rows="3" maxlength="160">${escapeHtml(state.user?.bio || '')}</textarea>
+        <textarea id="editBioInput" rows="3" maxlength="160" autocomplete="off" autocorrect="on" autocapitalize="sentences" spellcheck="true" data-lpignore="true" data-form-type="other" aria-autocomplete="none">${escapeHtml(state.user?.bio || '')}</textarea>
       </div>
       <div style="display:flex; justify-content:flex-end; gap:10px;">
         <button type="button" class="btn-secondary btn-sm" id="closeGenericModalBtn">Cancel</button>
@@ -9212,7 +9223,7 @@
 
         <div class="ios-report-details-wrap">
           <label for="iosReportDetailsInput">${escapeHtml(detailsLabel)}</label>
-          <textarea id="iosReportDetailsInput" rows="2" maxlength="400" placeholder="${escapeHtml(detailsPlaceholder)}"></textarea>
+          <textarea id="iosReportDetailsInput" rows="2" maxlength="400" placeholder="${escapeHtml(detailsPlaceholder)}" autocomplete="off" autocorrect="on" autocapitalize="sentences" spellcheck="true" data-lpignore="true" data-form-type="other" aria-autocomplete="none"></textarea>
         </div>
 
         <div class="ios-report-actions">
@@ -10563,7 +10574,7 @@
 
   // --- @username Mention Autocomplete ---
   function setupMentionAutocomplete() {
-    const TARGET_IDS = new Set(['inlinePostText', 'profilePostText', 'composeTextarea', 'commentInput']);
+    const TARGET_IDS = new Set(['inlinePostText', 'profilePostText', 'composeTextarea', 'commentInput', 'inlineReplyInput']);
     let box = null;
     let activeInput = null;
     let activeQuery = '';

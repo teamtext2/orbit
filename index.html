@@ -288,7 +288,8 @@
           <button type="button" class="compose-draft-discard" id="composeDiscardDraftBtn" hidden>Xóa nháp</button>
         </div>
         <textarea id="composeTextarea" class="compose-textarea" placeholder="What's new?" rows="2"
-          maxlength="10000"></textarea>
+          maxlength="10000" autocomplete="off" autocorrect="on" autocapitalize="sentences" spellcheck="true"
+          data-lpignore="true" data-form-type="other" aria-autocomplete="none"></textarea>
         <div id="composeVideoUrlRow" class="compose-video-url-row" hidden>
           <input type="url" id="composeVideoUrlInput" placeholder="Paste YouTube, Facebook, TikTok, or X video link..." autocomplete="off" />
           <button type="button" class="btn-primary btn-sm" id="composeVideoUrlAddBtn">Add</button>
