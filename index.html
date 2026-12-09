@@ -90,7 +90,7 @@
   }
   </script>
 
-  <link rel="stylesheet" href="css/main.css?v=129" />
+  <link rel="stylesheet" href="css/main.css?v=130" />
 </head>
 <body>
   <div id="orbitTopLoader" class="orbit-top-loader" aria-hidden="true"></div>
@@ -351,10 +351,10 @@
   <!-- Floating Minimized Call PiP Popup -->
   <div class="call-floating-pip" id="orbitFloatingCallPip" hidden></div>
 
-  <script src="js/main.js?v=128"></script>
+  <script src="js/main.js?v=130"></script>
   <script>
     (function () {
-      const APP_BUILD = '20261208-v129';
+      const APP_BUILD = '20261209-v130';
       const prevBuild = localStorage.getItem('orbit_app_build');
       const isNewBuild = prevBuild !== APP_BUILD;
 
@@ -375,7 +375,7 @@
 
         window.addEventListener('load', () => {
           navigator.serviceWorker
-            .register('/sw.js?v=127', { scope: '/', updateViaCache: 'none' })
+            .register('/sw.js?v=130', { scope: '/', updateViaCache: 'none' })
             .then((reg) => {
               reg.update().catch(() => { });
               if (reg.waiting) {
