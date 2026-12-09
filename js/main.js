@@ -3182,11 +3182,19 @@
       const resolved = await resolveEncryptedChatMediaUrl(rawUrl);
       if (resolved && document.body.contains(img)) {
         img.addEventListener('load', () => {
-          scrollChatToBottom(false, false);
+          const list = document.getElementById('chatMessagesList');
+          if (list && (list.scrollHeight - list.scrollTop - list.clientHeight < 48 || Date.now() < (state.chatPinBottomUntil || 0))) {
+            list.scrollTop = list.scrollHeight;
+          }
         }, { once: true });
         img.src = resolved;
         img.removeAttribute('data-chat-enc-src');
-        if (img.complete) scrollChatToBottom(false, false);
+        if (img.complete) {
+          const list = document.getElementById('chatMessagesList');
+          if (list && (list.scrollHeight - list.scrollTop - list.clientHeight < 48 || Date.now() < (state.chatPinBottomUntil || 0))) {
+            list.scrollTop = list.scrollHeight;
+          }
+        }
       }
     });
   }
@@ -3386,7 +3394,7 @@
     const apply = () => {
       const list = document.getElementById('chatMessagesList');
       if (!list) return;
-      const nearBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 180;
+      const nearBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 64;
       if (force || nearBottom || Date.now() < (state.chatPinBottomUntil || 0)) {
         if (smooth && typeof list.scrollTo === 'function') {
           list.scrollTo({ top: list.scrollHeight, behavior: 'smooth' });
@@ -3396,7 +3404,7 @@
       }
     };
     apply();
-    requestAnimationFrame(apply);
+    if (force) requestAnimationFrame(apply);
   }
 
   async function loadChatThreads() {
@@ -3498,12 +3506,10 @@
       state.chatLoadingMore = false;
       if (state.view === 'chat' && state.chatActiveHandle === handle) {
         renderChatView();
-        requestAnimationFrame(() => {
-          const nextList = document.getElementById('chatMessagesList');
-          if (nextList) {
-            nextList.scrollTop = Math.max(0, nextList.scrollHeight - prevScrollHeight + prevScrollTop);
-          }
-        });
+        const nextList = document.getElementById('chatMessagesList');
+        if (nextList) {
+          nextList.scrollTop = Math.max(0, nextList.scrollHeight - prevScrollHeight + prevScrollTop);
+        }
       }
     }
   }
@@ -4668,7 +4674,7 @@
                       ? [{ emoji: '❤️', count: m.likes_count }]
                       : [];
                     if (!rxList.length) return '';
-                    const emojisText = rxList.slice(0, 3).map((r) => r.emoji).join('');
+                    const emojisText = rxList.slice(0, 3).map((r) => escapeHtml(r.emoji)).join('');
                     const totalCount = m.likes_count || rxList.reduce((s, r) => s + (r.count || 0), 0);
                     return `<button type="button" class="chat-heart-pill ${m.liked_by_me ? 'is-liked' : ''}" data-chat-like="${escapeHtml(m.id)}" aria-label="Message reactions">${emojisText}${
                       totalCount > 1 ? ` <span>${totalCount}</span>` : ''
@@ -4698,21 +4704,28 @@
   }
 
   function syncChatMessagesDom(existingList, p) {
-    if (!existingList) return;
+    if (!existingList) return { appendedNew: false, domChanged: false };
     if (state.chatLoading) {
       if (!existingList.querySelector('.chat-loading-state')) {
         existingList.innerHTML = buildChatMessagesHtml(p);
+        return { appendedNew: false, domChanged: true };
       }
-      return;
+      return { appendedNew: false, domChanged: false };
     }
     if (!state.chatMessages.length) {
       if (!existingList.querySelector('.chat-empty-state')) {
         existingList.innerHTML = buildChatMessagesHtml(p);
+        return { appendedNew: false, domChanged: true };
       }
-      return;
+      return { appendedNew: false, domChanged: false };
     }
 
-    existingList.querySelectorAll('.empty-state').forEach((el) => el.remove());
+    let domChanged = false;
+    const emptyEls = existingList.querySelectorAll('.empty-state');
+    if (emptyEls.length) {
+      emptyEls.forEach((el) => el.remove());
+      domChanged = true;
+    }
 
     const existingLoadingRow = existingList.querySelector('.loading-more-row');
     if (state.chatLoadingMore) {
@@ -4722,9 +4735,11 @@
         loader.style.padding = '6px 0';
         loader.innerHTML = '<span class="mini-spinner" aria-hidden="true"></span><span>Loading older messages...</span>';
         existingList.prepend(loader);
+        domChanged = true;
       }
     } else if (existingLoadingRow) {
       existingLoadingRow.remove();
+      domChanged = true;
     }
 
     const existingNodesMap = new Map();
@@ -4738,6 +4753,7 @@
       if (!targetIds.has(mid)) {
         node.remove();
         existingNodesMap.delete(mid);
+        domChanged = true;
       }
     }
 
@@ -4774,6 +4790,7 @@
       const newNode = tmpWrap.firstElementChild;
       if (!newNode) continue;
       bindChatMessagesEvents(tmpWrap);
+      domChanged = true;
 
       if (existingNode) {
         existingNode.replaceWith(newNode);
@@ -4798,7 +4815,7 @@
         existingNodesMap.set(mid, newNode);
       }
     }
-    return appendedNew;
+    return { appendedNew, domChanged };
   }
 
   function bindChatMessagesEvents(chatListEl) {
@@ -5089,8 +5106,10 @@
       if (existingList && existingList.getAttribute('data-chat-handle') === String(state.chatActiveHandle)) {
         const prevTop = existingList.scrollTop;
         const prevHeight = existingList.scrollHeight;
-        const wasNearBottom = prevHeight - prevTop - existingList.clientHeight < 140;
-        const appendedNew = syncChatMessagesDom(existingList, p);
+        const wasNearBottom = prevHeight - prevTop - existingList.clientHeight < 64;
+        const syncRes = syncChatMessagesDom(existingList, p) || {};
+        const appendedNew = Boolean(syncRes.appendedNew);
+        const domChanged = Boolean(syncRes.domChanged);
         updateChatPinnedBar();
         const headerUser = el.querySelector('.chat-room-header-user');
         const st = state.chatActiveStreak;
@@ -5115,14 +5134,19 @@
             );
           });
         }
-        if (wasNearBottom) {
-          if (appendedNew && typeof existingList.scrollTo === 'function') {
-            existingList.scrollTo({ top: existingList.scrollHeight, behavior: 'smooth' });
+        if (domChanged) {
+          if (wasNearBottom) {
+            if (appendedNew && typeof existingList.scrollTo === 'function') {
+              existingList.scrollTo({ top: existingList.scrollHeight, behavior: 'smooth' });
+            } else {
+              existingList.scrollTop = existingList.scrollHeight;
+            }
           } else {
-            existingList.scrollTop = existingList.scrollHeight;
+            const delta = existingList.scrollHeight - prevHeight;
+            if (delta !== 0) {
+              existingList.scrollTop = Math.max(0, prevTop + delta);
+            }
           }
-        } else {
-          existingList.scrollTop = prevTop;
         }
         return;
       }
@@ -5195,7 +5219,9 @@
         }, { passive: true });
         chatListEl.addEventListener('load', (e) => {
           if (e.target && e.target.tagName === 'IMG') {
-            scrollChatToBottom(false, false);
+            if (chatListEl.scrollHeight - chatListEl.scrollTop - chatListEl.clientHeight < 48 || Date.now() < (state.chatPinBottomUntil || 0)) {
+              chatListEl.scrollTop = chatListEl.scrollHeight;
+            }
           }
         }, true);
         bindChatMessagesEvents(chatListEl);
@@ -6516,7 +6542,7 @@
                  <input type="file" id="inlineReplyImageInput" accept="image/*" hidden />
                  ${ICONS.image}
                </label>
-               <textarea id="inlineReplyInput" class="comment-input" rows="1" placeholder="Trả lời @${escapeHtml(state.replyingTo.handle)}..." maxlength="500" autocomplete="off" autocorrect="on" autocapitalize="sentences" spellcheck="true" enterkeyhint="send" data-lpignore="true" data-form-type="other" aria-autocomplete="none"></textarea>
+               <textarea id="inlineReplyInput" class="comment-input" rows="1" placeholder="Viết trả lời..." maxlength="500" autocomplete="off" autocorrect="on" autocapitalize="sentences" spellcheck="true" enterkeyhint="send" data-lpignore="true" data-form-type="other" aria-autocomplete="none"></textarea>
                <button type="button" class="btn-primary btn-sm" id="inlineReplySubmitBtn">Send</button>
              </div>
              ${
@@ -6893,6 +6919,10 @@
     const bindAppCommentInput = (textareaEl, submitBtnEl, onSubmit) => {
       if (!textareaEl) return;
       const autoResize = () => {
+        if (!textareaEl.value) {
+          textareaEl.style.height = '';
+          return;
+        }
         textareaEl.style.height = 'auto';
         textareaEl.style.height = `${Math.min(112, textareaEl.scrollHeight)}px`;
       };
@@ -9701,10 +9731,13 @@
         thumbsEl.hidden = false;
         thumbsEl.innerHTML = urls
           .map(
-            (u, idx) => `
+            (u, idx) => {
+              const safeThumb = sanitizeSafeUrl(u, { allowDataImage: true, allowBlob: true });
+              return `
             <button type="button" class="lightbox-thumb ${idx === currentIndex ? 'is-active' : ''}" data-lb-idx="${idx}" aria-label="Image ${idx + 1}">
-              <img src="${escapeHtml(u)}" alt="" loading="lazy" />
-            </button>`
+              <img src="${escapeHtml(safeThumb)}" alt="" loading="lazy" />
+            </button>`;
+            }
           )
           .join('');
         thumbsEl.querySelectorAll('[data-lb-idx]').forEach((tBtn) => {
@@ -10441,8 +10474,59 @@
         syncWithWorker();
       }
     });
+    const isTextEditableElement = (el) => {
+      if (!el || el.nodeType !== 1) return false;
+      if (el.isContentEditable) return true;
+      if (el.tagName === 'TEXTAREA') return !el.readOnly && !el.disabled;
+      if (el.tagName === 'INPUT') {
+        const t = (el.type || 'text').toLowerCase();
+        return !['checkbox', 'radio', 'file', 'range', 'button', 'submit', 'reset', 'hidden', 'color', 'image'].includes(t) && !el.readOnly && !el.disabled;
+      }
+      return false;
+    };
+
+    const scrollCommentComposerIntoView = (el) => {
+      if (!el || window.innerWidth > 760) return;
+      if (el.id !== 'commentInput' && el.id !== 'inlineReplyInput') return;
+      const container = el.closest('.inline-reply-composer-box, .comment-composer') || el;
+      container.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    };
+
+    let keyboardBlurTimer = null;
+    document.addEventListener('focusin', (e) => {
+      if (window.innerWidth > 760) return;
+      if (isTextEditableElement(e.target)) {
+        clearTimeout(keyboardBlurTimer);
+        document.body.classList.add('is-mobile-keyboard-open');
+        setTimeout(() => scrollCommentComposerIntoView(e.target), 220);
+      }
+    });
+
+    document.addEventListener('focusout', () => {
+      clearTimeout(keyboardBlurTimer);
+      keyboardBlurTimer = setTimeout(() => {
+        if (!isTextEditableElement(document.activeElement)) {
+          document.body.classList.remove('is-mobile-keyboard-open');
+        }
+      }, 90);
+    });
+
     if (window.visualViewport) {
       window.visualViewport.addEventListener('resize', () => {
+        if (window.innerWidth <= 760) {
+          const active = document.activeElement;
+          const kbLikelyOpen = window.visualViewport.height < window.screen.height * 0.78;
+          if (isTextEditableElement(active) || kbLikelyOpen) {
+            document.body.classList.add('is-mobile-keyboard-open');
+            if (active && (active.id === 'commentInput' || active.id === 'inlineReplyInput')) {
+              setTimeout(() => scrollCommentComposerIntoView(active), 80);
+            }
+          } else {
+            document.body.classList.remove('is-mobile-keyboard-open');
+          }
+        } else {
+          document.body.classList.remove('is-mobile-keyboard-open');
+        }
         if (state.view === 'chat' && state.chatActiveHandle) {
           syncChatViewport();
           scrollChatToBottom();

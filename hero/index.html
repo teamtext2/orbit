@@ -705,13 +705,14 @@
           const vLevel = Number(u.is_verified || 0);
           const cCode = String(u.badge_country || '').toUpperCase();
           const orgIconSafe = safeUrl(u.badge_org_icon || '');
+          const avatarSafe = safeUrl(u.avatar_url || '');
           const verifyIcon = vLevel === 2 ? verifiedOrangeSvg : vLevel === 1 ? verifiedBlueSvg : '';
           return `
           <div class="item-card" style="display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap;">
             <div style="display:flex; align-items:center; gap:12px; min-width:0;">
               ${
-                u.avatar_url
-                  ? `<img src="${esc(u.avatar_url)}" alt="${esc(u.name)}" loading="lazy" decoding="async" style="width:42px; height:42px; border-radius:50%; object-fit:cover; border:1px solid var(--border);" />`
+                avatarSafe
+                  ? `<img src="${esc(avatarSafe)}" alt="${esc(u.name)}" loading="lazy" decoding="async" style="width:42px; height:42px; border-radius:50%; object-fit:cover; border:1px solid var(--border);" />`
                   : `<div style="width:42px; height:42px; border-radius:50%; background:#fff2e6; color:var(--accent); display:flex; align-items:center; justify-content:center; font-weight:800;">${esc((u.name || u.handle || '?').slice(0, 1).toUpperCase())}</div>`
               }
               <div style="min-width:0;">

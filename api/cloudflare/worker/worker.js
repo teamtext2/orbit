@@ -1652,6 +1652,20 @@ function escapeOgHtml(str) {
     .replace(/'/g, '&#39;');
 }
 
+function safeJsonForScript(val) {
+  return JSON.stringify(val)
+    .replace(/</g, '\\u003c')
+    .replace(/>/g, '\\u003e')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029');
+}
+
+function sanitizeOgUrl(raw) {
+  const s = String(raw || '').trim();
+  if (/^https?:\/\//i.test(s) || /^\/[^/]/.test(s)) return s;
+  return '';
+}
+
 async function handleServePostOpenGraph(env, postId) {
   const targetAppUrl = `https://orbit.spac2.com/#post/${encodeURIComponent(postId)}`;
   const shareUrl = `https://orbit.spac2.com/post/${encodeURIComponent(postId)}`;
@@ -1709,14 +1723,14 @@ async function handleServePostOpenGraph(env, postId) {
   const robotsHeader = allowIndex ? 'index, follow' : 'noindex, nofollow';
   const canonicalUrl = allowIndex ? shareUrl : targetAppUrl;
   const redirectTags = allowIndex
-    ? `<script>if(!/bot|crawl|spider|google|bing|yahoo|duckduck|slurp|facebookexternalhit|zalo|telegram/i.test(navigator.userAgent||'')){window.location.replace(${JSON.stringify(targetAppUrl)});}</script>`
-    : `<meta http-equiv="refresh" content="0;url=${escapeOgHtml(targetAppUrl)}" />\n  <script>window.location.replace(${JSON.stringify(targetAppUrl)});</script>`;
+    ? `<script>if(!/bot|crawl|spider|google|bing|yahoo|duckduck|slurp|facebookexternalhit|zalo|telegram/i.test(navigator.userAgent||'')){window.location.replace(${safeJsonForScript(targetAppUrl)});}</script>`
+    : `<meta http-equiv="refresh" content="0;url=${escapeOgHtml(targetAppUrl)}" />\n  <script>window.location.replace(${safeJsonForScript(targetAppUrl)});</script>`;
 
   const articleBodyHtml = allowIndex
     ? `<article style="max-width:640px;margin:0 auto;font-family:system-ui,-apple-system,sans-serif;line-height:1.6;color:#0f1419;">
     <h1 style="font-size:20px;margin:0 0 8px;">${escapeOgHtml(authorDisplay)} (@${escapeOgHtml(authorHandle)})</h1>
     ${articleText ? `<p style="white-space:pre-wrap;font-size:16px;margin:0 0 14px;">${escapeOgHtml(articleText)}</p>` : ''}
-    ${postImages.map((u) => `<img src="${escapeOgHtml(u)}" alt="${escapeOgHtml(ogTitle)}" style="max-width:100%;border-radius:12px;margin-bottom:10px;" />`).join('')}
+    ${postImages.map((u) => sanitizeOgUrl(u)).filter(Boolean).map((u) => `<img src="${escapeOgHtml(u)}" alt="${escapeOgHtml(ogTitle)}" style="max-width:100%;border-radius:12px;margin-bottom:10px;" />`).join('')}
     <p><a href="${escapeOgHtml(targetAppUrl)}" style="color:#FC8424;font-weight:600;">Xem bài viết trên Spac2 Orbit →</a></p>
   </article>`
     : `<p>Opening post on <a href="${escapeOgHtml(targetAppUrl)}">Spac2 Orbit</a>...</p>`;
@@ -2095,7 +2109,7 @@ async function handleServeUserOpenGraph(env, handle) {
   <meta name="twitter:image" content="${escapeOgHtml(ogImage)}" />
   <link rel="canonical" href="${escapeOgHtml(targetAppUrl)}" />
   <meta http-equiv="refresh" content="0;url=${escapeOgHtml(targetAppUrl)}" />
-  <script>window.location.replace(${JSON.stringify(targetAppUrl)});</script>
+  <script>window.location.replace(${safeJsonForScript(targetAppUrl)});</script>
 </head>
 <body style="font-family:sans-serif;padding:24px;color:#0f1419;">
   <p>Opening @${escapeOgHtml(resolvedHandle)}'s profile on <a href="${escapeOgHtml(targetAppUrl)}">Spac2 Orbit</a>...</p>
