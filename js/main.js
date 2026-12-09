@@ -5626,6 +5626,7 @@
             renderStickerPanel();
             try {
               const prepared = await prepareCustomStickerFile(file);
+              if (!prepared) return;
               const formData = new FormData();
               formData.append('file', prepared.file);
               formData.append('width', String(prepared.width || 0));
@@ -5660,18 +5661,48 @@
           const customId = sb.getAttribute('data-custom-sticker-id');
           let holdTimer = null;
           let longPressed = false;
-          const promptDeleteCustomSticker = async () => {
+          const promptDeleteCustomSticker = () => {
             if (!customId) return;
-            const ok = window.confirm('Xóa sticker này khỏi bộ sưu tập của bạn?');
-            if (!ok) return;
-            try {
-              await apiFetch(`/api/stickers/${encodeURIComponent(customId)}`, { method: 'DELETE' });
-              state.customStickers = state.customStickers.filter((x) => x.id !== customId);
-              renderStickerPanel();
-              showToast('Đã xóa sticker');
-            } catch (err) {
-              showToast(err?.message || 'Không thể xóa sticker');
-            }
+            const stItem = state.customStickers.find((x) => x.id === customId);
+            const modal = document.getElementById('genericModal');
+            const body = document.getElementById('genericModalBody');
+            if (!modal || !body) return;
+
+            const previewUrl = stItem ? sanitizeSafeUrl(stItem.url) : '';
+            body.innerHTML = `
+              <div class="sticker-delete-modal-body">
+                ${previewUrl ? `<div class="sticker-delete-preview"><img src="${escapeHtml(previewUrl)}" alt="Sticker" /></div>` : ''}
+                <div>
+                  <h3 style="margin:0 0 4px;font-size:16px;">Xóa ${stItem && stItem.is_animated ? 'GIF / Sticker' : 'Sticker'} này?</h3>
+                  <p style="margin:0;font-size:13px;color:var(--text-muted);">Sticker sẽ bị xóa vĩnh viễn khỏi bộ sưu tập và lưu trữ.</p>
+                </div>
+                <div class="sticker-delete-actions">
+                  <button type="button" class="btn-secondary btn-sm" id="cancelDeleteStickerBtn">Hủy</button>
+                  <button type="button" class="sticker-delete-confirm-btn" id="confirmDeleteStickerBtn">Xóa ngay</button>
+                </div>
+              </div>
+            `;
+            modal.hidden = false;
+
+            document.getElementById('cancelDeleteStickerBtn')?.addEventListener('click', () => {
+              modal.hidden = true;
+            });
+            document.getElementById('confirmDeleteStickerBtn')?.addEventListener('click', async (ev) => {
+              const btn = ev.currentTarget;
+              btn.disabled = true;
+              btn.textContent = 'Đang xóa...';
+              try {
+                await apiFetch(`/api/stickers/${encodeURIComponent(customId)}`, { method: 'DELETE' });
+                state.customStickers = state.customStickers.filter((x) => x.id !== customId);
+                modal.hidden = true;
+                renderStickerPanel();
+                showToast('Đã xóa sticker khỏi bộ sưu tập');
+              } catch (err) {
+                btn.disabled = false;
+                btn.textContent = 'Xóa ngay';
+                showToast(err?.message || 'Không thể xóa sticker');
+              }
+            });
           };
 
           if (customId) {
@@ -8598,7 +8629,116 @@
     return new Blob([new Uint8Array(out)], { type: 'image/gif' });
   }
 
-  async function convertVideoToStickerGif(videoFile, maxDurationSec = 5, maxDim = 156, fps = 10) {
+  async function openVideoStickerTrimModal(videoFile) {
+    const modal = document.getElementById('genericModal');
+    const body = document.getElementById('genericModalBody');
+    if (!modal || !body) {
+      return { startSec: 0, durationSec: 5 };
+    }
+
+    const objUrl = URL.createObjectURL(videoFile);
+    return await new Promise((resolve) => {
+      let totalDur = 5;
+      let startSec = 0;
+      let clipDur = 5;
+      let settled = false;
+
+      const finish = (val) => {
+        if (settled) return;
+        settled = true;
+        modal.hidden = true;
+        body.innerHTML = '';
+        URL.revokeObjectURL(objUrl);
+        resolve(val);
+      };
+
+      body.innerHTML = `
+        <div class="modal-head">
+          <h3>Cắt video làm Sticker GIF (tối đa 5s)</h3>
+          <button type="button" class="icon-btn" id="stickerTrimCloseBtn" aria-label="Đóng">×</button>
+        </div>
+        <div class="sticker-trim-preview-wrap">
+          <video id="stickerTrimVideo" src="${escapeHtml(objUrl)}" muted playsinline autoplay loop></video>
+        </div>
+        <div class="sticker-trim-controls">
+          <div class="sticker-trim-time-row">
+            <span id="stickerTrimRangeLabel">0.0s → 5.0s (5.0s)</span>
+            <div class="sticker-trim-dur-pills">
+              <button type="button" class="sticker-trim-dur-pill" data-trim-dur="2">2s</button>
+              <button type="button" class="sticker-trim-dur-pill" data-trim-dur="3">3s</button>
+              <button type="button" class="sticker-trim-dur-pill is-active" data-trim-dur="5">5s</button>
+            </div>
+          </div>
+          <input type="range" id="stickerTrimStartRange" min="0" max="0" step="0.1" value="0" />
+        </div>
+        <div style="display:flex; justify-content:flex-end; gap:10px;">
+          <button type="button" class="btn-secondary btn-sm" id="stickerTrimCancelBtn">Hủy</button>
+          <button type="button" class="btn-primary btn-sm" id="stickerTrimConfirmBtn">Tạo Sticker GIF</button>
+        </div>
+      `;
+      modal.hidden = false;
+
+      const vid = document.getElementById('stickerTrimVideo');
+      const range = document.getElementById('stickerTrimStartRange');
+      const label = document.getElementById('stickerTrimRangeLabel');
+
+      const syncRangeUI = () => {
+        const effectiveDur = Math.min(clipDur, totalDur);
+        const maxStart = Math.max(0, totalDur - effectiveDur);
+        if (startSec > maxStart) startSec = maxStart;
+        if (range) {
+          range.max = maxStart.toFixed(1);
+          range.value = startSec.toFixed(1);
+          range.disabled = maxStart <= 0.05;
+        }
+        if (label) {
+          const endSec = Math.min(totalDur, startSec + effectiveDur);
+          label.textContent = `${startSec.toFixed(1)}s → ${endSec.toFixed(1)}s (${(endSec - startSec).toFixed(1)}s)`;
+        }
+      };
+
+      if (vid) {
+        vid.addEventListener('loadedmetadata', () => {
+          totalDur = Number.isFinite(vid.duration) && vid.duration > 0 ? vid.duration : 5;
+          clipDur = Math.min(5, totalDur);
+          syncRangeUI();
+          vid.currentTime = startSec;
+          vid.play().catch(() => {});
+        });
+        vid.addEventListener('timeupdate', () => {
+          const endSec = Math.min(totalDur, startSec + Math.min(clipDur, totalDur));
+          if (vid.currentTime >= endSec || vid.currentTime < startSec) {
+            vid.currentTime = startSec;
+          }
+        });
+      }
+
+      if (range) {
+        range.addEventListener('input', () => {
+          startSec = Number(range.value) || 0;
+          syncRangeUI();
+          if (vid) vid.currentTime = startSec;
+        });
+      }
+
+      body.querySelectorAll('[data-trim-dur]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          clipDur = Math.min(Number(btn.getAttribute('data-trim-dur')) || 5, totalDur);
+          body.querySelectorAll('[data-trim-dur]').forEach((b) => b.classList.toggle('is-active', b === btn));
+          syncRangeUI();
+          if (vid) vid.currentTime = startSec;
+        });
+      });
+
+      document.getElementById('stickerTrimCloseBtn')?.addEventListener('click', () => finish(null));
+      document.getElementById('stickerTrimCancelBtn')?.addEventListener('click', () => finish(null));
+      document.getElementById('stickerTrimConfirmBtn')?.addEventListener('click', () => {
+        finish({ startSec, durationSec: Math.min(clipDur, totalDur) });
+      });
+    });
+  }
+
+  async function convertVideoToStickerGif(videoFile, { startSec = 0, durationSec = 5, maxDim = 240, fps = 12 } = {}) {
     const objUrl = URL.createObjectURL(videoFile);
     const video = document.createElement('video');
     video.muted = true;
@@ -8612,16 +8752,17 @@
         video.onerror = () => reject(new Error('Không thể đọc file video'));
       });
 
-      const vw = video.videoWidth || 156;
-      const vh = video.videoHeight || 156;
+      const vw = video.videoWidth || 240;
+      const vh = video.videoHeight || 240;
       const scale = Math.min(1, maxDim / Math.max(vw, vh));
       const w = Math.max(32, Math.round(vw * scale));
       const h = Math.max(32, Math.round(vh * scale));
 
       const rawDur = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 3;
-      const clipDur = Math.min(maxDurationSec, rawDur);
+      const safeStart = Math.max(0, Math.min(startSec, Math.max(0, rawDur - 0.3)));
+      const clipDur = Math.min(5, durationSec, Math.max(0.3, rawDur - safeStart));
       const step = 1 / fps;
-      const frameCount = Math.max(2, Math.min(50, Math.floor(clipDur * fps)));
+      const frameCount = Math.max(2, Math.min(60, Math.floor(clipDur * fps)));
 
       const canvas = document.createElement('canvas');
       canvas.width = w;
@@ -8630,7 +8771,7 @@
 
       const frames = [];
       for (let i = 0; i < frameCount; i++) {
-        const t = Math.min(clipDur - 0.01, i * step);
+        const t = Math.min(safeStart + clipDur - 0.01, safeStart + i * step);
         video.currentTime = Math.max(0, t);
         await new Promise((resolve) => {
           const onSeeked = () => {
@@ -8638,7 +8779,7 @@
             resolve();
           };
           video.addEventListener('seeked', onSeeked);
-          setTimeout(resolve, 250);
+          setTimeout(resolve, 260);
         });
         ctx.drawImage(video, 0, 0, w, h);
         frames.push(ctx.getImageData(0, 0, w, h).data);
@@ -8655,20 +8796,27 @@
   async function prepareCustomStickerFile(file) {
     if (!file) throw new Error('Thiếu file');
     if (file.type && file.type.startsWith('video/')) {
-      showToast('Đang nén video thành sticker GIF...');
-      return await convertVideoToStickerGif(file, 5, 156, 10);
+      const trim = await openVideoStickerTrimModal(file);
+      if (!trim) return null;
+      showToast('Đang chuyển đoạn video thành sticker GIF...');
+      return await convertVideoToStickerGif(file, {
+        startSec: trim.startSec,
+        durationSec: trim.durationSec,
+        maxDim: 240,
+        fps: 12,
+      });
     }
     if (file.type === 'image/gif') {
-      if (file.size <= 1.4 * 1024 * 1024) {
-        return { file, width: 160, height: 160 };
+      if (file.size <= 3.4 * 1024 * 1024) {
+        return { file, width: 240, height: 240 };
       }
-      throw new Error('Ảnh GIF quá lớn (> 1.4MB), hãy chọn GIF nhẹ hơn.');
+      throw new Error('Ảnh GIF quá lớn (> 3.4MB), hãy chọn GIF nhẹ hơn.');
     }
     if (!file.type || !file.type.startsWith('image/')) {
       throw new Error('Vui lòng chọn file ảnh hoặc video ngắn.');
     }
 
-    // Ultra-compact static sticker (max 200x200px, WebP <= 35KB)
+    // Crisp static sticker (max 256x256px, WebP <= 90KB)
     const imgUrl = URL.createObjectURL(file);
     try {
       const img = await new Promise((resolve, reject) => {
@@ -8677,10 +8825,10 @@
         i.onerror = () => reject(new Error('Không thể đọc ảnh'));
         i.src = imgUrl;
       });
-      const maxDim = 200;
-      const scale = Math.min(1, maxDim / Math.max(img.naturalWidth || 200, img.naturalHeight || 200));
-      const w = Math.max(24, Math.round((img.naturalWidth || 200) * scale));
-      const h = Math.max(24, Math.round((img.naturalHeight || 200) * scale));
+      const maxDim = 256;
+      const scale = Math.min(1, maxDim / Math.max(img.naturalWidth || 256, img.naturalHeight || 256));
+      const w = Math.max(24, Math.round((img.naturalWidth || 256) * scale));
+      const h = Math.max(24, Math.round((img.naturalHeight || 256) * scale));
       const canvas = document.createElement('canvas');
       canvas.width = w;
       canvas.height = h;
@@ -8688,9 +8836,9 @@
       ctx.drawImage(img, 0, 0, w, h);
 
       let blob = null;
-      for (const q of [0.72, 0.56, 0.42]) {
+      for (const q of [0.85, 0.74, 0.62]) {
         blob = await new Promise((res) => canvas.toBlob(res, 'image/webp', q));
-        if (blob && blob.size <= 35 * 1024) break;
+        if (blob && blob.size <= 90 * 1024) break;
       }
       if (!blob) {
         blob = await new Promise((res) => canvas.toBlob(res, 'image/png'));

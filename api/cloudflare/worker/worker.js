@@ -1120,9 +1120,9 @@ async function handleCreateSticker(request, url, env, currentUser, corsHeaders) 
     return json({ error: 'Missing sticker file' }, 400, corsHeaders);
   }
 
-  const maxBytes = 1.5 * 1024 * 1024; // 1.5MB max for compressed stickers/GIFs
+  const maxBytes = 3.5 * 1024 * 1024; // 3.5MB max for higher-quality GIF stickers
   if (file.size > maxBytes) {
-    return json({ error: 'Sticker quá lớn (tối đa 1.5MB)' }, 413, corsHeaders);
+    return json({ error: 'Sticker quá lớn (tối đa 3.5MB)' }, 413, corsHeaders);
   }
 
   const mime = String(file.type || '').toLowerCase().split(';')[0].trim();
@@ -1174,7 +1174,7 @@ async function handleCreateSticker(request, url, env, currentUser, corsHeaders) 
 async function handleDeleteSticker(stickerId, env, currentUser, corsHeaders) {
   await ensureUserStickersTable(env);
   const row = await env.DB.prepare(
-    `SELECT id, r2_key FROM user_stickers WHERE id = ? AND user_id = ?`
+    `SELECT id, r2_key, url FROM user_stickers WHERE id = ? AND user_id = ?`
   )
     .bind(stickerId, currentUser.id)
     .first();
@@ -1183,9 +1183,17 @@ async function handleDeleteSticker(stickerId, env, currentUser, corsHeaders) {
     return json({ error: 'Không tìm thấy sticker' }, 404, corsHeaders);
   }
 
-  if (row.r2_key) {
+  let r2Key = String(row.r2_key || '').trim();
+  if (!r2Key && row.url) {
+    const m = String(row.url).match(/(stickers\/[^?#]+)/i);
+    if (m) r2Key = m[1];
+  }
+
+  let r2Deleted = false;
+  if (r2Key && env.MEDIA_BUCKET) {
     try {
-      await env.MEDIA_BUCKET.delete(row.r2_key);
+      await env.MEDIA_BUCKET.delete(r2Key);
+      r2Deleted = true;
     } catch {
       // Proceed to delete DB record even if R2 object is already absent
     }
@@ -1195,7 +1203,7 @@ async function handleDeleteSticker(stickerId, env, currentUser, corsHeaders) {
     .bind(stickerId, currentUser.id)
     .run();
 
-  return json({ ok: true, id: stickerId }, 200, corsHeaders);
+  return json({ ok: true, id: stickerId, r2_deleted: r2Deleted }, 200, corsHeaders);
 }
 
 // ============================================================================
