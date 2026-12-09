@@ -696,24 +696,7 @@
       state.chatMessages.sort((a, b) => Number(a.created_at || 0) - Number(b.created_at || 0));
     }
     if (latestIncomingOther) {
-      const callMatch = latestIncomingOther.content
-        ? String(latestIncomingOther.content).match(/#call\/([a-zA-Z0-9_-]+)/)
-        : null;
-      const previewText = callMatch
-        ? '📹 Đang gọi Video P2P cho bạn — Chạm để tham gia'
-        : latestIncomingOther.shared_post_id && !latestIncomingOther.content
-        ? 'Đã chia sẻ một bài viết với bạn'
-        : latestIncomingOther.content || 'Tin nhắn mới';
-      showInAppPopup({
-        avatar: latestIncomingOther.sender_avatar || '',
-        name: latestIncomingOther.sender_name || latestIncomingOther.sender_handle,
-        handle: latestIncomingOther.sender_handle,
-        text: previewText,
-        onClick: () => {
-          if (callMatch) navigate('call', { callRoomId: callMatch[1] });
-          else navigate('chat', { chatHandle: latestIncomingOther.partner_handle });
-        },
-      });
+      notifyIncomingChatMessage(latestIncomingOther);
     }
     if (state.view === 'chat' && !state.chatActiveHandle) {
       loadChatThreads();
@@ -1166,24 +1149,7 @@
           }
         }
         if (latestIncomingOther) {
-          const callMatch = latestIncomingOther.content
-            ? String(latestIncomingOther.content).match(/#call\/([a-zA-Z0-9_-]+)/)
-            : null;
-          const previewText = callMatch
-            ? '📹 Đang gọi Video P2P cho bạn — Chạm để tham gia'
-            : latestIncomingOther.shared_post_id && !latestIncomingOther.content
-            ? 'Đã chia sẻ một bài viết với bạn'
-            : latestIncomingOther.content || 'Tin nhắn mới';
-          showInAppPopup({
-            avatar: latestIncomingOther.sender_avatar || '',
-            name: latestIncomingOther.sender_name || latestIncomingOther.sender_handle,
-            handle: latestIncomingOther.sender_handle,
-            text: previewText,
-            onClick: () => {
-              if (callMatch) navigate('call', { callRoomId: callMatch[1] });
-              else navigate('chat', { chatHandle: latestIncomingOther.partner_handle });
-            },
-          });
+          notifyIncomingChatMessage(latestIncomingOther);
         }
         if (state.view === 'chat' && !state.chatActiveHandle) {
           loadChatThreads();
@@ -1685,6 +1651,208 @@
       clearTimeout(inAppPopupTimer);
       if (typeof onClick === 'function') onClick();
     };
+  }
+
+  // --- Incoming Call Ringtone (Web Audio API) & Top Banner ---
+  const OrbitRingtone = (() => {
+    let audioCtx = null;
+    let ringTimer = null;
+    let isPlaying = false;
+
+    const ensureCtx = () => {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      if (!Ctx) return null;
+      if (!audioCtx) audioCtx = new Ctx();
+      if (audioCtx.state === 'suspended') {
+        audioCtx.resume().catch(() => {});
+      }
+      return audioCtx;
+    };
+
+    const unlock = () => {
+      ensureCtx();
+    };
+    window.addEventListener('pointerdown', unlock, { once: true, passive: true });
+    window.addEventListener('keydown', unlock, { once: true, passive: true });
+
+    const playBurst = () => {
+      const ctx = ensureCtx();
+      if (!ctx || ctx.state !== 'running') return;
+      const now = ctx.currentTime;
+      const notes = [
+        { freq: 659.25, start: 0, dur: 0.16 },
+        { freq: 783.99, start: 0.14, dur: 0.18 },
+        { freq: 987.77, start: 0.28, dur: 0.26 },
+        { freq: 659.25, start: 0.62, dur: 0.16 },
+        { freq: 783.99, start: 0.76, dur: 0.18 },
+        { freq: 987.77, start: 0.9, dur: 0.3 },
+      ];
+      for (const n of notes) {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(n.freq, now + n.start);
+        gain.gain.setValueAtTime(0.0001, now + n.start);
+        gain.gain.exponentialRampToValueAtTime(0.14, now + n.start + 0.025);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + n.start + n.dur);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(now + n.start);
+        osc.stop(now + n.start + n.dur + 0.02);
+      }
+      if (navigator.vibrate) {
+        try { navigator.vibrate([260, 140, 260]); } catch {}
+      }
+    };
+
+    return {
+      start() {
+        if (isPlaying) return;
+        isPlaying = true;
+        playBurst();
+        ringTimer = setInterval(playBurst, 2200);
+      },
+      stop() {
+        isPlaying = false;
+        if (ringTimer) {
+          clearInterval(ringTimer);
+          ringTimer = null;
+        }
+        if (navigator.vibrate) {
+          try { navigator.vibrate(0); } catch {}
+        }
+      },
+    };
+  })();
+
+  let incomingCallTimer = null;
+  let activeIncomingCallRoomId = '';
+  const handledIncomingCallIds = new Set();
+
+  function dismissIncomingCallBanner(roomId = '') {
+    if (roomId && activeIncomingCallRoomId && roomId !== activeIncomingCallRoomId) return;
+    OrbitRingtone.stop();
+    clearTimeout(incomingCallTimer);
+    incomingCallTimer = null;
+    activeIncomingCallRoomId = '';
+    const banner = document.getElementById('orbitIncomingCallBanner');
+    if (banner) {
+      banner.hidden = true;
+      banner.innerHTML = '';
+    }
+  }
+
+  function showIncomingCallBanner({ avatar = '', name = '', handle = '', roomId = '' }) {
+    if (!roomId || handledIncomingCallIds.has(roomId)) return;
+    if (state.view === 'call' && state.callRoomId === roomId) return;
+    handledIncomingCallIds.add(roomId);
+    activeIncomingCallRoomId = roomId;
+
+    const banner = document.getElementById('orbitIncomingCallBanner');
+    if (!banner) return;
+
+    const inAppToast = document.getElementById('orbitInAppPopup');
+    if (inAppToast) inAppToast.hidden = true;
+
+    const displayName = name || handle || 'Orbit';
+    banner.innerHTML = `
+      <div class="incoming-call-avatar-wrap">
+        ${renderAvatar({ name: displayName, handle, avatar_url: avatar }, 'avatar-md')}
+      </div>
+      <div class="incoming-call-meta">
+        <strong>${escapeHtml(displayName)}</strong>
+        <div class="incoming-call-sub">
+          <span class="incoming-call-dot" aria-hidden="true"></span>
+          <span>Cuộc gọi video đến...</span>
+        </div>
+      </div>
+      <div class="incoming-call-actions">
+        <button type="button" class="incoming-call-btn is-decline" id="incomingCallDeclineBtn" title="Từ chối" aria-label="Tắt cuộc gọi">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M10.68 13.31a16 16 0 0 0 3.41 2.6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7 2 2 0 0 1 1.72 2v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91"/><line x1="23" y1="1" x2="1" y2="23"/></svg>
+        </button>
+        <button type="button" class="incoming-call-btn is-accept" id="incomingCallAcceptBtn" title="Bắt máy" aria-label="Bắt máy">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2" ry="2"/></svg>
+        </button>
+      </div>
+    `;
+    banner.hidden = false;
+    OrbitRingtone.start();
+
+    clearTimeout(incomingCallTimer);
+    incomingCallTimer = setTimeout(() => {
+      dismissIncomingCallBanner(roomId);
+    }, 35000);
+
+    document.getElementById('incomingCallAcceptBtn')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      dismissIncomingCallBanner(roomId);
+      dismissPushNotifications({
+        tags: [`call-${roomId}`],
+        urlPrefixes: [`/#call/${roomId}`],
+      });
+      navigate('call', { callRoomId: roomId });
+    });
+
+    document.getElementById('incomingCallDeclineBtn')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      dismissIncomingCallBanner(roomId);
+      dismissPushNotifications({
+        tags: [`call-${roomId}`],
+        urlPrefixes: [`/#call/${roomId}`],
+      });
+      if (state.token) {
+        fetch(`${CONFIG.WORKER_URL}/api/call/room/${encodeURIComponent(roomId)}/signal`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${state.token}`,
+          },
+          body: JSON.stringify({
+            peer_id: `decliner-${Date.now()}`,
+            type: 'hangup',
+            payload: { declined: true },
+          }),
+        }).catch(() => null);
+      }
+    });
+  }
+
+  function notifyIncomingChatMessage(msg) {
+    if (!msg) return;
+    const rawContent = String(msg.content || '');
+    const callMatch = rawContent.match(/#call\/([a-zA-Z0-9_-]+)/);
+    if (callMatch) {
+      const roomId = callMatch[1];
+      if (/\[ended\]/i.test(rawContent)) {
+        dismissIncomingCallBanner(roomId);
+        return;
+      }
+      const ageMs = Date.now() - Number(msg.created_at || Date.now());
+      if (ageMs < 90000) {
+        showIncomingCallBanner({
+          avatar: msg.sender_avatar || '',
+          name: msg.sender_name || msg.sender_handle,
+          handle: msg.sender_handle,
+          roomId,
+        });
+        return;
+      }
+    }
+    const previewText = callMatch
+      ? '📹 Đã mời bạn tham gia cuộc gọi Video P2P'
+      : msg.shared_post_id && !rawContent
+      ? 'Đã chia sẻ một bài viết với bạn'
+      : rawContent || 'Tin nhắn mới';
+    showInAppPopup({
+      avatar: msg.sender_avatar || '',
+      name: msg.sender_name || msg.sender_handle,
+      handle: msg.sender_handle,
+      text: previewText,
+      onClick: () => {
+        if (callMatch) navigate('call', { callRoomId: callMatch[1] });
+        else navigate('chat', { chatHandle: msg.partner_handle });
+      },
+    });
   }
 
   // --- SPA Navigation (Instant Tab Switching + Scroll Restoration) ---
@@ -7633,6 +7801,7 @@
 
   async function startCallRoom(roomId) {
     if (!roomId) return;
+    dismissIncomingCallBanner(roomId);
     if (callState.roomId === roomId && callState.localStream) {
       renderCallView();
       return;

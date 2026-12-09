@@ -90,7 +90,7 @@
   }
   </script>
 
-  <link rel="stylesheet" href="css/main.css?v=130" />
+  <link rel="stylesheet" href="css/main.css?v=131" />
 </head>
 <body>
   <div id="orbitTopLoader" class="orbit-top-loader" aria-hidden="true"></div>
@@ -348,13 +348,15 @@
   <div class="orbit-toast" id="orbitToast" role="status" aria-live="polite" hidden></div>
   <!-- Floating In-App Notification Popup -->
   <div class="inapp-notif-popup" id="orbitInAppPopup" role="button" tabindex="0" hidden></div>
+  <!-- Incoming Call Top Banner -->
+  <div class="incoming-call-banner" id="orbitIncomingCallBanner" role="dialog" aria-live="assertive" aria-label="Cuộc gọi đến" hidden></div>
   <!-- Floating Minimized Call PiP Popup -->
   <div class="call-floating-pip" id="orbitFloatingCallPip" hidden></div>
 
-  <script src="js/main.js?v=130"></script>
+  <script src="js/main.js?v=131"></script>
   <script>
     (function () {
-      const APP_BUILD = '20261209-v130';
+      const APP_BUILD = '20261209-v131';
       const prevBuild = localStorage.getItem('orbit_app_build');
       const isNewBuild = prevBuild !== APP_BUILD;
 
@@ -375,7 +377,7 @@
 
         window.addEventListener('load', () => {
           navigator.serviceWorker
-            .register('/sw.js?v=130', { scope: '/', updateViaCache: 'none' })
+            .register('/sw.js?v=131', { scope: '/', updateViaCache: 'none' })
             .then((reg) => {
               reg.update().catch(() => { });
               if (reg.waiting) {
