@@ -1413,10 +1413,49 @@
     }
   }
 
+  function dismissPushNotifications(criteria = {}) {
+    if (!('serviceWorker' in navigator)) return;
+    const send = (target) => {
+      if (!target) return;
+      try {
+        target.postMessage({ type: 'DISMISS_NOTIFICATIONS', ...criteria });
+      } catch {}
+    };
+    if (navigator.serviceWorker.controller) {
+      send(navigator.serviceWorker.controller);
+    } else {
+      navigator.serviceWorker.ready.then((reg) => send(reg && reg.active)).catch(() => {});
+    }
+  }
+
+  function dismissPostPushNotifications(postId) {
+    if (!postId) return;
+    dismissPushNotifications({
+      tags: [
+        `post-${postId}`,
+        `like-${postId}`,
+        `highlight-${postId}`,
+        `reply-${postId}`,
+        `comment-${postId}`,
+        `mention-${postId}`,
+      ],
+      urlPrefixes: [`/#post/${postId}`],
+    });
+  }
+
+  function dismissChatPushNotifications(handle) {
+    if (!handle) return;
+    dismissPushNotifications({
+      tags: [`chat-${handle}`],
+      urlPrefixes: [`/#chat/${handle}`],
+    });
+  }
+
   function markNotificationsReadAndUpdateBadges() {
     const hadUnread = state.notifications.some((n) => !n.is_read);
     state.notifications = state.notifications.slice(0, 10).map((n) => ({ ...n, is_read: true }));
     updateNotifBadges();
+    dismissPushNotifications({ excludeChat: true });
     if (hadUnread && state.workerOnline && state.token) {
       apiFetch('/api/notifications/read', { method: 'POST' }).catch(() => null);
     }
@@ -1716,9 +1755,19 @@
       hash = state.targetCommentId
         ? `#post/${state.activePostId}?comment=${encodeURIComponent(state.targetCommentId)}`
         : `#post/${state.activePostId}`;
+      dismissPostPushNotifications(state.activePostId);
     }
-    if (view === 'chat' && state.chatActiveHandle) hash = `#chat/${state.chatActiveHandle}`;
-    if (view === 'call' && state.callRoomId) hash = `#call/${state.callRoomId}`;
+    if (view === 'chat' && state.chatActiveHandle) {
+      hash = `#chat/${state.chatActiveHandle}`;
+      dismissChatPushNotifications(state.chatActiveHandle);
+    }
+    if (view === 'call' && state.callRoomId) {
+      hash = `#call/${state.callRoomId}`;
+      dismissPushNotifications({
+        tags: [`call-${state.callRoomId}`],
+        urlPrefixes: [`/#call/${state.callRoomId}`],
+      });
+    }
     if (view === 'notifications') {
       markNotificationsReadAndUpdateBadges();
     }
@@ -3466,6 +3515,7 @@
       );
       state.chatUnreadCount = state.chatThreads.reduce((sum, t) => sum + (t.unread_count || 0), 0);
       updateChatBadges();
+      dismissChatPushNotifications(handle);
     } catch (err) {
       showToast(err.message || 'Could not load chat.');
     } finally {
@@ -10450,6 +10500,13 @@
 
     document.addEventListener('visibilitychange', () => {
       if (!document.hidden) {
+        if (state.view === 'post' && state.activePostId) {
+          dismissPostPushNotifications(state.activePostId);
+        } else if (state.view === 'chat' && state.chatActiveHandle) {
+          dismissChatPushNotifications(state.chatActiveHandle);
+        } else if (state.view === 'notifications') {
+          dismissPushNotifications({ excludeChat: true });
+        }
         if (!state.workerOnline && !syncInFlight) {
           state.feedLoading = true;
           renderActiveView();
@@ -10546,6 +10603,15 @@
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.addEventListener('message', (event) => {
         if (event.data && event.data.type === 'REALTIME_SYNC') {
+          if (!document.hidden) {
+            if (state.view === 'post' && state.activePostId) {
+              dismissPostPushNotifications(state.activePostId);
+            } else if (state.view === 'chat' && state.chatActiveHandle) {
+              dismissChatPushNotifications(state.chatActiveHandle);
+            } else if (state.view === 'notifications') {
+              dismissPushNotifications({ excludeChat: true });
+            }
+          }
           pollRealtimeOnce();
         }
       });

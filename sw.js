@@ -1,5 +1,5 @@
 /**
- * Spac2 Orbit — PWA Service Worker (Aggressive No-Cache + Web Push, v127)
+ * Spac2 Orbit — PWA Service Worker (Aggressive No-Cache + Web Push, v128)
  * Deletes all caches on activation and forces fresh network fetches for app shell assets.
  */
 
@@ -46,6 +46,39 @@ self.addEventListener('message', (event) => {
     event.waitUntil(
       caches.keys().then((keys) => Promise.all(keys.map((key) => caches.delete(key))))
     );
+    return;
+  }
+
+  if (data.type === 'DISMISS_NOTIFICATIONS') {
+    const tags = Array.isArray(data.tags) ? data.tags.map((t) => String(t).toLowerCase()) : [];
+    const urlPrefixes = Array.isArray(data.urlPrefixes) ? data.urlPrefixes.map((u) => String(u).toLowerCase()) : [];
+    const excludeChat = Boolean(data.excludeChat);
+    const dismissAll = Boolean(data.all);
+
+    event.waitUntil(
+      self.registration.getNotifications().then((notifications) => {
+        for (const notif of notifications) {
+          const nTag = String(notif.tag || '').toLowerCase();
+          const nUrl = String((notif.data && notif.data.url) || '').toLowerCase();
+
+          if (dismissAll) {
+            notif.close();
+            continue;
+          }
+          if (excludeChat) {
+            if (!nTag.startsWith('chat-') && !nUrl.includes('/#chat/')) {
+              notif.close();
+            }
+            continue;
+          }
+          const matchedTag = tags.length > 0 && tags.some((t) => nTag === t);
+          const matchedUrl = urlPrefixes.length > 0 && urlPrefixes.some((p) => nUrl.startsWith(p));
+          if (matchedTag || matchedUrl) {
+            notif.close();
+          }
+        }
+      })
+    );
   }
 });
 
@@ -74,6 +107,7 @@ self.addEventListener('push', (event) => {
     renotify: true,
     data: {
       url: payload.url || '/#notifications',
+      tag: payload.tag || 'orbit-notif',
     },
   };
 
