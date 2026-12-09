@@ -681,9 +681,13 @@ async function handleSendChatMessage(env, currentUser, body, corsHeaders, ctx) {
 
   if (ctx && typeof ctx.waitUntil === 'function') {
     const callMatch = content.match(/#call\/([a-zA-Z0-9_-]+)/);
+    const isStickerContent =
+      content.startsWith('__ORBIT_STICKER__:') || content.startsWith('__ORBIT_STICKER_URL__:');
     const pushTitle = callMatch ? `${currentUser.name} is calling you` : `${currentUser.name} sent a message`;
     const pushBody = callMatch
       ? 'Tap to join the 1-on-1 P2P video call on Orbit.'
+      : isStickerContent
+      ? 'Sticker'
       : sharedPostId && !content
       ? 'Shared a post with you on Orbit.'
       : mediaUrls.length && !content

@@ -1843,8 +1843,12 @@
         return;
       }
     }
+    const isStickerMsg =
+      rawContent.startsWith('__ORBIT_STICKER__:') || rawContent.startsWith('__ORBIT_STICKER_URL__:');
     const previewText = callMatch
       ? '📹 Đã mời bạn tham gia cuộc gọi Video P2P'
+      : isStickerMsg
+      ? 'Sticker'
       : msg.shared_post_id && !rawContent
       ? 'Đã chia sẻ một bài viết với bạn'
       : rawContent || 'Tin nhắn mới';
@@ -4412,7 +4416,7 @@
     if (!m || m.is_deleted) return 'Tin nhắn đã bị xóa';
     const milestone = parseStreakMilestoneMessage(m);
     if (milestone) return `🔥 Đạt cột mốc chuỗi ${milestone.days} ngày nhắn tin!`;
-    if (typeof m.content === 'string' && (m.content.startsWith('__ORBIT_STICKER__:') || m.content.startsWith('__ORBIT_STICKER_URL__:'))) return '[Nhãn dán]';
+    if (typeof m.content === 'string' && (m.content.startsWith('__ORBIT_STICKER__:') || m.content.startsWith('__ORBIT_STICKER_URL__:'))) return 'Sticker';
     if (m.content) return String(m.content).replace(/\s+/g, ' ').trim().slice(0, 120);
     if (Array.isArray(m.media_urls) && m.media_urls.length) {
       return m.media_urls.length > 1 ? `[${m.media_urls.length} ảnh]` : '[Hình ảnh]';
@@ -5871,8 +5875,14 @@
                 .map((t) => {
                   const lm = t.last_message || {};
                   const lmMilestone = parseStreakMilestoneMessage(lm);
+                  const lmContentStr = String(lm.content || '');
+                  const lmIsSticker =
+                    lmContentStr.startsWith('__ORBIT_STICKER__:') ||
+                    lmContentStr.startsWith('__ORBIT_STICKER_URL__:');
                   const preview = lmMilestone
                     ? `Đạt cột mốc chuỗi ${lmMilestone.days} ngày!`
+                    : lmIsSticker
+                    ? (lm.is_mine ? 'You: Sticker' : 'Sticker')
                     : lm.shared_post_id && !lm.content
                     ? (lm.is_mine ? 'You shared a post' : 'Sent a post')
                     : lm.media_count && !lm.content
