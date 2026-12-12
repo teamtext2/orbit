@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="vi">
+<html lang="en">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <title>Báo cáo & DMCA — Spac2 Orbit</title>
+  <title>Report &amp; DMCA — Spac2 Orbit</title>
   <meta name="robots" content="noindex, nofollow" />
   <link rel="icon" href="/favicon.ico?v=7" sizes="any" />
   <style>
@@ -468,9 +468,9 @@
   <header class="ios-topbar">
     <button type="button" class="ios-back-btn" id="dmcsBackBtn">
       <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>
-      <span>Quay lại</span>
+      <span>Back</span>
     </button>
-    <h2 class="ios-topbar-title">Báo cáo & DMCA</h2>
+    <h2 class="ios-topbar-title">Report &amp; DMCA</h2>
     <div class="ios-brand-pill">
       <img src="/android-chrome-192x192.png?v=7" alt="Orbit" />
       <span>Orbit</span>
@@ -479,25 +479,25 @@
 
   <main class="dmcs-wrap">
     <div class="dmcs-hero">
-      <h1>Báo cáo nội dung & Bản quyền</h1>
-      <p>Gửi báo cáo vi phạm hoặc yêu cầu DMCA cho nội dung thuộc hệ sinh thái <strong>Spac2</strong> và <strong>Spac2 Orbit</strong>. Báo cáo sẽ được chuyển thẳng tới đội ngũ kiểm duyệt.</p>
+      <h1>Report Content &amp; Copyright</h1>
+      <p>Submit a violation report or DMCA takedown request for content within the <strong>Spac2</strong> and <strong>Spac2 Orbit</strong> ecosystem. Reports are sent directly to our moderation team.</p>
     </div>
 
     <div id="dmcsFormArea">
-      <div class="ios-section-label">Đường dẫn cần báo cáo</div>
+      <div class="ios-section-label">Content URL to Report</div>
       <div class="ios-card ios-card-pad">
         <div class="url-input-wrap">
           <input
             type="url"
             id="dmcsUrlInput"
-            placeholder="Dán đường dẫn bài viết Spac2 Orbit vào đây..."
+            placeholder="Paste a Spac2 Orbit post link here..."
             autocomplete="off"
             autocapitalize="none"
             spellcheck="false"
             data-lpignore="true"
             data-form-type="other"
           />
-          <button type="button" class="url-clear-btn" id="dmcsUrlClearBtn" aria-label="Xóa đường dẫn" hidden>×</button>
+          <button type="button" class="url-clear-btn" id="dmcsUrlClearBtn" aria-label="Clear URL" hidden>×</button>
         </div>
 
         <div class="eco-status" id="dmcsEcoStatus" hidden></div>
@@ -515,65 +515,65 @@
         </div>
       </div>
 
-      <div class="ios-section-label">Lý do báo cáo</div>
+      <div class="ios-section-label">Reason for Report</div>
       <div class="ios-card" id="dmcsReasonList">
         <label class="ios-radio-row is-selected">
           <input type="radio" name="dmcsReason" value="DMCA / Copyright infringement" checked />
           <div class="ios-radio-label">
-            <strong>DMCA / Vi phạm bản quyền</strong>
-            <span>Nội dung sao chép trái phép hình ảnh, video hoặc tác phẩm của bạn</span>
+            <strong>DMCA / Copyright Infringement</strong>
+            <span>Unauthorized copy of your original photo, video, or creative work</span>
           </div>
           <span class="ios-radio-check">✓</span>
         </label>
         <label class="ios-radio-row">
           <input type="radio" name="dmcsReason" value="Spam" />
           <div class="ios-radio-label">
-            <strong>Spam / Quảng cáo rác</strong>
-            <span>Tin rác, lôi kéo, liên kết độc hại lặp lại</span>
+            <strong>Spam / Unwanted Ads</strong>
+            <span>Repetitive spam, bots, or malicious promotional links</span>
           </div>
           <span class="ios-radio-check"></span>
         </label>
         <label class="ios-radio-row">
           <input type="radio" name="dmcsReason" value="Harassment or hate speech" />
           <div class="ios-radio-label">
-            <strong>Quấy rối hoặc ngôn từ thù ghét</strong>
-            <span>Công kích cá nhân, đe dọa, xúc phạm</span>
+            <strong>Harassment or Hate Speech</strong>
+            <span>Personal attacks, threats, bullying, or abusive language</span>
           </div>
           <span class="ios-radio-check"></span>
         </label>
         <label class="ios-radio-row">
           <input type="radio" name="dmcsReason" value="Inappropriate content" />
           <div class="ios-radio-label">
-            <strong>Nội dung nhạy cảm / Không phù hợp</strong>
-            <span>18+ không gắn nhãn, bạo lực hoặc vi phạm tiêu chuẩn cộng đồng</span>
+            <strong>Sensitive / Inappropriate Content</strong>
+            <span>Unlabeled 18+ content, violence, or community guideline violations</span>
           </div>
           <span class="ios-radio-check"></span>
         </label>
         <label class="ios-radio-row">
           <input type="radio" name="dmcsReason" value="Misinformation" />
           <div class="ios-radio-label">
-            <strong>Thông tin sai lệch / Lừa đảo</strong>
-            <span>Tin giả gây hiểu nhầm hoặc có dấu hiệu lừa đảo</span>
+            <strong>Misinformation / Scam</strong>
+            <span>Misleading claims, impersonation, or fraudulent activity</span>
           </div>
           <span class="ios-radio-check"></span>
         </label>
         <label class="ios-radio-row">
           <input type="radio" name="dmcsReason" value="Other" />
           <div class="ios-radio-label">
-            <strong>Vấn đề khác</strong>
-            <span>Các vi phạm hoặc lý do khác cần kiểm duyệt viên xem xét</span>
+            <strong>Other Issue</strong>
+            <span>Any other violation that requires moderator review</span>
           </div>
           <span class="ios-radio-check"></span>
         </label>
       </div>
 
-      <div class="ios-section-label">Chi tiết bổ sung (không bắt buộc)</div>
+      <div class="ios-section-label">Additional Details (Optional)</div>
       <div class="ios-card ios-card-pad">
         <textarea
           id="dmcsDetailsInput"
           class="ios-textarea"
           maxlength="400"
-          placeholder="Mô tả thêm thông tin, bằng chứng bản quyền hoặc lý do chi tiết..."
+          placeholder="Describe the issue, copyright ownership details, or supporting context..."
           autocomplete="off"
           data-lpignore="true"
           data-form-type="other"
@@ -582,22 +582,22 @@
       </div>
 
       <div class="auth-notice-card" id="dmcsAuthNotice" hidden>
-        <p>Bạn cần đăng nhập tài khoản Spac2 để gửi báo cáo về hệ thống kiểm duyệt.</p>
-        <button type="button" class="ios-secondary-btn" id="dmcsLoginBtn">Đăng nhập Spac2</button>
+        <p>Please sign in to your Spac2 account to submit a report to our moderation team.</p>
+        <button type="button" class="ios-secondary-btn" id="dmcsLoginBtn">Sign in to Spac2</button>
       </div>
 
-      <button type="button" class="ios-primary-btn" id="dmcsSubmitBtn" disabled>Gửi báo cáo</button>
+      <button type="button" class="ios-primary-btn" id="dmcsSubmitBtn" disabled>Submit Report</button>
     </div>
 
     <div class="dmcs-success-box" id="dmcsSuccessBox" hidden>
       <div class="dmcs-success-icon">
         <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
       </div>
-      <h2 style="margin:0 0 8px;font-size:20px;">Đã gửi báo cáo thành công</h2>
-      <p style="margin:0;font-size:14px;color:var(--muted);line-height:1.5;">Cảm ơn bạn đã chung tay giữ cộng đồng Spac2 Orbit an toàn. Quản trị viên sẽ xem xét báo cáo của bạn sớm nhất.</p>
+      <h2 style="margin:0 0 8px;font-size:20px;">Report Submitted</h2>
+      <p style="margin:0;font-size:14px;color:var(--muted);line-height:1.5;">Thank you for helping keep Spac2 Orbit safe. Our moderation team will review your report shortly.</p>
       <div class="dmcs-success-actions">
-        <a href="/" class="ios-primary-btn" style="margin-top:0;width:auto;padding:11px 22px;text-decoration:none;">Về Spac2 Orbit</a>
-        <button type="button" class="ios-secondary-btn" id="dmcsReportAnotherBtn">Báo cáo link khác</button>
+        <a href="/" class="ios-primary-btn" style="margin-top:0;width:auto;padding:11px 22px;text-decoration:none;">Back to Spac2 Orbit</a>
+        <button type="button" class="ios-secondary-btn" id="dmcsReportAnotherBtn">Report Another Link</button>
       </div>
     </div>
   </main>
@@ -709,7 +709,7 @@
           if (/^[a-zA-Z0-9_-]{6,80}$/.test(trimmed)) {
             return { isEcosystem: true, isOrbit: true, postId: trimmed };
           }
-          return { invalid: true, message: 'Đường dẫn không hợp lệ. Vui lòng dán link đầy đủ (https://...).' };
+          return { invalid: true, message: 'Invalid URL. Please paste a full link (https://...).' };
         }
 
         const host = parsed.hostname.toLowerCase();
@@ -718,7 +718,7 @@
         if (!isSpac2Eco) {
           return {
             isEcosystem: false,
-            message: 'Đường dẫn này không thuộc hệ sinh thái Spac2 hoặc Spac2 Orbit.',
+            message: 'This URL does not belong to the Spac2 or Spac2 Orbit ecosystem.',
           };
         }
 
@@ -751,7 +751,7 @@
           if (reqId !== previewFetchId) return;
           if (!res.ok) {
             ecoStatus.className = 'eco-status is-warn';
-            ecoStatus.textContent = '⚠ Link thuộc Spac2 Orbit nhưng không tìm thấy bài viết hoặc bài đã bị xóa.';
+            ecoStatus.textContent = '⚠ Link belongs to Spac2 Orbit, but this post was not found or has been deleted.';
             activePostId = '';
             submitBtn.disabled = true;
             return;
@@ -762,7 +762,7 @@
           previewAvatar.src = (post.user && post.user.avatar_url) || '/media/default-avatar.svg';
           previewName.textContent = (post.user && (post.user.name || post.user.handle)) || 'Spac2 User';
           previewHandle.textContent = `@${(post.user && post.user.handle) || 'user'}`;
-          previewText.textContent = post.content || '(Bài viết chỉ có media)';
+          previewText.textContent = post.content || '(Media-only post)';
           if (post.media_url && post.media_type !== 'video' && post.media_type !== 'video_embed') {
             previewThumb.src = post.media_url;
             previewThumb.hidden = false;
@@ -801,7 +801,7 @@
 
         if (!info.postId) {
           ecoStatus.className = 'eco-status is-warn';
-          ecoStatus.textContent = '✓ Đường dẫn thuộc hệ sinh thái Spac2 — Hãy dán đúng link bài viết Orbit (/post/... hoặc /#post/...) để gửi báo cáo.';
+          ecoStatus.textContent = '✓ Spac2 ecosystem link detected — Please paste a specific Orbit post link (/post/... or /#post/...) to submit a report.';
           previewCard.hidden = true;
           activePostId = '';
           submitBtn.disabled = true;
@@ -809,7 +809,7 @@
         }
 
         ecoStatus.className = 'eco-status is-ok';
-        ecoStatus.textContent = `✓ Hợp lệ — Bài viết thuộc hệ sinh thái Spac2 Orbit (ID: ${info.postId})`;
+        ecoStatus.textContent = `✓ Verified — Spac2 Orbit post (ID: ${info.postId})`;
         activePostId = info.postId;
         submitBtn.disabled = !hasAuth;
         loadPostPreview(info.postId);
@@ -839,7 +839,7 @@
         const details = detailsInput.value.trim();
 
         submitBtn.disabled = true;
-        submitBtn.textContent = 'Đang gửi báo cáo...';
+        submitBtn.textContent = 'Submitting...';
         try {
           const res = await fetch(`${WORKER_URL}/api/posts/${encodeURIComponent(activePostId)}/report`, {
             method: 'POST',
@@ -851,17 +851,17 @@
           });
           const data = await res.json().catch(() => ({}));
           if (!res.ok) {
-            throw new Error(data.error || 'Không thể gửi báo cáo.');
+            throw new Error(data.error || 'Could not submit report.');
           }
           formArea.hidden = true;
           successBox.hidden = false;
         } catch (err) {
           ecoStatus.hidden = false;
           ecoStatus.className = 'eco-status is-err';
-          ecoStatus.textContent = `✕ ${err.message || 'Lỗi máy chủ khi gửi báo cáo.'}`;
+          ecoStatus.textContent = `✕ ${err.message || 'Server error while submitting report.'}`;
           submitBtn.disabled = false;
         } finally {
-          submitBtn.textContent = 'Gửi báo cáo';
+          submitBtn.textContent = 'Submit Report';
         }
       });
 
