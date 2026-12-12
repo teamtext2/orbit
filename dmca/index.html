@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
@@ -7,12 +7,12 @@
   <meta name="description" content="Spac2 Orbit - DMCA: Submit DMCA copyright takedown requests and report content violations across the Spac2 and Spac2 Orbit ecosystem." />
   <meta name="keywords" content="Spac2 Orbit - DMCA, Spac2 Orbit DMCA, Spac2 DMCA, Orbit copyright report, Spac2 Orbit report" />
   <meta name="robots" content="index, follow" />
-  <link rel="canonical" href="https://orbit.spac2.com/dmcs/" />
+  <link rel="canonical" href="https://orbit.spac2.com/dmca/" />
   <meta property="og:type" content="website" />
   <meta property="og:site_name" content="Spac2 Orbit" />
   <meta property="og:title" content="Spac2 Orbit - DMCA | Report Content &amp; Copyright" />
   <meta property="og:description" content="Submit DMCA copyright takedown requests and report content violations on Spac2 Orbit." />
-  <meta property="og:url" content="https://orbit.spac2.com/dmcs/" />
+  <meta property="og:url" content="https://orbit.spac2.com/dmca/" />
   <meta property="og:image" content="https://orbit.spac2.com/media/thum.png?v=7" />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:title" content="Spac2 Orbit - DMCA | Report Content &amp; Copyright" />
@@ -103,24 +103,24 @@
       border-radius: 6px;
     }
 
-    .dmcs-wrap {
+    .dmca-wrap {
       max-width: 600px;
       margin: 0 auto;
       padding: 16px 16px calc(36px + env(safe-area-inset-bottom, 0px));
     }
 
-    .dmcs-hero {
+    .dmca-hero {
       padding: 6px 4px 14px;
     }
 
-    .dmcs-hero h1 {
+    .dmca-hero h1 {
       margin: 0 0 6px;
       font-size: 24px;
       font-weight: 800;
       letter-spacing: -0.02em;
     }
 
-    .dmcs-hero p {
+    .dmca-hero p {
       margin: 0;
       font-size: 14px;
       line-height: 1.45;
@@ -442,7 +442,7 @@
       cursor: pointer;
     }
 
-    .dmcs-success-box {
+    .dmca-success-box {
       margin-top: 24px;
       padding: 28px 20px;
       text-align: center;
@@ -452,11 +452,11 @@
       box-shadow: 0 8px 28px rgba(15, 20, 25, 0.06);
     }
 
-    .dmcs-success-box[hidden] {
+    .dmca-success-box[hidden] {
       display: none;
     }
 
-    .dmcs-success-icon {
+    .dmca-success-icon {
       width: 56px;
       height: 56px;
       margin: 0 auto 12px;
@@ -468,7 +468,7 @@
       justify-content: center;
     }
 
-    .dmcs-success-actions {
+    .dmca-success-actions {
       display: flex;
       gap: 10px;
       margin-top: 18px;
@@ -479,7 +479,7 @@
 </head>
 <body>
   <header class="ios-topbar">
-    <button type="button" class="ios-back-btn" id="dmcsBackBtn">
+    <button type="button" class="ios-back-btn" id="dmcaBackBtn">
       <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>
       <span>Back</span>
     </button>
@@ -490,19 +490,19 @@
     </div>
   </header>
 
-  <main class="dmcs-wrap">
-    <div class="dmcs-hero">
+  <main class="dmca-wrap">
+    <div class="dmca-hero">
       <h1>Report Content &amp; Copyright</h1>
       <p>Submit a violation report or DMCA takedown request for content within the <strong>Spac2</strong> and <strong>Spac2 Orbit</strong> ecosystem. Reports are sent directly to our moderation team.</p>
     </div>
 
-    <div id="dmcsFormArea">
+    <div id="dmcaFormArea">
       <div class="ios-section-label">Content URL to Report</div>
       <div class="ios-card ios-card-pad">
         <div class="url-input-wrap">
           <input
             type="url"
-            id="dmcsUrlInput"
+            id="dmcaUrlInput"
             placeholder="Paste a Spac2 Orbit post link here..."
             autocomplete="off"
             autocapitalize="none"
@@ -510,36 +510,36 @@
             data-lpignore="true"
             data-form-type="other"
           />
-          <button type="button" class="url-clear-btn" id="dmcsUrlClearBtn" aria-label="Clear URL" hidden>×</button>
+          <button type="button" class="url-clear-btn" id="dmcaUrlClearBtn" aria-label="Clear URL" hidden>Ă—</button>
         </div>
 
-        <div class="eco-status" id="dmcsEcoStatus" hidden></div>
+        <div class="eco-status" id="dmcaEcoStatus" hidden></div>
 
-        <div class="post-preview-card" id="dmcsPostPreview" hidden>
+        <div class="post-preview-card" id="dmcaPostPreview" hidden>
           <div class="post-preview-head">
-            <img id="dmcsPreviewAvatar" src="/media/default-avatar.svg" alt="Avatar" />
+            <img id="dmcaPreviewAvatar" src="/media/default-avatar.svg" alt="Avatar" />
             <div class="post-preview-author">
-              <strong id="dmcsPreviewName">Spac2 User</strong>
-              <span id="dmcsPreviewHandle">@user</span>
+              <strong id="dmcaPreviewName">Spac2 User</strong>
+              <span id="dmcaPreviewHandle">@user</span>
             </div>
           </div>
-          <p class="post-preview-text" id="dmcsPreviewText"></p>
-          <img class="post-preview-thumb" id="dmcsPreviewThumb" src="" alt="Media preview" hidden />
+          <p class="post-preview-text" id="dmcaPreviewText"></p>
+          <img class="post-preview-thumb" id="dmcaPreviewThumb" src="" alt="Media preview" hidden />
         </div>
       </div>
 
       <div class="ios-section-label">Reason for Report</div>
-      <div class="ios-card" id="dmcsReasonList">
+      <div class="ios-card" id="dmcaReasonList">
         <label class="ios-radio-row is-selected">
-          <input type="radio" name="dmcsReason" value="DMCA / Copyright infringement" checked />
+          <input type="radio" name="dmcaReason" value="DMCA / Copyright infringement" checked />
           <div class="ios-radio-label">
             <strong>DMCA / Copyright Infringement</strong>
             <span>Unauthorized copy of your original photo, video, or creative work</span>
           </div>
-          <span class="ios-radio-check">✓</span>
+          <span class="ios-radio-check">âœ“</span>
         </label>
         <label class="ios-radio-row">
-          <input type="radio" name="dmcsReason" value="Spam" />
+          <input type="radio" name="dmcaReason" value="Spam" />
           <div class="ios-radio-label">
             <strong>Spam / Unwanted Ads</strong>
             <span>Repetitive spam, bots, or malicious promotional links</span>
@@ -547,7 +547,7 @@
           <span class="ios-radio-check"></span>
         </label>
         <label class="ios-radio-row">
-          <input type="radio" name="dmcsReason" value="Harassment or hate speech" />
+          <input type="radio" name="dmcaReason" value="Harassment or hate speech" />
           <div class="ios-radio-label">
             <strong>Harassment or Hate Speech</strong>
             <span>Personal attacks, threats, bullying, or abusive language</span>
@@ -555,7 +555,7 @@
           <span class="ios-radio-check"></span>
         </label>
         <label class="ios-radio-row">
-          <input type="radio" name="dmcsReason" value="Inappropriate content" />
+          <input type="radio" name="dmcaReason" value="Inappropriate content" />
           <div class="ios-radio-label">
             <strong>Sensitive / Inappropriate Content</strong>
             <span>Unlabeled 18+ content, violence, or community guideline violations</span>
@@ -563,7 +563,7 @@
           <span class="ios-radio-check"></span>
         </label>
         <label class="ios-radio-row">
-          <input type="radio" name="dmcsReason" value="Misinformation" />
+          <input type="radio" name="dmcaReason" value="Misinformation" />
           <div class="ios-radio-label">
             <strong>Misinformation / Scam</strong>
             <span>Misleading claims, impersonation, or fraudulent activity</span>
@@ -571,7 +571,7 @@
           <span class="ios-radio-check"></span>
         </label>
         <label class="ios-radio-row">
-          <input type="radio" name="dmcsReason" value="Other" />
+          <input type="radio" name="dmcaReason" value="Other" />
           <div class="ios-radio-label">
             <strong>Other Issue</strong>
             <span>Any other violation that requires moderator review</span>
@@ -583,7 +583,7 @@
       <div class="ios-section-label">Additional Details (Optional)</div>
       <div class="ios-card ios-card-pad">
         <textarea
-          id="dmcsDetailsInput"
+          id="dmcaDetailsInput"
           class="ios-textarea"
           maxlength="400"
           placeholder="Describe the issue, copyright ownership details, or supporting context..."
@@ -591,26 +591,26 @@
           data-lpignore="true"
           data-form-type="other"
         ></textarea>
-        <div class="char-counter"><span id="dmcsCharCount">0</span>/400</div>
+        <div class="char-counter"><span id="dmcaCharCount">0</span>/400</div>
       </div>
 
-      <div class="auth-notice-card" id="dmcsAuthNotice" hidden>
+      <div class="auth-notice-card" id="dmcaAuthNotice" hidden>
         <p>Please sign in to your Spac2 account to submit a report to our moderation team.</p>
-        <button type="button" class="ios-secondary-btn" id="dmcsLoginBtn">Sign in to Spac2</button>
+        <button type="button" class="ios-secondary-btn" id="dmcaLoginBtn">Sign in to Spac2</button>
       </div>
 
-      <button type="button" class="ios-primary-btn" id="dmcsSubmitBtn" disabled>Submit Report</button>
+      <button type="button" class="ios-primary-btn" id="dmcaSubmitBtn" disabled>Submit Report</button>
     </div>
 
-    <div class="dmcs-success-box" id="dmcsSuccessBox" hidden>
-      <div class="dmcs-success-icon">
+    <div class="dmca-success-box" id="dmcaSuccessBox" hidden>
+      <div class="dmca-success-icon">
         <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
       </div>
       <h2 style="margin:0 0 8px;font-size:20px;">Report Submitted</h2>
       <p style="margin:0;font-size:14px;color:var(--muted);line-height:1.5;">Thank you for helping keep Spac2 Orbit safe. Our moderation team will review your report shortly.</p>
-      <div class="dmcs-success-actions">
+      <div class="dmca-success-actions">
         <a href="/" class="ios-primary-btn" style="margin-top:0;width:auto;padding:11px 22px;text-decoration:none;">Back to Spac2 Orbit</a>
-        <button type="button" class="ios-secondary-btn" id="dmcsReportAnotherBtn">Report Another Link</button>
+        <button type="button" class="ios-secondary-btn" id="dmcaReportAnotherBtn">Report Another Link</button>
       </div>
     </div>
   </main>
@@ -648,23 +648,23 @@
         );
       };
 
-      const urlInput = document.getElementById('dmcsUrlInput');
-      const clearBtn = document.getElementById('dmcsUrlClearBtn');
-      const ecoStatus = document.getElementById('dmcsEcoStatus');
-      const previewCard = document.getElementById('dmcsPostPreview');
-      const previewAvatar = document.getElementById('dmcsPreviewAvatar');
-      const previewName = document.getElementById('dmcsPreviewName');
-      const previewHandle = document.getElementById('dmcsPreviewHandle');
-      const previewText = document.getElementById('dmcsPreviewText');
-      const previewThumb = document.getElementById('dmcsPreviewThumb');
-      const detailsInput = document.getElementById('dmcsDetailsInput');
-      const charCountEl = document.getElementById('dmcsCharCount');
-      const authNotice = document.getElementById('dmcsAuthNotice');
-      const loginBtn = document.getElementById('dmcsLoginBtn');
-      const submitBtn = document.getElementById('dmcsSubmitBtn');
-      const formArea = document.getElementById('dmcsFormArea');
-      const successBox = document.getElementById('dmcsSuccessBox');
-      const backBtn = document.getElementById('dmcsBackBtn');
+      const urlInput = document.getElementById('dmcaUrlInput');
+      const clearBtn = document.getElementById('dmcaUrlClearBtn');
+      const ecoStatus = document.getElementById('dmcaEcoStatus');
+      const previewCard = document.getElementById('dmcaPostPreview');
+      const previewAvatar = document.getElementById('dmcaPreviewAvatar');
+      const previewName = document.getElementById('dmcaPreviewName');
+      const previewHandle = document.getElementById('dmcaPreviewHandle');
+      const previewText = document.getElementById('dmcaPreviewText');
+      const previewThumb = document.getElementById('dmcaPreviewThumb');
+      const detailsInput = document.getElementById('dmcaDetailsInput');
+      const charCountEl = document.getElementById('dmcaCharCount');
+      const authNotice = document.getElementById('dmcaAuthNotice');
+      const loginBtn = document.getElementById('dmcaLoginBtn');
+      const submitBtn = document.getElementById('dmcaSubmitBtn');
+      const formArea = document.getElementById('dmcaFormArea');
+      const successBox = document.getElementById('dmcaSuccessBox');
+      const backBtn = document.getElementById('dmcaBackBtn');
 
       const params = new URLSearchParams(window.location.search);
       const returnHash = params.get('return') || '';
@@ -691,9 +691,9 @@
         window.location.href = `${ACCOUNT_LOGIN_URL}?auto=1&redirect=${redirect}`;
       });
 
-      document.querySelectorAll('#dmcsReasonList .ios-radio-row').forEach((row) => {
+      document.querySelectorAll('#dmcaReasonList .ios-radio-row').forEach((row) => {
         row.addEventListener('click', () => {
-          document.querySelectorAll('#dmcsReasonList .ios-radio-row').forEach((r) => {
+          document.querySelectorAll('#dmcaReasonList .ios-radio-row').forEach((r) => {
             r.classList.remove('is-selected');
             const chk = r.querySelector('.ios-radio-check');
             if (chk) chk.textContent = '';
@@ -702,7 +702,7 @@
           const inp = row.querySelector('input[type="radio"]');
           if (inp) inp.checked = true;
           const chk = row.querySelector('.ios-radio-check');
-          if (chk) chk.textContent = '✓';
+          if (chk) chk.textContent = 'âœ“';
         });
       });
 
@@ -764,7 +764,7 @@
           if (reqId !== previewFetchId) return;
           if (!res.ok) {
             ecoStatus.className = 'eco-status is-warn';
-            ecoStatus.textContent = '⚠ Link belongs to Spac2 Orbit, but this post was not found or has been deleted.';
+            ecoStatus.textContent = 'â  Link belongs to Spac2 Orbit, but this post was not found or has been deleted.';
             activePostId = '';
             submitBtn.disabled = true;
             return;
@@ -805,7 +805,7 @@
         ecoStatus.hidden = false;
         if (info.invalid || !info.isEcosystem) {
           ecoStatus.className = 'eco-status is-err';
-          ecoStatus.textContent = `✕ ${info.message}`;
+          ecoStatus.textContent = `âœ• ${info.message}`;
           previewCard.hidden = true;
           activePostId = '';
           submitBtn.disabled = true;
@@ -814,7 +814,7 @@
 
         if (!info.postId) {
           ecoStatus.className = 'eco-status is-warn';
-          ecoStatus.textContent = '✓ Spac2 ecosystem link detected — Please paste a specific Orbit post link (/post/... or /#post/...) to submit a report.';
+          ecoStatus.textContent = 'âœ“ Spac2 ecosystem link detected â€” Please paste a specific Orbit post link (/post/... or /#post/...) to submit a report.';
           previewCard.hidden = true;
           activePostId = '';
           submitBtn.disabled = true;
@@ -822,7 +822,7 @@
         }
 
         ecoStatus.className = 'eco-status is-ok';
-        ecoStatus.textContent = `✓ Verified — Spac2 Orbit post (ID: ${info.postId})`;
+        ecoStatus.textContent = `âœ“ Verified â€” Spac2 Orbit post (ID: ${info.postId})`;
         activePostId = info.postId;
         submitBtn.disabled = !hasAuth;
         loadPostPreview(info.postId);
@@ -847,7 +847,7 @@
           syncAuthUI();
           return;
         }
-        const checked = document.querySelector('input[name="dmcsReason"]:checked');
+        const checked = document.querySelector('input[name="dmcaReason"]:checked');
         const reason = checked ? checked.value : 'Inappropriate content';
         const details = detailsInput.value.trim();
 
@@ -871,14 +871,14 @@
         } catch (err) {
           ecoStatus.hidden = false;
           ecoStatus.className = 'eco-status is-err';
-          ecoStatus.textContent = `✕ ${err.message || 'Server error while submitting report.'}`;
+          ecoStatus.textContent = `âœ• ${err.message || 'Server error while submitting report.'}`;
           submitBtn.disabled = false;
         } finally {
           submitBtn.textContent = 'Submit Report';
         }
       });
 
-      document.getElementById('dmcsReportAnotherBtn')?.addEventListener('click', () => {
+      document.getElementById('dmcaReportAnotherBtn')?.addEventListener('click', () => {
         successBox.hidden = true;
         formArea.hidden = false;
         urlInput.value = '';

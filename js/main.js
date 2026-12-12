@@ -10896,7 +10896,7 @@
         state.openMenuPostId = null;
         renderActiveView();
         const ret = encodeURIComponent(window.location.hash || '#feed');
-        window.location.href = `/dmcs/?post=${encodeURIComponent(pid)}&return=${ret}`;
+        window.location.href = `/dmca/?post=${encodeURIComponent(pid)}&return=${ret}`;
         return;
       }
 
