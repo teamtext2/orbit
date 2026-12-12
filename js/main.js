@@ -10887,7 +10887,8 @@
         const pid = reportBtn.getAttribute('data-report-post');
         state.openMenuPostId = null;
         renderActiveView();
-        openReportPostModal(pid);
+        const ret = encodeURIComponent(window.location.hash || '#feed');
+        window.location.href = `/dmcs/?post=${encodeURIComponent(pid)}&return=${ret}`;
         return;
       }
 
