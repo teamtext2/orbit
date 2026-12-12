@@ -593,24 +593,40 @@ export async function handleGetForYouFeed(request, env, currentUser, limit, offs
 }
 
 export async function handleTrackImpressions(request, env, currentUser, body, corsHeaders) {
-  const postIds = Array.isArray(body.post_ids)
-    ? body.post_ids.map((id) => String(id || '').trim()).filter(Boolean).slice(0, 30)
-    : [];
-  if (!postIds.length) return json({ recorded: 0 }, 200, corsHeaders);
+  const rawIds = Array.isArray(body.post_ids) ? body.post_ids : [];
+  const postIds = Array.from(
+    new Set(rawIds.map((id) => String(id || '').trim()).filter(Boolean))
+  ).slice(0, 30);
+  if (!postIds.length) return json({ recorded: 0, incremented_ids: [] }, 200, corsHeaders);
 
   const ip = request.headers.get('CF-Connecting-IP') || 'anon';
   const viewerKey = currentUser ? `u:${currentUser.id}` : `ip:${ip}`;
   const now = Date.now();
 
-  // Fix 4: Update created_at to latest view timestamp while preserving unique (post_id, viewer_key) rows
-  await env.DB.batch(
+  const results = await env.DB.batch(
     postIds.map((pid) =>
       env.DB.prepare(
-        `INSERT INTO post_impressions (post_id, viewer_key, created_at)
-         SELECT id, ?, ? FROM posts WHERE id = ?
-         ON CONFLICT(post_id, viewer_key) DO UPDATE SET created_at = excluded.created_at`
+        `INSERT OR IGNORE INTO post_impressions (post_id, viewer_key, created_at)
+         SELECT id, ?, ? FROM posts WHERE id = ?`
       ).bind(viewerKey, now, pid)
     )
   );
-  return json({ recorded: postIds.length }, 200, corsHeaders);
+
+  const incrementedIds = [];
+  for (let i = 0; i < postIds.length; i += 1) {
+    if (results[i] && results[i].meta && results[i].meta.changes > 0) {
+      incrementedIds.push(postIds[i]);
+    }
+  }
+
+  if (incrementedIds.length) {
+    const placeholders = incrementedIds.map(() => '?').join(',');
+    await env.DB.prepare(
+      `UPDATE posts SET views_count = COALESCE(views_count, 0) + 1 WHERE id IN (${placeholders})`
+    )
+      .bind(...incrementedIds)
+      .run();
+  }
+
+  return json({ recorded: postIds.length, incremented_ids: incrementedIds }, 200, corsHeaders);
 }

@@ -256,6 +256,7 @@ export function mapPostRows(rows) {
       likes_count: r.likes_count,
       comments_count: r.comments_count,
       reposts_count: r.reposts_count,
+      views_count: Number(r.views_count || 0),
       liked_by_me: Boolean(r.liked_by_me),
       reposted_by_me: Boolean(r.reposted_by_me),
       created_at: r.created_at,

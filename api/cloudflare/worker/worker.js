@@ -94,6 +94,7 @@ async function ensureSchema(env) {
           likes_count INTEGER NOT NULL DEFAULT 0,
           comments_count INTEGER NOT NULL DEFAULT 0,
           reposts_count INTEGER NOT NULL DEFAULT 0,
+          views_count INTEGER NOT NULL DEFAULT 0,
           highlight_notified INTEGER NOT NULL DEFAULT 0,
           created_at INTEGER NOT NULL,
           FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
@@ -392,6 +393,7 @@ async function ensureSchema(env) {
         `ALTER TABLE chat_messages ADD COLUMN deleted_at INTEGER DEFAULT 0`,
         `ALTER TABLE orbit_user_profiles ADD COLUMN custom_handle TEXT NOT NULL DEFAULT ''`,
         `ALTER TABLE posts ADD COLUMN algo_status INTEGER NOT NULL DEFAULT 0`,
+        `ALTER TABLE posts ADD COLUMN views_count INTEGER NOT NULL DEFAULT 0`,
         `ALTER TABLE users ADD COLUMN algo_status INTEGER NOT NULL DEFAULT 0`,
       ];
       for (const sql of migrations) {
@@ -1786,6 +1788,7 @@ async function handleCreatePost(env, currentUser, body, corsHeaders, ctx) {
     likes_count: 0,
     comments_count: 0,
     reposts_count: 0,
+    views_count: 0,
     liked_by_me: false,
     reposted_by_me: false,
     created_at: now,

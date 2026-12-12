@@ -29,6 +29,7 @@
     heart: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/></svg>',
     heartFilled: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/></svg>',
     share: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/></svg>',
+    views: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>',
     dots: '<svg viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></svg>',
     back: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>',
     gear: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>',
@@ -2237,8 +2238,19 @@
   let impressionFlushTimer = null;
   let impressionObserver = null;
 
-  function flushImpressions() {
-    impressionFlushTimer = null;
+  function formatCompactCount(num) {
+    const n = Number(num || 0);
+    if (!Number.isFinite(n) || n <= 0) return '';
+    if (n < 1000) return String(Math.floor(n));
+    if (n < 1000000) return `${(n / 1000).toFixed(n >= 10000 ? 0 : 1).replace(/\.0$/, '')}K`;
+    return `${(n / 1000000).toFixed(1).replace(/\.0$/, '')}M`;
+  }
+
+  function flushImpressions(useKeepalive = false) {
+    if (impressionFlushTimer) {
+      clearTimeout(impressionFlushTimer);
+      impressionFlushTimer = null;
+    }
     if (!queuedImpressions.size || !state.workerOnline) {
       queuedImpressions.clear();
       return;
@@ -2250,8 +2262,33 @@
     });
     apiFetch('/api/events/impression', {
       method: 'POST',
+      keepalive: useKeepalive,
+      silent: true,
       body: JSON.stringify({ post_ids: batch }),
-    }).catch(() => null);
+    })
+      .then((res) => {
+        const incIds = Array.isArray(res?.incremented_ids) ? res.incremented_ids : [];
+        if (!incIds.length) return;
+        const incSet = new Set(incIds);
+        state.posts.forEach((p) => {
+          if (p && incSet.has(p.id)) {
+            p.views_count = Number(p.views_count || 0) + 1;
+            const span = document.querySelector(`[data-views-count-for="${CSS.escape(p.id)}"]`);
+            if (span) span.textContent = formatCompactCount(p.views_count);
+          }
+        });
+      })
+      .catch(() => null);
+  }
+
+  function queuePostView(postId) {
+    if (!postId || sentImpressions.has(postId)) return;
+    queuedImpressions.add(postId);
+    if (queuedImpressions.size >= 15) {
+      flushImpressions(false);
+    } else if (!impressionFlushTimer) {
+      impressionFlushTimer = setTimeout(() => flushImpressions(false), 1800);
+    }
   }
 
   function observePostImpressions() {
@@ -2262,12 +2299,7 @@
           for (const entry of entries) {
             if (entry.isIntersecting && entry.intersectionRatio >= 0.5) {
               const pid = entry.target.getAttribute('data-post-id');
-              if (pid && !sentImpressions.has(pid)) {
-                queuedImpressions.add(pid);
-                if (!impressionFlushTimer) {
-                  impressionFlushTimer = setTimeout(flushImpressions, 1200);
-                }
-              }
+              queuePostView(pid);
               impressionObserver.unobserve(entry.target);
             }
           }
@@ -2283,8 +2315,11 @@
     });
   }
 
+  window.addEventListener('pagehide', () => flushImpressions(true));
+
   async function loadPostDetail(postId) {
     if (!postId) return;
+    queuePostView(postId);
     const hasLocal = state.posts.some((p) => p.id === postId);
     state.postDetailLoading = !hasLocal;
     if (!hasLocal && state.view === 'post' && state.activePostId === postId) {
@@ -2789,6 +2824,10 @@
               ${post.liked_by_me ? ICONS.heartFilled : ICONS.heart}
               <span>${post.likes_count || ''}</span>
             </button>
+            <span class="action-btn post-views-stat" title="${Number(post.views_count || 0).toLocaleString()} lượt xem" aria-label="Views">
+              ${ICONS.views}
+              <span data-views-count-for="${escapeHtml(post.id)}">${formatCompactCount(post.views_count)}</span>
+            </span>
             <button type="button" class="action-btn" data-action="share" data-post-id="${escapeHtml(post.id)}" aria-label="Share">
               ${ICONS.share}
             </button>
