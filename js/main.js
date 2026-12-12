@@ -2246,13 +2246,20 @@
     return `${(n / 1000000).toFixed(1).replace(/\.0$/, '')}M`;
   }
 
+  function formatViewsCount(num) {
+    const n = Number(num || 0);
+    if (!Number.isFinite(n) || n <= 0) return '0';
+    return formatCompactCount(n) || '0';
+  }
+
   function flushImpressions(useKeepalive = false) {
     if (impressionFlushTimer) {
       clearTimeout(impressionFlushTimer);
       impressionFlushTimer = null;
     }
-    if (!queuedImpressions.size || !state.workerOnline) {
-      queuedImpressions.clear();
+    if (!queuedImpressions.size) return;
+    if (!state.workerOnline) {
+      impressionFlushTimer = setTimeout(() => flushImpressions(false), 2000);
       return;
     }
     const batch = Array.from(queuedImpressions).slice(0, 30);
@@ -2273,8 +2280,9 @@
         state.posts.forEach((p) => {
           if (p && incSet.has(p.id)) {
             p.views_count = Number(p.views_count || 0) + 1;
-            const span = document.querySelector(`[data-views-count-for="${CSS.escape(p.id)}"]`);
-            if (span) span.textContent = formatCompactCount(p.views_count);
+            document.querySelectorAll(`[data-views-count-for="${CSS.escape(p.id)}"]`).forEach((span) => {
+              span.textContent = formatViewsCount(p.views_count);
+            });
           }
         });
       })
@@ -2826,7 +2834,7 @@
             </button>
             <span class="action-btn post-views-stat" title="${Number(post.views_count || 0).toLocaleString()} lượt xem" aria-label="Views">
               ${ICONS.views}
-              <span data-views-count-for="${escapeHtml(post.id)}">${formatCompactCount(post.views_count)}</span>
+              <span data-views-count-for="${escapeHtml(post.id)}">${formatViewsCount(post.views_count)}</span>
             </span>
             <button type="button" class="action-btn" data-action="share" data-post-id="${escapeHtml(post.id)}" aria-label="Share">
               ${ICONS.share}

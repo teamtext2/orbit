@@ -400,6 +400,14 @@ async function ensureSchema(env) {
         await env.DB.prepare(sql).run().catch(() => null);
       }
 
+      // One-time backfill of views_count from historical post_impressions for existing posts
+      await env.DB.prepare(
+        `UPDATE posts
+         SET views_count = (SELECT COUNT(*) FROM post_impressions pi WHERE pi.post_id = posts.id)
+         WHERE COALESCE(views_count, 0) = 0
+           AND EXISTS (SELECT 1 FROM post_impressions pi WHERE pi.post_id = posts.id)`
+      ).run().catch(() => null);
+
       await env.DB.prepare(
         `CREATE INDEX IF NOT EXISTS idx_comments_parent ON comments(parent_id, created_at ASC)`
       ).run();
