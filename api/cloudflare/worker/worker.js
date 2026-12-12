@@ -45,7 +45,7 @@ import {
 } from './recommend.js';
 
 let schemaReadyPromise = null;
-const SCHEMA_VERSION = '20261208-comment-permalink-v25';
+const SCHEMA_VERSION = '20261212-views-count-v26';
 
 async function ensureSchema(env) {
   if (!env.DB) return;
