@@ -4958,6 +4958,406 @@ video {
   cursor: default;
 }
 
+/* --- Group Chat, iOS Group Admin & Multi-Person Call --- */
+.spac2-chat-brand {
+  font-size: 21px;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.spac2-chat-brand span {
+  background: linear-gradient(135deg, #fc8424, #ff5e3a);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  font-weight: 800;
+}
+
+.chat-plus-group-btn {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: var(--accent-soft, rgba(252, 132, 36, 0.12));
+  color: var(--accent, #FC8424);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  cursor: pointer;
+  transition: transform 0.14s ease, background 0.15s ease;
+}
+
+.chat-plus-group-btn:hover {
+  background: rgba(252, 132, 36, 0.2);
+}
+
+.chat-plus-group-btn:active {
+  transform: scale(0.92);
+}
+
+.chat-plus-group-btn svg {
+  width: 20px;
+  height: 20px;
+}
+
+.chat-new-group-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: var(--accent-soft, rgba(252, 132, 36, 0.12));
+  color: var(--accent, #FC8424);
+  font-size: 13px;
+  font-weight: 700;
+  border: none;
+  cursor: pointer;
+  transition: transform 0.12s ease, background 0.15s ease;
+}
+
+.chat-new-group-btn:active {
+  transform: scale(0.95);
+}
+
+.chat-group-avatar-badge {
+  position: relative;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #fc8424, #ff5e3a);
+  color: #fff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 800;
+  font-size: 16px;
+  flex-shrink: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+}
+
+.chat-group-avatar-badge.is-sm {
+  width: 34px;
+  height: 34px;
+  font-size: 13px;
+}
+
+.chat-group-avatar-badge img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.chat-group-count-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-muted);
+  margin-left: 5px;
+}
+
+.chat-msg-sender-name {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-muted);
+  margin: 0 0 3px 6px;
+}
+
+.chat-system-msg-row {
+  align-self: center;
+  max-width: 88%;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: rgba(15, 20, 25, 0.06);
+  color: var(--text-muted);
+  font-size: 12px;
+  text-align: center;
+  margin: 2px 0;
+}
+
+.chat-only-admin-notice {
+  width: 100%;
+  text-align: center;
+  padding: 10px 14px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-muted);
+  background: var(--bg-subtle);
+  border-radius: 16px;
+}
+
+/* iOS Group Admin / Create Modal */
+.ios-group-modal {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  max-height: 78vh;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.ios-group-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 8px;
+  padding: 8px 0 4px;
+}
+
+.ios-group-hero-avatar {
+  position: relative;
+  width: 76px;
+  height: 76px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #fc8424, #ff5e3a);
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 28px;
+  font-weight: 800;
+  overflow: hidden;
+  border: 2px solid var(--border);
+}
+
+.ios-group-hero-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.ios-group-section-title {
+  font-size: 11.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+  margin: 4px 0 -6px 6px;
+}
+
+.ios-group-card {
+  background: var(--bg-subtle, #f7f9f9);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  overflow: hidden;
+}
+
+.ios-group-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 11px 14px;
+  border-bottom: 1px solid var(--border);
+}
+
+.ios-group-row:last-child {
+  border-bottom: none;
+}
+
+.ios-seg-ctrl {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+  padding: 4px;
+  border-radius: 12px;
+  background: rgba(15, 20, 25, 0.07);
+}
+
+.ios-seg-btn {
+  padding: 7px 6px;
+  border-radius: 9px;
+  border: none;
+  background: transparent;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.ios-seg-btn.is-active {
+  background: #ffffff;
+  color: var(--text);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.08);
+}
+
+.ios-toggle-switch {
+  position: relative;
+  width: 44px;
+  height: 26px;
+  flex-shrink: 0;
+}
+
+.ios-toggle-switch input {
+  opacity: 0;
+  width: 0;
+  height: 0;
+}
+
+.ios-toggle-slider {
+  position: absolute;
+  inset: 0;
+  border-radius: 999px;
+  background: rgba(15, 20, 25, 0.2);
+  cursor: pointer;
+  transition: background 0.18s ease;
+}
+
+.ios-toggle-slider::before {
+  content: '';
+  position: absolute;
+  left: 3px;
+  top: 3px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.18);
+  transition: transform 0.18s ease;
+}
+
+.ios-toggle-switch input:checked + .ios-toggle-slider {
+  background: var(--accent, #FC8424);
+}
+
+.ios-toggle-switch input:checked + .ios-toggle-slider::before {
+  transform: translateX(18px);
+}
+
+.group-member-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.group-member-row:last-child {
+  border-bottom: none;
+}
+
+.group-member-meta {
+  flex: 1;
+  min-width: 0;
+}
+
+.group-member-meta strong {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 13.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.group-member-meta span {
+  display: block;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.group-role-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+}
+
+.group-role-badge.is-owner {
+  background: rgba(252, 132, 36, 0.15);
+  color: #d95d00;
+}
+
+.group-role-badge.is-admin {
+  background: rgba(29, 155, 240, 0.14);
+  color: #0284c7;
+}
+
+.group-picker-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.group-picker-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--accent-soft, rgba(252, 132, 36, 0.14));
+  color: #b44d00;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.group-picker-chip button {
+  border: none;
+  background: transparent;
+  color: inherit;
+  font-size: 15px;
+  cursor: pointer;
+  padding: 0 2px;
+}
+
+/* Multi-Person Group Call Grid */
+.call-group-grid {
+  position: absolute;
+  inset: 0;
+  padding: 68px 12px 104px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+  align-content: center;
+  justify-items: stretch;
+  overflow-y: auto;
+  z-index: 1;
+}
+
+.call-group-tile {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 3 / 4;
+  max-height: 320px;
+  border-radius: 18px;
+  overflow: hidden;
+  background: #1c222b;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.call-group-tile video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.call-group-tile-name {
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.6);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  backdrop-filter: blur(8px);
+}
+
 .chat-bubble-row {
   transition: transform 0.16s ease;
 }
@@ -5678,6 +6078,406 @@ video {
   cursor: default;
 }
 
+/* --- Group Chat, iOS Group Admin & Multi-Person Call --- */
+.spac2-chat-brand {
+  font-size: 21px;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.spac2-chat-brand span {
+  background: linear-gradient(135deg, #fc8424, #ff5e3a);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  font-weight: 800;
+}
+
+.chat-plus-group-btn {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: var(--accent-soft, rgba(252, 132, 36, 0.12));
+  color: var(--accent, #FC8424);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  cursor: pointer;
+  transition: transform 0.14s ease, background 0.15s ease;
+}
+
+.chat-plus-group-btn:hover {
+  background: rgba(252, 132, 36, 0.2);
+}
+
+.chat-plus-group-btn:active {
+  transform: scale(0.92);
+}
+
+.chat-plus-group-btn svg {
+  width: 20px;
+  height: 20px;
+}
+
+.chat-new-group-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: var(--accent-soft, rgba(252, 132, 36, 0.12));
+  color: var(--accent, #FC8424);
+  font-size: 13px;
+  font-weight: 700;
+  border: none;
+  cursor: pointer;
+  transition: transform 0.12s ease, background 0.15s ease;
+}
+
+.chat-new-group-btn:active {
+  transform: scale(0.95);
+}
+
+.chat-group-avatar-badge {
+  position: relative;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #fc8424, #ff5e3a);
+  color: #fff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 800;
+  font-size: 16px;
+  flex-shrink: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+}
+
+.chat-group-avatar-badge.is-sm {
+  width: 34px;
+  height: 34px;
+  font-size: 13px;
+}
+
+.chat-group-avatar-badge img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.chat-group-count-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-muted);
+  margin-left: 5px;
+}
+
+.chat-msg-sender-name {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-muted);
+  margin: 0 0 3px 6px;
+}
+
+.chat-system-msg-row {
+  align-self: center;
+  max-width: 88%;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: rgba(15, 20, 25, 0.06);
+  color: var(--text-muted);
+  font-size: 12px;
+  text-align: center;
+  margin: 2px 0;
+}
+
+.chat-only-admin-notice {
+  width: 100%;
+  text-align: center;
+  padding: 10px 14px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-muted);
+  background: var(--bg-subtle);
+  border-radius: 16px;
+}
+
+/* iOS Group Admin / Create Modal */
+.ios-group-modal {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  max-height: 78vh;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.ios-group-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 8px;
+  padding: 8px 0 4px;
+}
+
+.ios-group-hero-avatar {
+  position: relative;
+  width: 76px;
+  height: 76px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #fc8424, #ff5e3a);
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 28px;
+  font-weight: 800;
+  overflow: hidden;
+  border: 2px solid var(--border);
+}
+
+.ios-group-hero-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.ios-group-section-title {
+  font-size: 11.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+  margin: 4px 0 -6px 6px;
+}
+
+.ios-group-card {
+  background: var(--bg-subtle, #f7f9f9);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  overflow: hidden;
+}
+
+.ios-group-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 11px 14px;
+  border-bottom: 1px solid var(--border);
+}
+
+.ios-group-row:last-child {
+  border-bottom: none;
+}
+
+.ios-seg-ctrl {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+  padding: 4px;
+  border-radius: 12px;
+  background: rgba(15, 20, 25, 0.07);
+}
+
+.ios-seg-btn {
+  padding: 7px 6px;
+  border-radius: 9px;
+  border: none;
+  background: transparent;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.ios-seg-btn.is-active {
+  background: #ffffff;
+  color: var(--text);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.08);
+}
+
+.ios-toggle-switch {
+  position: relative;
+  width: 44px;
+  height: 26px;
+  flex-shrink: 0;
+}
+
+.ios-toggle-switch input {
+  opacity: 0;
+  width: 0;
+  height: 0;
+}
+
+.ios-toggle-slider {
+  position: absolute;
+  inset: 0;
+  border-radius: 999px;
+  background: rgba(15, 20, 25, 0.2);
+  cursor: pointer;
+  transition: background 0.18s ease;
+}
+
+.ios-toggle-slider::before {
+  content: '';
+  position: absolute;
+  left: 3px;
+  top: 3px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.18);
+  transition: transform 0.18s ease;
+}
+
+.ios-toggle-switch input:checked + .ios-toggle-slider {
+  background: var(--accent, #FC8424);
+}
+
+.ios-toggle-switch input:checked + .ios-toggle-slider::before {
+  transform: translateX(18px);
+}
+
+.group-member-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.group-member-row:last-child {
+  border-bottom: none;
+}
+
+.group-member-meta {
+  flex: 1;
+  min-width: 0;
+}
+
+.group-member-meta strong {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 13.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.group-member-meta span {
+  display: block;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.group-role-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+}
+
+.group-role-badge.is-owner {
+  background: rgba(252, 132, 36, 0.15);
+  color: #d95d00;
+}
+
+.group-role-badge.is-admin {
+  background: rgba(29, 155, 240, 0.14);
+  color: #0284c7;
+}
+
+.group-picker-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.group-picker-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--accent-soft, rgba(252, 132, 36, 0.14));
+  color: #b44d00;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.group-picker-chip button {
+  border: none;
+  background: transparent;
+  color: inherit;
+  font-size: 15px;
+  cursor: pointer;
+  padding: 0 2px;
+}
+
+/* Multi-Person Group Call Grid */
+.call-group-grid {
+  position: absolute;
+  inset: 0;
+  padding: 68px 12px 104px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+  align-content: center;
+  justify-items: stretch;
+  overflow-y: auto;
+  z-index: 1;
+}
+
+.call-group-tile {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 3 / 4;
+  max-height: 320px;
+  border-radius: 18px;
+  overflow: hidden;
+  background: #1c222b;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.call-group-tile video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.call-group-tile-name {
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.6);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  backdrop-filter: blur(8px);
+}
+
 .chat-bubble-row {
   display: flex;
   align-items: center;
@@ -6021,6 +6821,406 @@ video {
 .sticker-delete-confirm-btn:disabled {
   opacity: 0.6;
   cursor: default;
+}
+
+/* --- Group Chat, iOS Group Admin & Multi-Person Call --- */
+.spac2-chat-brand {
+  font-size: 21px;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.spac2-chat-brand span {
+  background: linear-gradient(135deg, #fc8424, #ff5e3a);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  font-weight: 800;
+}
+
+.chat-plus-group-btn {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: var(--accent-soft, rgba(252, 132, 36, 0.12));
+  color: var(--accent, #FC8424);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  cursor: pointer;
+  transition: transform 0.14s ease, background 0.15s ease;
+}
+
+.chat-plus-group-btn:hover {
+  background: rgba(252, 132, 36, 0.2);
+}
+
+.chat-plus-group-btn:active {
+  transform: scale(0.92);
+}
+
+.chat-plus-group-btn svg {
+  width: 20px;
+  height: 20px;
+}
+
+.chat-new-group-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: var(--accent-soft, rgba(252, 132, 36, 0.12));
+  color: var(--accent, #FC8424);
+  font-size: 13px;
+  font-weight: 700;
+  border: none;
+  cursor: pointer;
+  transition: transform 0.12s ease, background 0.15s ease;
+}
+
+.chat-new-group-btn:active {
+  transform: scale(0.95);
+}
+
+.chat-group-avatar-badge {
+  position: relative;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #fc8424, #ff5e3a);
+  color: #fff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 800;
+  font-size: 16px;
+  flex-shrink: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+}
+
+.chat-group-avatar-badge.is-sm {
+  width: 34px;
+  height: 34px;
+  font-size: 13px;
+}
+
+.chat-group-avatar-badge img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.chat-group-count-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-muted);
+  margin-left: 5px;
+}
+
+.chat-msg-sender-name {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-muted);
+  margin: 0 0 3px 6px;
+}
+
+.chat-system-msg-row {
+  align-self: center;
+  max-width: 88%;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: rgba(15, 20, 25, 0.06);
+  color: var(--text-muted);
+  font-size: 12px;
+  text-align: center;
+  margin: 2px 0;
+}
+
+.chat-only-admin-notice {
+  width: 100%;
+  text-align: center;
+  padding: 10px 14px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-muted);
+  background: var(--bg-subtle);
+  border-radius: 16px;
+}
+
+/* iOS Group Admin / Create Modal */
+.ios-group-modal {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  max-height: 78vh;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.ios-group-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 8px;
+  padding: 8px 0 4px;
+}
+
+.ios-group-hero-avatar {
+  position: relative;
+  width: 76px;
+  height: 76px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #fc8424, #ff5e3a);
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 28px;
+  font-weight: 800;
+  overflow: hidden;
+  border: 2px solid var(--border);
+}
+
+.ios-group-hero-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.ios-group-section-title {
+  font-size: 11.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+  margin: 4px 0 -6px 6px;
+}
+
+.ios-group-card {
+  background: var(--bg-subtle, #f7f9f9);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  overflow: hidden;
+}
+
+.ios-group-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 11px 14px;
+  border-bottom: 1px solid var(--border);
+}
+
+.ios-group-row:last-child {
+  border-bottom: none;
+}
+
+.ios-seg-ctrl {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+  padding: 4px;
+  border-radius: 12px;
+  background: rgba(15, 20, 25, 0.07);
+}
+
+.ios-seg-btn {
+  padding: 7px 6px;
+  border-radius: 9px;
+  border: none;
+  background: transparent;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.ios-seg-btn.is-active {
+  background: #ffffff;
+  color: var(--text);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.08);
+}
+
+.ios-toggle-switch {
+  position: relative;
+  width: 44px;
+  height: 26px;
+  flex-shrink: 0;
+}
+
+.ios-toggle-switch input {
+  opacity: 0;
+  width: 0;
+  height: 0;
+}
+
+.ios-toggle-slider {
+  position: absolute;
+  inset: 0;
+  border-radius: 999px;
+  background: rgba(15, 20, 25, 0.2);
+  cursor: pointer;
+  transition: background 0.18s ease;
+}
+
+.ios-toggle-slider::before {
+  content: '';
+  position: absolute;
+  left: 3px;
+  top: 3px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.18);
+  transition: transform 0.18s ease;
+}
+
+.ios-toggle-switch input:checked + .ios-toggle-slider {
+  background: var(--accent, #FC8424);
+}
+
+.ios-toggle-switch input:checked + .ios-toggle-slider::before {
+  transform: translateX(18px);
+}
+
+.group-member-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.group-member-row:last-child {
+  border-bottom: none;
+}
+
+.group-member-meta {
+  flex: 1;
+  min-width: 0;
+}
+
+.group-member-meta strong {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 13.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.group-member-meta span {
+  display: block;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.group-role-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+}
+
+.group-role-badge.is-owner {
+  background: rgba(252, 132, 36, 0.15);
+  color: #d95d00;
+}
+
+.group-role-badge.is-admin {
+  background: rgba(29, 155, 240, 0.14);
+  color: #0284c7;
+}
+
+.group-picker-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.group-picker-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--accent-soft, rgba(252, 132, 36, 0.14));
+  color: #b44d00;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.group-picker-chip button {
+  border: none;
+  background: transparent;
+  color: inherit;
+  font-size: 15px;
+  cursor: pointer;
+  padding: 0 2px;
+}
+
+/* Multi-Person Group Call Grid */
+.call-group-grid {
+  position: absolute;
+  inset: 0;
+  padding: 68px 12px 104px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+  align-content: center;
+  justify-items: stretch;
+  overflow-y: auto;
+  z-index: 1;
+}
+
+.call-group-tile {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 3 / 4;
+  max-height: 320px;
+  border-radius: 18px;
+  overflow: hidden;
+  background: #1c222b;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.call-group-tile video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.call-group-tile-name {
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.6);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  backdrop-filter: blur(8px);
 }
 
 .chat-bubble-row {

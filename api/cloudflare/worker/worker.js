@@ -39,6 +39,7 @@ import {
   attachSharedPostsToMessages,
   handleChatRoute,
 } from './chat.js';
+import { handleGroupRoutes } from './groups.js';
 import {
   handleGetFeed,
   handleTrackImpressions,
@@ -668,6 +669,10 @@ export default {
       // Direct Chat (delegated to chat.js)
       const chatRes = await handleChatRoute(request, url, env, currentUser, corsHeaders, ctx);
       if (chatRes) return chatRes;
+
+      // Group Chat (Max 10 Members, Roles & Permissions)
+      const groupRes = await handleGroupRoutes(request, url, env, currentUser, corsHeaders, ctx);
+      if (groupRes) return groupRes;
 
       // User Profile & Social Graph
       if (url.pathname === '/api/users/me' && request.method === 'PATCH') {

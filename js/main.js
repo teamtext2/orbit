@@ -86,6 +86,9 @@
     chatThreads: [],
     chatListTab: 'inbox',
     chatActiveHandle: null,
+    chatActiveGroupId: null,
+    chatActiveGroup: null,
+    chatGroupMembers: [],
     chatActivePartner: null,
     chatActiveStreak: null,
     chatMessages: [],
@@ -954,6 +957,59 @@
         }
       } else if (payload.type === 'chat_receipt' && payload.receipt) {
         applyIncomingChatReceipts([payload.receipt]);
+      } else if (payload.type === 'group_message' && payload.message) {
+        const gid = payload.group_id;
+        const inThisGroup = state.view === 'chat' && state.chatActiveGroupId === gid;
+        if (inThisGroup) {
+          if (!state.chatMessages.some((m) => m.id === payload.message.id)) {
+            state.chatMessages = [...state.chatMessages, payload.message];
+            renderChatView();
+            scrollChatToBottom(false, true);
+          }
+          apiFetch(`/api/groups/${encodeURIComponent(gid)}/messages?limit=1`, { silent: true }).catch(() => null);
+        } else {
+          const gm = payload.message;
+          const callMatch = String(gm.content || '').match(/#call\/([a-zA-Z0-9_-]+)/);
+          if (callMatch && !/\[ended\]/i.test(String(gm.content || ''))) {
+            showIncomingCallBanner({
+              avatar: payload.group_avatar || gm.sender_avatar || '',
+              name: `${payload.group_name || 'Nhóm'} · ${gm.sender_name || gm.sender_handle}`,
+              handle: gm.sender_handle,
+              roomId: callMatch[1],
+            });
+          } else {
+            const grpThread = state.chatThreads.find((t) => t.is_group && t.group?.id === gid);
+            const nMode = grpThread?.group?.notify_mode || 'all';
+            const myH = String(state.user?.handle || '').toLowerCase();
+            const txt = String(gm.content || '').toLowerCase();
+            const shouldPopup =
+              nMode === 'all' ||
+              (nMode === 'mentions' && (txt.includes(`@${myH}`) || /\B@all\b/.test(txt)));
+            if (shouldPopup) {
+              showInAppPopup({
+                avatar: payload.group_avatar || gm.sender_avatar || '',
+                name: payload.group_name || 'Nhóm chat',
+                handle: gm.sender_handle,
+                text: `${gm.sender_name || gm.sender_handle}: ${getChatMessagePreview(gm)}`,
+                onClick: () => navigate('chat', { chatGroupId: gid, chatHandle: null }),
+              });
+            }
+          }
+          loadChatThreads();
+        }
+      } else if (payload.type === 'group_update') {
+        if (state.view === 'chat' && state.chatActiveGroupId === payload.group_id) {
+          loadGroupChat(payload.group_id, { silent: true });
+        } else {
+          loadChatThreads();
+        }
+      } else if (payload.type === 'group_deleted') {
+        if (state.view === 'chat' && state.chatActiveGroupId === payload.group_id) {
+          showToast('Bạn đã rời nhóm hoặc nhóm đã bị giải tán.');
+          navigate('chat', { chatGroupId: null, chatHandle: null });
+        } else {
+          loadChatThreads();
+        }
       } else if (payload.type === 'notification' && payload.notification) {
         if (applyIncomingNotifications([payload.notification])) {
           state.lastNotifSyncTs = Math.max(state.lastNotifSyncTs || 0, Number(payload.server_ts) || 0);
@@ -1924,6 +1980,8 @@
     if (opts.followTargetHandle !== undefined) state.followTargetHandle = opts.followTargetHandle;
     if (opts.chatHandle !== undefined) state.chatActiveHandle = opts.chatHandle;
     else if (view === 'chat' && !opts.keepChatHandle) state.chatActiveHandle = null;
+    if (opts.chatGroupId !== undefined) state.chatActiveGroupId = opts.chatGroupId;
+    else if (view === 'chat' && !opts.keepChatGroup) state.chatActiveGroupId = null;
     if (opts.callRoomId !== undefined) state.callRoomId = opts.callRoomId;
 
     // Update URL hash without reload (skip pushState when triggered by popstate/hashchange)
@@ -1935,7 +1993,13 @@
         : `#post/${state.activePostId}`;
       dismissPostPushNotifications(state.activePostId);
     }
-    if (view === 'chat' && state.chatActiveHandle) {
+    if (view === 'chat' && state.chatActiveGroupId) {
+      hash = `#group/${state.chatActiveGroupId}`;
+      dismissPushNotifications({
+        tags: [`group-${state.chatActiveGroupId}`],
+        urlPrefixes: [`/#group/${state.chatActiveGroupId}`],
+      });
+    } else if (view === 'chat' && state.chatActiveHandle) {
       hash = `#chat/${state.chatActiveHandle}`;
       dismissChatPushNotifications(state.chatActiveHandle);
     }
@@ -1964,7 +2028,7 @@
     if (target) target.classList.add('is-active');
 
     document.body.classList.toggle('is-chat-view', view === 'chat');
-    document.body.classList.toggle('is-chat-room', view === 'chat' && Boolean(state.chatActiveHandle));
+    document.body.classList.toggle('is-chat-room', view === 'chat' && Boolean(state.chatActiveHandle || state.chatActiveGroupId));
     document.body.classList.toggle('is-call-view', view === 'call');
 
     document.querySelectorAll('[data-nav]').forEach((btn) => {
@@ -1993,7 +2057,9 @@
       loadFollowLists(state.followTargetHandle || (state.user ? state.user.handle : null));
     }
     if (view === 'chat') {
-      if (state.chatActiveHandle) {
+      if (state.chatActiveGroupId) {
+        loadGroupChat(state.chatActiveGroupId);
+      } else if (state.chatActiveHandle) {
         loadChatMessages(state.chatActiveHandle);
       } else {
         loadChatThreads();
@@ -2386,9 +2452,12 @@
       }
     }
     if (hash === 'account') return navigate('account', { fromHistory });
-    if (hash === 'chat') return navigate('chat', { chatHandle: null, fromHistory });
+    if (hash === 'chat') return navigate('chat', { chatHandle: null, chatGroupId: null, fromHistory });
     if (hash.startsWith('chat/')) {
-      return navigate('chat', { chatHandle: hash.slice('chat/'.length).replace(/^@+/, ''), fromHistory });
+      return navigate('chat', { chatHandle: hash.slice('chat/'.length).replace(/^@+/, ''), chatGroupId: null, fromHistory });
+    }
+    if (hash.startsWith('group/')) {
+      return navigate('chat', { chatGroupId: hash.slice('group/'.length), chatHandle: null, fromHistory });
     }
     if (hash.startsWith('profile/')) {
       return navigate('profile', { profileHandle: hash.slice('profile/'.length), fromHistory });
@@ -3690,22 +3759,116 @@
       return;
     }
     state.chatLoading = true;
-    if (state.view === 'chat' && !state.chatActiveHandle) renderChatView();
+    const isInbox = state.view === 'chat' && !state.chatActiveHandle && !state.chatActiveGroupId;
+    if (isInbox) renderChatView();
     try {
-      const [threadsRes, usersRes] = await Promise.all([
+      const [threadsRes, groupsRes, usersRes] = await Promise.allSettled([
         apiFetch('/api/chat/threads'),
+        apiFetch('/api/groups', { silent: true }),
         apiFetch(`/api/chat/users?q=${encodeURIComponent(state.chatUserSearchQuery || '')}`, { silent: true }),
       ]);
       state.workerOnline = true;
-      state.chatThreads = Array.isArray(threadsRes.threads) ? threadsRes.threads : [];
-      state.chatUnreadCount = Number(threadsRes.total_unread || 0);
-      state.chatPickerUsers = Array.isArray(usersRes.users) ? usersRes.users : [];
+      const dmThreads = threadsRes.status === 'fulfilled' && Array.isArray(threadsRes.value?.threads)
+        ? threadsRes.value.threads
+        : [];
+      const grpThreads = groupsRes.status === 'fulfilled' && Array.isArray(groupsRes.value?.groups)
+        ? groupsRes.value.groups
+        : [];
+      const merged = [...dmThreads, ...grpThreads].sort(
+        (a, b) =>
+          (b.is_pinned ? 1 : 0) - (a.is_pinned ? 1 : 0) ||
+          Number(b.last_message?.created_at || 0) - Number(a.last_message?.created_at || 0)
+      );
+      state.chatThreads = merged;
+      state.chatUnreadCount = merged
+        .filter((t) => !t.is_archived)
+        .reduce((sum, t) => sum + Number(t.unread_count || 0), 0);
+      state.chatPickerUsers =
+        usersRes.status === 'fulfilled' && Array.isArray(usersRes.value?.users) ? usersRes.value.users : [];
       updateChatBadges();
     } catch {
       // Keep existing threads
     } finally {
       state.chatLoading = false;
-      if (state.view === 'chat' && !state.chatActiveHandle) renderChatView();
+      if (state.view === 'chat' && !state.chatActiveHandle && !state.chatActiveGroupId) renderChatView();
+    }
+  }
+
+  async function loadGroupChat(groupId, { silent = false } = {}) {
+    if (!state.token || !groupId) return;
+    if (!silent) {
+      state.chatLoading = true;
+      state.chatLoadingMore = false;
+      state.chatHasMore = false;
+      state.chatMessages = [];
+      state.chatActiveGroup = state.chatThreads.find((t) => t.is_group && t.group?.id === groupId)?.group || {
+        id: groupId,
+        name: 'Nhóm chat',
+        avatar_url: '',
+        member_count: 1,
+        my_role: 'member',
+      };
+      state.chatGroupMembers = [];
+      if (state.view === 'chat') renderChatView();
+    }
+    try {
+      const [detailRes, msgRes] = await Promise.all([
+        apiFetch(`/api/groups/${encodeURIComponent(groupId)}`, { silent: true }),
+        apiFetch(`/api/groups/${encodeURIComponent(groupId)}/messages?limit=30`, { silent: true }),
+      ]);
+      state.workerOnline = true;
+      if (detailRes && detailRes.group) state.chatActiveGroup = detailRes.group;
+      if (detailRes && Array.isArray(detailRes.members)) state.chatGroupMembers = detailRes.members;
+      if (msgRes && Array.isArray(msgRes.messages)) {
+        state.chatMessages = msgRes.messages;
+        state.chatHasMore = Boolean(msgRes.has_more);
+      }
+      state.chatThreads = state.chatThreads.map((t) =>
+        t.is_group && t.group?.id === groupId ? { ...t, unread_count: 0, group: state.chatActiveGroup } : t
+      );
+      state.chatUnreadCount = state.chatThreads
+        .filter((t) => !t.is_archived)
+        .reduce((sum, t) => sum + Number(t.unread_count || 0), 0);
+      updateChatBadges();
+    } catch (err) {
+      if (!silent) showToast(err.message || 'Không thể tải nhóm chat.');
+    } finally {
+      state.chatLoading = false;
+      if (state.view === 'chat' && state.chatActiveGroupId === groupId) {
+        renderChatView();
+        if (!silent) scrollChatToBottom(true);
+      }
+    }
+  }
+
+  async function loadOlderGroupMessages() {
+    const groupId = state.chatActiveGroupId;
+    if (!state.token || !groupId || !state.chatHasMore || state.chatLoadingMore || state.chatLoading) return;
+    const oldest = state.chatMessages[0];
+    if (!oldest || !oldest.created_at) return;
+    const list = document.getElementById('chatMessagesList');
+    const prevScrollHeight = list ? list.scrollHeight : 0;
+    const prevScrollTop = list ? list.scrollTop : 0;
+    state.chatLoadingMore = true;
+    renderChatView();
+    try {
+      const data = await apiFetch(
+        `/api/groups/${encodeURIComponent(groupId)}/messages?limit=30&before=${encodeURIComponent(oldest.created_at)}`,
+        { silent: true }
+      );
+      const older = Array.isArray(data.messages) ? data.messages : [];
+      const existingIds = new Set(state.chatMessages.map((m) => m.id));
+      state.chatMessages = [...older.filter((m) => !existingIds.has(m.id)), ...state.chatMessages];
+      state.chatHasMore = Boolean(data.has_more);
+    } catch {
+      // keep existing
+    } finally {
+      state.chatLoadingMore = false;
+      if (state.view === 'chat' && state.chatActiveGroupId === groupId) {
+        renderChatView();
+        const nextList = document.getElementById('chatMessagesList');
+        if (nextList) nextList.scrollTop = Math.max(0, nextList.scrollHeight - prevScrollHeight + prevScrollTop);
+      }
     }
   }
 
@@ -3791,7 +3954,10 @@
   async function sendChatMessage(toHandle, content, sharedPostId = '', mediaItems = [], replyTo = null) {
     const cleanText = String(content || '').trim();
     const images = Array.isArray(mediaItems) ? mediaItems : [];
-    if ((!cleanText && !sharedPostId && !images.length) || !toHandle || state.chatSending) return;
+    const activeGroupId = state.chatActiveGroupId && (!toHandle || toHandle === `__group__:${state.chatActiveGroupId}`)
+      ? state.chatActiveGroupId
+      : null;
+    if ((!cleanText && !sharedPostId && !images.length) || (!toHandle && !activeGroupId) || state.chatSending) return;
     if (!requireAuth()) return;
 
     const reply = replyTo || state.chatReplyingTo;
@@ -3832,14 +3998,15 @@
             const compressed = await compressImageUnder200KB(item.file);
             const fd = new FormData();
             fd.append('file', compressed);
-            fd.append('to_handle', toHandle);
-            const upRes = await apiFetch('/api/chat/media/upload', {
+            if (!activeGroupId) fd.append('to_handle', toHandle);
+            else fd.append('folder', 'orbit');
+            const upRes = await apiFetch(activeGroupId ? '/api/media/upload' : '/api/chat/media/upload', {
               method: 'POST',
               body: fd,
               silent: true,
             });
             if (!upRes || !upRes.url) throw new Error('Image upload failed');
-            if (item.previewUrl) {
+            if (item.previewUrl && !activeGroupId) {
               chatMediaBlobCache.set(upRes.url, item.previewUrl);
             }
             return upRes.url;
@@ -3847,19 +4014,33 @@
         );
       }
 
-      const res = await apiFetch('/api/chat/messages', {
+      const endpoint = activeGroupId
+        ? `/api/groups/${encodeURIComponent(activeGroupId)}/messages`
+        : '/api/chat/messages';
+      const payloadBody = activeGroupId
+        ? {
+            content: cleanText,
+            shared_post_id: sharedPostId,
+            media_urls: uploadedUrls,
+            reply_to_id: reply ? reply.id : '',
+            reply_to_preview: reply ? reply.preview : '',
+            reply_to_sender: reply ? reply.sender : '',
+          }
+        : {
+            client_id: clientMsgId,
+            to_handle: toHandle,
+            content: cleanText,
+            shared_post_id: sharedPostId,
+            media_urls: uploadedUrls,
+            reply_to_id: reply ? reply.id : '',
+            reply_to_preview: reply ? reply.preview : '',
+            reply_to_sender: reply ? reply.sender : '',
+          };
+
+      const res = await apiFetch(endpoint, {
         method: 'POST',
         silent: true,
-        body: JSON.stringify({
-          client_id: clientMsgId,
-          to_handle: toHandle,
-          content: cleanText,
-          shared_post_id: sharedPostId,
-          media_urls: uploadedUrls,
-          reply_to_id: reply ? reply.id : '',
-          reply_to_preview: reply ? reply.preview : '',
-          reply_to_sender: reply ? reply.sender : '',
-        }),
+        body: JSON.stringify(payloadBody),
       });
       if (res && res.message) {
         const realId = res.message.id;
@@ -3979,7 +4160,10 @@
     if (state.view === 'chat') renderChatView();
 
     try {
-      const res = await apiFetch(`/api/chat/messages/${encodeURIComponent(msgId)}/like`, {
+      const reactEndpoint = state.chatActiveGroupId
+        ? `/api/groups/${encodeURIComponent(state.chatActiveGroupId)}/messages/${encodeURIComponent(msgId)}/react`
+        : `/api/chat/messages/${encodeURIComponent(msgId)}/like`;
+      const res = await apiFetch(reactEndpoint, {
         method: 'POST',
         body: JSON.stringify({ emoji: chosen }),
         silent: true,
@@ -4548,7 +4732,10 @@
     target.is_pinned = !prevPinned;
     if (state.view === 'chat') renderChatView();
     try {
-      const res = await apiFetch(`/api/chat/messages/${encodeURIComponent(msgId)}/pin`, {
+      const pinEndpoint = state.chatActiveGroupId
+        ? `/api/groups/${encodeURIComponent(state.chatActiveGroupId)}/messages/${encodeURIComponent(msgId)}/pin`
+        : `/api/chat/messages/${encodeURIComponent(msgId)}/pin`;
+      const res = await apiFetch(pinEndpoint, {
         method: 'POST',
         silent: true,
       });
@@ -4576,7 +4763,10 @@
     target.is_pinned = false;
     if (state.view === 'chat') renderChatView();
     try {
-      await apiFetch(`/api/chat/messages/${encodeURIComponent(msgId)}`, {
+      const delEndpoint = state.chatActiveGroupId
+        ? `/api/groups/${encodeURIComponent(state.chatActiveGroupId)}/messages/${encodeURIComponent(msgId)}`
+        : `/api/chat/messages/${encodeURIComponent(msgId)}`;
+      await apiFetch(delEndpoint, {
         method: 'DELETE',
         silent: true,
       });
@@ -4915,6 +5105,12 @@
                 </div>
               </div>`;
     }
+    if (m.msg_type === 'system') {
+      return `
+            <div class="chat-system-msg-row" data-chat-msg-id="${escapeHtml(m.id)}" data-msg-sig="${msgSig}">
+              <strong>${escapeHtml(m.sender_name || m.sender_handle || 'Orbit')}</strong> ${escapeHtml(m.content || '')}
+            </div>`;
+    }
     if (m.is_deleted) {
       return `
             <div class="chat-msg-row ${m.is_mine ? 'is-mine' : 'is-theirs'}" data-chat-msg-id="${escapeHtml(m.id)}" data-msg-sig="${msgSig}">
@@ -4935,8 +5131,12 @@
                 </div>
               </div>`
       : '';
+    const senderNameHtml = m.group_id && !m.is_mine
+      ? `<div class="chat-msg-sender-name">${escapeHtml(m.sender_name || m.sender_handle || 'Orbit')}</div>`
+      : '';
     return `
             <div class="chat-msg-row ${m.is_mine ? 'is-mine' : 'is-theirs'}" data-chat-msg-id="${escapeHtml(m.id)}" data-msg-sig="${msgSig}" data-body-sig="${bodySig}">
+              ${senderNameHtml}
               <div class="chat-bubble-row">
                 <div class="chat-bubble-wrap" data-chat-dbl-like="${escapeHtml(m.id)}">
                   ${replyQuoteHtml}
@@ -5387,10 +5587,17 @@
       return;
     }
 
-    if (state.chatActiveHandle) {
-      const p = state.chatActivePartner || { handle: state.chatActiveHandle, name: state.chatActiveHandle, avatar_url: '' };
+    const isGroupRoom = Boolean(state.chatActiveGroupId);
+    if (state.chatActiveHandle || isGroupRoom) {
+      const grp = isGroupRoom
+        ? state.chatActiveGroup || { id: state.chatActiveGroupId, name: 'Nhóm chat', avatar_url: '', member_count: 1, my_role: 'member' }
+        : null;
+      const p = isGroupRoom
+        ? { handle: `__group__:${state.chatActiveGroupId}`, name: grp.name || 'Nhóm chat', avatar_url: grp.avatar_url || '' }
+        : state.chatActivePartner || { handle: state.chatActiveHandle, name: state.chatActiveHandle, avatar_url: '' };
+      const roomAttrKey = isGroupRoom ? `group:${state.chatActiveGroupId}` : String(state.chatActiveHandle);
       const existingList = document.getElementById('chatMessagesList');
-      if (existingList && existingList.getAttribute('data-chat-handle') === String(state.chatActiveHandle)) {
+      if (existingList && existingList.getAttribute('data-chat-handle') === roomAttrKey) {
         const prevTop = existingList.scrollTop;
         const prevHeight = existingList.scrollHeight;
         const wasNearBottom = prevHeight - prevTop - existingList.clientHeight < 64;
@@ -5399,27 +5606,41 @@
         const domChanged = Boolean(syncRes.domChanged);
         updateChatPinnedBar();
         const headerUser = el.querySelector('.chat-room-header-user');
-        const st = state.chatActiveStreak;
-        const headerSig = `${p.name || ''}|${p.handle || ''}|${p.avatar_url || ''}|${p.is_verified || 0}|${p.badge_country || ''}|${p.badge_org_icon || ''}|${st ? st.days : 0}|${st && st.today_done ? 1 : 0}`;
-        if (headerUser && p.name && headerUser.getAttribute('data-header-sig') !== headerSig) {
-          headerUser.setAttribute('data-header-sig', headerSig);
-          headerUser.innerHTML = `
-            ${renderStreakAvatar(p, state.chatActiveStreak, 'avatar-sm')}
-            <div class="chat-room-header-meta">
-              <strong>${escapeHtml(p.name || p.handle)}${renderVerifiedBadge(p)} ${renderStreakBadge(state.chatActiveStreak, true)}</strong>
-              <span>@${escapeHtml(p.handle)}</span>
-            </div>
-          `;
-          document.getElementById('chatHeaderStreakBtn')?.addEventListener('click', (e) => {
-            e.stopPropagation();
-            const curSt = state.chatActiveStreak;
-            if (!curSt || curSt.days < 1) return;
-            showToast(
-              curSt.today_done
-                ? `🔥 Chuỗi ${curSt.days} ngày liên tiếp · Hôm nay cả 2 đã nhắn!`
-                : `🔥 Chuỗi ${curSt.days} ngày liên tiếp · Nhắn thêm hôm nay để giữ chuỗi!`
-            );
-          });
+        if (isGroupRoom && headerUser) {
+          const gSig = `${grp.name}|${grp.avatar_url || ''}|${grp.member_count || 1}|${grp.only_admin_send ? 1 : 0}|${grp.my_role}`;
+          if (headerUser.getAttribute('data-header-sig') !== gSig) {
+            headerUser.setAttribute('data-header-sig', gSig);
+            headerUser.innerHTML = `
+              ${renderGroupAvatarHtml(grp, 'is-sm')}
+              <div class="chat-room-header-meta">
+                <strong>${escapeHtml(grp.name || 'Nhóm chat')}</strong>
+                <span>${Number(grp.member_count || 1)} thành viên · Nhấn để quản lý</span>
+              </div>
+            `;
+          }
+        } else {
+          const st = state.chatActiveStreak;
+          const headerSig = `${p.name || ''}|${p.handle || ''}|${p.avatar_url || ''}|${p.is_verified || 0}|${p.badge_country || ''}|${p.badge_org_icon || ''}|${st ? st.days : 0}|${st && st.today_done ? 1 : 0}`;
+          if (headerUser && p.name && headerUser.getAttribute('data-header-sig') !== headerSig) {
+            headerUser.setAttribute('data-header-sig', headerSig);
+            headerUser.innerHTML = `
+              ${renderStreakAvatar(p, state.chatActiveStreak, 'avatar-sm')}
+              <div class="chat-room-header-meta">
+                <strong>${escapeHtml(p.name || p.handle)}${renderVerifiedBadge(p)} ${renderStreakBadge(state.chatActiveStreak, true)}</strong>
+                <span>@${escapeHtml(p.handle)}</span>
+              </div>
+            `;
+            document.getElementById('chatHeaderStreakBtn')?.addEventListener('click', (e) => {
+              e.stopPropagation();
+              const curSt = state.chatActiveStreak;
+              if (!curSt || curSt.days < 1) return;
+              showToast(
+                curSt.today_done
+                  ? `🔥 Chuỗi ${curSt.days} ngày liên tiếp · Hôm nay cả 2 đã nhắn!`
+                  : `🔥 Chuỗi ${curSt.days} ngày liên tiếp · Nhắn thêm hôm nay để giữ chuỗi!`
+              );
+            });
+          }
         }
         if (domChanged) {
           if (wasNearBottom) {
@@ -5438,21 +5659,26 @@
         return;
       }
 
+      const sendBlockedByAdminOnly = Boolean(isGroupRoom && grp.only_admin_send && grp.my_role === 'member');
+
       el.innerHTML = `
         <div class="chat-room">
           <header class="view-topbar">
             <div class="topbar-row">
               <div class="topbar-title-group">
                 <button type="button" class="icon-btn" id="chatBackToThreadsBtn" aria-label="Back to messages">${ICONS.back}</button>
-                <div class="chat-room-header-user" data-open-profile="${escapeHtml(p.handle)}">
-                  ${renderStreakAvatar(p, state.chatActiveStreak, 'avatar-sm')}
+                <div class="chat-room-header-user" ${isGroupRoom ? `data-open-group-admin="${escapeHtml(state.chatActiveGroupId)}"` : `data-open-profile="${escapeHtml(p.handle)}"`}>
+                  ${isGroupRoom ? renderGroupAvatarHtml(grp, 'is-sm') : renderStreakAvatar(p, state.chatActiveStreak, 'avatar-sm')}
                   <div class="chat-room-header-meta">
-                    <strong>${escapeHtml(p.name || p.handle)}${renderVerifiedBadge(p)} ${renderStreakBadge(state.chatActiveStreak, true)}</strong>
-                    <span>@${escapeHtml(p.handle)}</span>
+                    ${
+                      isGroupRoom
+                        ? `<strong>${escapeHtml(grp.name || 'Nhóm chat')}</strong><span>${Number(grp.member_count || 1)} thành viên · Nhấn để quản lý</span>`
+                        : `<strong>${escapeHtml(p.name || p.handle)}${renderVerifiedBadge(p)} ${renderStreakBadge(state.chatActiveStreak, true)}</strong><span>@${escapeHtml(p.handle)}</span>`
+                    }
                   </div>
                 </div>
               </div>
-              <button type="button" class="icon-btn" id="chatStartCallBtn" title="Video Call (P2P)" aria-label="Start 1-on-1 Video Call">
+              <button type="button" class="icon-btn" id="chatStartCallBtn" title="${isGroupRoom ? 'Gọi Video nhóm' : 'Video Call (P2P)'}" aria-label="Start Video Call">
                 ${ICONS.video}
               </button>
             </div>
@@ -5460,7 +5686,7 @@
 
           <div class="chat-pinned-bar" id="chatPinnedBar" hidden></div>
 
-          <div class="chat-messages-list" id="chatMessagesList" data-chat-handle="${escapeHtml(state.chatActiveHandle)}">
+          <div class="chat-messages-list" id="chatMessagesList" data-chat-handle="${escapeHtml(roomAttrKey)}">
             ${buildChatMessagesHtml(p)}
           </div>
 
@@ -5469,6 +5695,10 @@
           <div class="chat-sticker-panel" id="chatStickerPanel" hidden></div>
 
           <div class="chat-composer-bar" id="chatMessageForm">
+            ${
+              sendBlockedByAdminOnly
+                ? `<div class="chat-only-admin-notice">Chỉ Trưởng nhóm / Quản trị viên mới có thể nhắn tin trong nhóm này</div>`
+                : `
             <div class="chat-composer-tools" id="chatComposerTools">
               <label class="chat-img-picker-btn" title="Chọn ảnh từ thư viện" aria-label="Chọn ảnh từ thư viện">
                 <input type="file" id="chatImageInput" accept="image/*" multiple hidden />
@@ -5487,7 +5717,8 @@
             <textarea id="chatMessageInput" rows="1" placeholder="message..." maxlength="2000" autocomplete="off" autocorrect="on" autocapitalize="sentences" spellcheck="true" enterkeyhint="send" data-lpignore="true" data-form-type="other" aria-autocomplete="none"></textarea>
             <button type="button" class="chat-send-icon-btn" id="chatSendBtn" title="Gửi tin nhắn" aria-label="Gửi tin nhắn" disabled>
               <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z"/></svg>
-            </button>
+            </button>`
+            }
           </div>
         </div>
       `;
@@ -5501,7 +5732,8 @@
         chatListEl.scrollTop = chatListEl.scrollHeight;
         chatListEl.addEventListener('scroll', () => {
           if (chatListEl.scrollTop <= 40 && state.chatHasMore && !state.chatLoadingMore && !state.chatLoading) {
-            loadOlderChatMessages();
+            if (isGroupRoom) loadOlderGroupMessages();
+            else loadOlderChatMessages();
           }
         }, { passive: true });
         chatListEl.addEventListener('load', (e) => {
@@ -5514,14 +5746,20 @@
         bindChatMessagesEvents(chatListEl);
       }
       document.getElementById('chatBackToThreadsBtn')?.addEventListener('click', () => {
-        navigate('chat', { chatHandle: null });
+        navigate('chat', { chatHandle: null, chatGroupId: null });
+      });
+      el.querySelector('[data-open-group-admin]')?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        openGroupAdminModal(state.chatActiveGroupId);
       });
 
       document.getElementById('chatStartCallBtn')?.addEventListener('click', async () => {
         if (!requireAuth()) return;
-        const roomId = `c-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+        const roomId = isGroupRoom
+          ? `g-${state.chatActiveGroupId}-${Date.now().toString(36)}`
+          : `c-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
         const callUrl = `${window.location.origin}/#call/${roomId}`;
-        await sendChatMessage(p.handle, `📹 Video Call: ${callUrl}`, '');
+        await sendChatMessage(p.handle, isGroupRoom ? `📹 Cuộc gọi nhóm: ${callUrl}` : `📹 Video Call: ${callUrl}`, '');
         navigate('call', { callRoomId: roomId });
       });
 
@@ -5886,7 +6124,7 @@
     const archivedUnreadCount = archivedThreads.reduce((sum, t) => sum + Number(t.unread_count || 0), 0);
     const isArchivedTab = state.chatListTab === 'archived';
     const threads = isArchivedTab ? archivedThreads : inboxThreads;
-    const threadHandles = new Set(allThreads.map((t) => t.user.handle.toLowerCase()));
+    const threadHandles = new Set(allThreads.filter((t) => t.user && t.user.handle).map((t) => t.user.handle.toLowerCase()));
     const suggestions = !isArchivedTab
       ? (state.chatPickerUsers || [])
           .filter((u) => (q ? true : !threadHandles.has(u.handle.toLowerCase())))
@@ -5896,7 +6134,10 @@
     el.innerHTML = `
       <header class="view-topbar">
         <div class="topbar-row">
-          <h1 class="topbar-title">Chat</h1>
+          <h1 class="topbar-title spac2-chat-brand">Spac2 <span>Chat</span></h1>
+          <button type="button" class="chat-plus-group-btn" id="openCreateGroupBtn" title="Tạo nhóm chat" aria-label="Tạo nhóm chat">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+          </button>
         </div>
       </header>
       <div class="chat-search-bar">
@@ -5921,6 +6162,39 @@
             ? threads
                 .map((t) => {
                   const lm = t.last_message || {};
+                  if (t.is_group && t.group) {
+                    const grp = t.group;
+                    const lmContentStr = String(lm.content || '');
+                    const lmIsSticker =
+                      lmContentStr.startsWith('__ORBIT_STICKER__:') ||
+                      lmContentStr.startsWith('__ORBIT_STICKER_URL__:');
+                    const senderPrefix = lm.is_mine
+                      ? 'You: '
+                      : lm.sender_name || lm.sender_handle
+                      ? `${lm.sender_name || lm.sender_handle}: `
+                      : '';
+                    const grpPreview = lmIsSticker
+                      ? `${senderPrefix}Sticker`
+                      : lm.shared_post_id && !lm.content
+                      ? `${senderPrefix}Đã chia sẻ bài viết`
+                      : lm.media_count && !lm.content
+                      ? `${senderPrefix}Đã gửi ${lm.media_count} ảnh`
+                      : `${senderPrefix}${lm.content || 'Nhóm mới tạo'}`;
+                    return `
+                    <button type="button" class="chat-thread-item ${t.unread_count > 0 ? 'is-unread' : ''}" data-open-group="${escapeHtml(grp.id)}">
+                      ${renderGroupAvatarHtml(grp)}
+                      <div class="chat-thread-meta">
+                        <div class="chat-thread-top">
+                          <span class="chat-thread-name">${escapeHtml(grp.name)}<span class="chat-group-count-pill">👥 ${Number(grp.member_count || 1)}</span>${t.is_pinned ? ' <span title="Đã ghim" style="font-size:12px;">📌</span>' : ''}</span>
+                          <span class="chat-thread-time">${lm.created_at ? formatRelativeTime(lm.created_at) : ''}</span>
+                        </div>
+                        <div class="chat-thread-bottom">
+                          <span class="chat-thread-preview">${escapeHtml(grpPreview)}</span>
+                          ${t.unread_count > 0 ? `<span class="chat-unread-pill">${t.unread_count}</span>` : ''}
+                        </div>
+                      </div>
+                    </button>`;
+                  }
                   const lmMilestone = parseStreakMilestoneMessage(lm);
                   const lmContentStr = String(lm.content || '');
                   const lmIsSticker =
@@ -5984,6 +6258,14 @@
         }
       </div>
     `;
+
+    document.getElementById('openCreateGroupBtn')?.addEventListener('click', openCreateGroupModal);
+    el.querySelectorAll('[data-open-group]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const gid = btn.getAttribute('data-open-group');
+        if (gid) navigate('chat', { chatGroupId: gid, chatHandle: null });
+      });
+    });
 
     const searchInput = document.getElementById('chatUserSearchInput');
     if (searchInput) {
@@ -6126,6 +6408,495 @@
         openThreadContextMenu(handle, displayName, { x: ev.clientX, y: ev.clientY });
       });
     });
+  }
+
+  function renderGroupAvatarHtml(group, extraClass = '') {
+    const safeAvatar = group && group.avatar_url ? sanitizeSafeUrl(group.avatar_url, { allowDataImage: true, allowBlob: true }) : '';
+    const initials = String((group && group.name) || 'G').trim().slice(0, 2).toUpperCase();
+    return `<div class="chat-group-avatar-badge ${extraClass}">${
+      safeAvatar ? `<img src="${escapeHtml(safeAvatar)}" alt="${escapeHtml(group?.name || 'Group')}" />` : escapeHtml(initials)
+    }</div>`;
+  }
+
+  async function openCreateGroupModal() {
+    if (!requireAuth()) return;
+    const modal = document.getElementById('genericModal');
+    const body = document.getElementById('genericModalBody');
+    if (!modal || !body) return;
+
+    const selectedHandles = new Map();
+    let searchQuery = '';
+    let searchResults = state.chatPickerUsers || [];
+    let avatarUrl = '';
+
+    const renderBody = () => {
+      const chipsHtml = Array.from(selectedHandles.values())
+        .map(
+          (u) => `<span class="group-picker-chip">${escapeHtml(u.name || `@${u.handle}`)}<button type="button" data-remove-pick="${escapeHtml(u.handle)}">×</button></span>`
+        )
+        .join('');
+      const listHtml = searchResults
+        .filter((u) => u.handle !== state.user?.handle && !selectedHandles.has(u.handle))
+        .slice(0, 12)
+        .map(
+          (u) => `
+          <div class="group-member-row" style="cursor:pointer;" data-add-pick="${escapeHtml(u.handle)}">
+            ${renderAvatar(u, 'avatar-sm')}
+            <div class="group-member-meta">
+              <strong>${escapeHtml(u.name || u.handle)}${renderVerifiedBadge(u)}</strong>
+              <span>@${escapeHtml(u.handle)}</span>
+            </div>
+            <button type="button" class="btn-secondary btn-sm">+ Thêm</button>
+          </div>`
+        )
+        .join('');
+
+      body.innerHTML = `
+        <div class="ios-group-modal">
+          <div class="modal-head">
+            <h3>Tạo nhóm chat mới (tối đa 10 người)</h3>
+            <button type="button" class="icon-btn" id="closeCreateGroupBtn">×</button>
+          </div>
+          <div class="ios-group-card ios-group-row" style="gap:12px;">
+            <label class="ios-group-hero-avatar" style="width:52px;height:52px;font-size:18px;cursor:pointer;" title="Chọn ảnh nhóm">
+              <input type="file" id="createGroupAvatarFile" accept="image/*" hidden />
+              ${avatarUrl ? `<img src="${escapeHtml(sanitizeSafeUrl(avatarUrl))}" alt="Group" />` : '📷'}
+            </label>
+            <input type="text" id="createGroupNameInput" placeholder="Nhập tên nhóm..." maxlength="60" autocomplete="off" style="flex:1;min-width:0;border:none;outline:none;background:transparent;font-size:15px;font-weight:600;" />
+          </div>
+          ${chipsHtml ? `<div class="group-picker-chips">${chipsHtml}</div>` : ''}
+          <div class="ios-group-section-title">Chọn thành viên (${1 + selectedHandles.size}/10)</div>
+          <div class="ios-group-card">
+            <div class="ios-group-row">
+              <input type="search" id="createGroupUserSearch" value="${escapeHtml(searchQuery)}" placeholder="Tìm theo tên hoặc @handle..." autocomplete="off" style="width:100%;border:none;outline:none;background:transparent;font-size:14px;" />
+            </div>
+            <div id="createGroupUserList">${listHtml || '<div style="padding:12px;text-align:center;font-size:13px;color:var(--text-muted);">Không tìm thấy người dùng</div>'}</div>
+          </div>
+          <button type="button" class="btn-primary" id="submitCreateGroupBtn" style="width:100%;">Tạo nhóm (${1 + selectedHandles.size} thành viên)</button>
+        </div>
+      `;
+
+      const nameInp = document.getElementById('createGroupNameInput');
+      const savedName = body.dataset.draftName || '';
+      if (nameInp && savedName) nameInp.value = savedName;
+      nameInp?.addEventListener('input', () => {
+        body.dataset.draftName = nameInp.value;
+      });
+
+      document.getElementById('closeCreateGroupBtn')?.addEventListener('click', () => {
+        delete body.dataset.draftName;
+        modal.hidden = true;
+      });
+
+      document.getElementById('createGroupAvatarFile')?.addEventListener('change', async (ev) => {
+        const f = ev.target.files && ev.target.files[0];
+        if (!f) return;
+        try {
+          const compressed = await compressImageUnder200KB(f);
+          const fd = new FormData();
+          fd.append('file', compressed);
+          fd.append('folder', 'avatar');
+          const res = await apiFetch('/api/media/upload', { method: 'POST', body: fd });
+          if (res && res.url) {
+            avatarUrl = res.url;
+            renderBody();
+          }
+        } catch (err) {
+          showToast(err.message || 'Lỗi tải ảnh nhóm');
+        }
+      });
+
+      const sInp = document.getElementById('createGroupUserSearch');
+      let tmr = null;
+      sInp?.addEventListener('input', () => {
+        searchQuery = sInp.value;
+        clearTimeout(tmr);
+        tmr = setTimeout(async () => {
+          try {
+            const res = await apiFetch(`/api/chat/users?q=${encodeURIComponent(searchQuery.trim())}`, { silent: true });
+            searchResults = Array.isArray(res.users) ? res.users : [];
+            renderBody();
+            const nextS = document.getElementById('createGroupUserSearch');
+            if (nextS) {
+              nextS.focus();
+              nextS.setSelectionRange(nextS.value.length, nextS.value.length);
+            }
+          } catch {}
+        }, 220);
+      });
+
+      body.querySelectorAll('[data-add-pick]').forEach((row) => {
+        row.addEventListener('click', () => {
+          if (1 + selectedHandles.size >= 10) {
+            showToast('Nhóm tối đa 10 thành viên.');
+            return;
+          }
+          const h = row.getAttribute('data-add-pick');
+          const u = searchResults.find((x) => x.handle === h);
+          if (u) {
+            selectedHandles.set(u.handle, u);
+            renderBody();
+          }
+        });
+      });
+
+      body.querySelectorAll('[data-remove-pick]').forEach((btn) => {
+        btn.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          selectedHandles.delete(btn.getAttribute('data-remove-pick'));
+          renderBody();
+        });
+      });
+
+      document.getElementById('submitCreateGroupBtn')?.addEventListener('click', async (ev) => {
+        const gName = (document.getElementById('createGroupNameInput')?.value || '').trim();
+        if (!gName) {
+          showToast('Vui lòng nhập tên nhóm.');
+          return;
+        }
+        const btn = ev.currentTarget;
+        btn.disabled = true;
+        btn.textContent = 'Đang tạo nhóm...';
+        try {
+          const res = await apiFetch('/api/groups', {
+            method: 'POST',
+            body: JSON.stringify({
+              name: gName,
+              avatar_url: avatarUrl,
+              member_handles: Array.from(selectedHandles.keys()),
+            }),
+          });
+          delete body.dataset.draftName;
+          modal.hidden = true;
+          await loadChatThreads();
+          if (res && res.group && res.group.id) {
+            navigate('chat', { chatGroupId: res.group.id, chatHandle: null });
+          }
+        } catch (err) {
+          btn.disabled = false;
+          btn.textContent = `Tạo nhóm (${1 + selectedHandles.size} thành viên)`;
+          showToast(err.message || 'Không thể tạo nhóm.');
+        }
+      });
+    };
+
+    delete body.dataset.draftName;
+    modal.hidden = false;
+    renderBody();
+  }
+
+  async function openGroupAdminModal(groupId) {
+    if (!groupId || !requireAuth()) return;
+    const modal = document.getElementById('genericModal');
+    const body = document.getElementById('genericModalBody');
+    if (!modal || !body) return;
+
+    body.innerHTML = `<div style="padding:28px;text-align:center;">Đang tải thông tin nhóm...</div>`;
+    modal.hidden = false;
+
+    const refreshAdmin = async () => {
+      try {
+        const data = await apiFetch(`/api/groups/${encodeURIComponent(groupId)}`);
+        const g = data.group;
+        const members = Array.isArray(data.members) ? data.members : [];
+        state.chatActiveGroup = g;
+        state.chatGroupMembers = members;
+
+        const isOwner = g.my_role === 'owner';
+        const isAdminOrOwner = isOwner || g.my_role === 'admin';
+        const canEditInfo = isAdminOrOwner || !g.only_admin_edit;
+        const canInvite = isAdminOrOwner || !g.only_admin_invite;
+
+        const roleText = (r) => (r === 'owner' ? 'Trưởng nhóm' : r === 'admin' ? 'Quản trị viên' : 'Thành viên');
+        const safeAv = g.avatar_url ? sanitizeSafeUrl(g.avatar_url) : '';
+
+        body.innerHTML = `
+          <div class="ios-group-modal">
+            <div class="modal-head">
+              <h3>Quản trị nhóm</h3>
+              <button type="button" class="icon-btn" id="closeGroupAdminBtn">×</button>
+            </div>
+
+            <div class="ios-group-hero">
+              <label class="ios-group-hero-avatar" style="${canEditInfo ? 'cursor:pointer;' : ''}" title="${canEditInfo ? 'Đổi ảnh nhóm' : ''}">
+                ${canEditInfo ? '<input type="file" id="grpAdminAvatarFile" accept="image/*" hidden />' : ''}
+                ${safeAv ? `<img src="${escapeHtml(safeAv)}" alt="${escapeHtml(g.name)}" />` : escapeHtml(String(g.name || 'G').slice(0, 2).toUpperCase())}
+              </label>
+              <div style="display:flex;align-items:center;gap:6px;width:100%;justify-content:center;">
+                ${
+                  canEditInfo
+                    ? `<input type="text" id="grpAdminNameInput" value="${escapeHtml(g.name)}" maxlength="60" autocomplete="off" style="text-align:center;font-size:17px;font-weight:800;border:1px solid var(--border);border-radius:10px;padding:5px 10px;background:var(--bg-subtle);max-width:220px;" />
+                       <button type="button" class="btn-primary btn-sm" id="grpAdminSaveNameBtn">Lưu</button>`
+                    : `<strong style="font-size:18px;">${escapeHtml(g.name)}</strong>`
+                }
+              </div>
+              <span style="font-size:12.5px;color:var(--text-muted);">${members.length}/${g.max_members || 10} thành viên · Bạn là <strong>${roleText(g.my_role)}</strong></span>
+            </div>
+
+            <div class="ios-group-section-title">Thông báo &amp; Tùy chọn</div>
+            <div class="ios-group-card" style="padding:10px;">
+              <div class="ios-seg-ctrl" id="grpNotifySeg">
+                <button type="button" class="ios-seg-btn ${g.notify_mode === 'all' ? 'is-active' : ''}" data-notify-mode="all">Tất cả</button>
+                <button type="button" class="ios-seg-btn ${g.notify_mode === 'mentions' ? 'is-active' : ''}" data-notify-mode="mentions">Chỉ @nhắc</button>
+                <button type="button" class="ios-seg-btn ${g.notify_mode === 'mute' ? 'is-active' : ''}" data-notify-mode="mute">Tắt thông báo</button>
+              </div>
+              <div class="ios-group-row" style="margin-top:8px;padding:8px 4px 2px;border-bottom:none;">
+                <span style="font-size:13.5px;font-weight:600;">Ghim nhóm lên đầu</span>
+                <label class="ios-toggle-switch">
+                  <input type="checkbox" id="grpPinToggle" ${g.is_pinned ? 'checked' : ''} />
+                  <span class="ios-toggle-slider"></span>
+                </label>
+              </div>
+            </div>
+
+            ${
+              isAdminOrOwner
+                ? `<div class="ios-group-section-title">Quyền hạn quản trị nhóm</div>
+                   <div class="ios-group-card">
+                     <div class="ios-group-row">
+                       <span style="font-size:13.5px;font-weight:600;">Chỉ QTV sửa tên &amp; ảnh nhóm</span>
+                       <label class="ios-toggle-switch">
+                         <input type="checkbox" data-grp-perm="only_admin_edit" ${g.only_admin_edit ? 'checked' : ''} />
+                         <span class="ios-toggle-slider"></span>
+                       </label>
+                     </div>
+                     <div class="ios-group-row">
+                       <span style="font-size:13.5px;font-weight:600;">Chỉ QTV thêm thành viên</span>
+                       <label class="ios-toggle-switch">
+                         <input type="checkbox" data-grp-perm="only_admin_invite" ${g.only_admin_invite ? 'checked' : ''} />
+                         <span class="ios-toggle-slider"></span>
+                       </label>
+                     </div>
+                     <div class="ios-group-row">
+                       <span style="font-size:13.5px;font-weight:600;">Chỉ QTV được nhắn tin</span>
+                       <label class="ios-toggle-switch">
+                         <input type="checkbox" data-grp-perm="only_admin_send" ${g.only_admin_send ? 'checked' : ''} />
+                         <span class="ios-toggle-slider"></span>
+                       </label>
+                     </div>
+                   </div>`
+                : ''
+            }
+
+            <div class="ios-group-section-title">Thành viên (${members.length}/${g.max_members || 10})</div>
+            ${
+              canInvite && members.length < (g.max_members || 10)
+                ? `<div class="ios-group-card" style="padding:10px 12px;">
+                     <div style="display:flex;gap:8px;">
+                       <input type="text" id="grpAddMemberHandleInp" placeholder="Nhập @handle để thêm vào nhóm..." autocomplete="off" style="flex:1;min-width:0;border:1px solid var(--border);border-radius:10px;padding:7px 10px;font-size:13.5px;background:#fff;" />
+                       <button type="button" class="btn-primary btn-sm" id="grpAddMemberBtn">Thêm</button>
+                     </div>
+                   </div>`
+                : ''
+            }
+            <div class="ios-group-card">
+              ${members
+                .map((m) => {
+                  const isMe = state.user && m.handle.toLowerCase() === state.user.handle.toLowerCase();
+                  const canKick = !isMe && isAdminOrOwner && m.role !== 'owner' && (isOwner || m.role !== 'admin');
+                  return `
+                  <div class="group-member-row">
+                    ${renderAvatar(m, 'avatar-sm')}
+                    <div class="group-member-meta">
+                      <strong>
+                        ${escapeHtml(m.name)}${renderVerifiedBadge(m)}
+                        ${m.role === 'owner' ? '<span class="group-role-badge is-owner">Trưởng nhóm</span>' : m.role === 'admin' ? '<span class="group-role-badge is-admin">QTV</span>' : ''}
+                      </strong>
+                      <span>@${escapeHtml(m.handle)}${isMe ? ' · Bạn' : ''}</span>
+                    </div>
+                    <div style="display:flex;gap:5px;flex-shrink:0;">
+                      ${
+                        isOwner && !isMe
+                          ? `<button type="button" class="btn-secondary btn-sm" data-grp-toggle-role="${escapeHtml(m.handle)}" data-cur-role="${escapeHtml(m.role)}">${m.role === 'admin' ? 'Hạ QTV' : 'Đặt QTV'}</button>`
+                          : ''
+                      }
+                      ${
+                        canKick
+                          ? `<button type="button" class="btn-secondary btn-sm" style="color:#ef4444;" data-grp-kick="${escapeHtml(m.handle)}">Xóa</button>`
+                          : ''
+                      }
+                    </div>
+                  </div>`;
+                })
+                .join('')}
+            </div>
+
+            <div style="display:flex;flex-direction:column;gap:8px;margin-top:4px;">
+              <button type="button" class="btn-secondary" id="grpLeaveBtn" style="width:100%;color:#ef4444;">Rời khỏi nhóm</button>
+              ${isOwner ? `<button type="button" class="sticker-delete-confirm-btn" id="grpDisbandBtn" style="width:100%;">Giải tán nhóm vĩnh viễn</button>` : ''}
+            </div>
+          </div>
+        `;
+
+        document.getElementById('closeGroupAdminBtn')?.addEventListener('click', () => {
+          modal.hidden = true;
+        });
+
+        document.getElementById('grpAdminSaveNameBtn')?.addEventListener('click', async () => {
+          const nextName = (document.getElementById('grpAdminNameInput')?.value || '').trim();
+          if (!nextName) return;
+          try {
+            await apiFetch(`/api/groups/${encodeURIComponent(groupId)}`, {
+              method: 'PATCH',
+              body: JSON.stringify({ name: nextName }),
+            });
+            showToast('Đã đổi tên nhóm');
+            await refreshAdmin();
+            if (state.chatActiveGroupId === groupId) loadGroupChat(groupId, { silent: true });
+          } catch (err) {
+            showToast(err.message || 'Không thể đổi tên');
+          }
+        });
+
+        document.getElementById('grpAdminAvatarFile')?.addEventListener('change', async (ev) => {
+          const f = ev.target.files && ev.target.files[0];
+          if (!f) return;
+          try {
+            const compressed = await compressImageUnder200KB(f);
+            const fd = new FormData();
+            fd.append('file', compressed);
+            fd.append('folder', 'avatar');
+            const up = await apiFetch('/api/media/upload', { method: 'POST', body: fd });
+            if (up && up.url) {
+              await apiFetch(`/api/groups/${encodeURIComponent(groupId)}`, {
+                method: 'PATCH',
+                body: JSON.stringify({ avatar_url: up.url }),
+              });
+              showToast('Đã cập nhật ảnh nhóm');
+              await refreshAdmin();
+              if (state.chatActiveGroupId === groupId) loadGroupChat(groupId, { silent: true });
+            }
+          } catch (err) {
+            showToast(err.message || 'Không thể cập nhật ảnh nhóm');
+          }
+        });
+
+        body.querySelectorAll('[data-notify-mode]').forEach((btn) => {
+          btn.addEventListener('click', async () => {
+            const mode = btn.getAttribute('data-notify-mode');
+            try {
+              await apiFetch(`/api/groups/${encodeURIComponent(groupId)}/settings`, {
+                method: 'POST',
+                body: JSON.stringify({ notify_mode: mode }),
+              });
+              showToast(
+                mode === 'mute' ? 'Đã tắt thông báo nhóm' : mode === 'mentions' ? 'Chỉ thông báo khi @nhắc tên' : 'Đã bật tất cả thông báo'
+              );
+              refreshAdmin();
+            } catch (err) {
+              showToast(err.message || 'Lỗi cập nhật');
+            }
+          });
+        });
+
+        document.getElementById('grpPinToggle')?.addEventListener('change', async (ev) => {
+          try {
+            await apiFetch(`/api/groups/${encodeURIComponent(groupId)}/settings`, {
+              method: 'POST',
+              body: JSON.stringify({ is_pinned: ev.target.checked }),
+            });
+            loadChatThreads();
+          } catch {}
+        });
+
+        body.querySelectorAll('[data-grp-perm]').forEach((chk) => {
+          chk.addEventListener('change', async () => {
+            const field = chk.getAttribute('data-grp-perm');
+            try {
+              await apiFetch(`/api/groups/${encodeURIComponent(groupId)}`, {
+                method: 'PATCH',
+                body: JSON.stringify({ [field]: chk.checked }),
+              });
+              showToast('Đã cập nhật quyền nhóm');
+              if (state.chatActiveGroupId === groupId) loadGroupChat(groupId, { silent: true });
+            } catch (err) {
+              chk.checked = !chk.checked;
+              showToast(err.message || 'Không thể đổi quyền');
+            }
+          });
+        });
+
+        document.getElementById('grpAddMemberBtn')?.addEventListener('click', async () => {
+          const inp = document.getElementById('grpAddMemberHandleInp');
+          const raw = (inp?.value || '').replace(/^@+/, '').trim();
+          if (!raw) return;
+          try {
+            await apiFetch(`/api/groups/${encodeURIComponent(groupId)}/members`, {
+              method: 'POST',
+              body: JSON.stringify({ handles: [raw] }),
+            });
+            showToast(`Đã thêm @${raw}`);
+            await refreshAdmin();
+            if (state.chatActiveGroupId === groupId) loadGroupChat(groupId, { silent: true });
+          } catch (err) {
+            showToast(err.message || 'Không thể thêm thành viên');
+          }
+        });
+
+        body.querySelectorAll('[data-grp-toggle-role]').forEach((btn) => {
+          btn.addEventListener('click', async () => {
+            const h = btn.getAttribute('data-grp-toggle-role');
+            const cur = btn.getAttribute('data-cur-role');
+            const nextRole = cur === 'admin' ? 'member' : 'admin';
+            try {
+              await apiFetch(`/api/groups/${encodeURIComponent(groupId)}/members/${encodeURIComponent(h)}`, {
+                method: 'PATCH',
+                body: JSON.stringify({ role: nextRole }),
+              });
+              showToast(`Đã cập nhật quyền cho @${h}`);
+              await refreshAdmin();
+            } catch (err) {
+              showToast(err.message || 'Lỗi phân quyền');
+            }
+          });
+        });
+
+        body.querySelectorAll('[data-grp-kick]').forEach((btn) => {
+          btn.addEventListener('click', async () => {
+            const h = btn.getAttribute('data-grp-kick');
+            try {
+              await apiFetch(`/api/groups/${encodeURIComponent(groupId)}/members/${encodeURIComponent(h)}`, {
+                method: 'DELETE',
+              });
+              showToast(`Đã mời @${h} rời nhóm`);
+              await refreshAdmin();
+              if (state.chatActiveGroupId === groupId) loadGroupChat(groupId, { silent: true });
+            } catch (err) {
+              showToast(err.message || 'Không thể xóa thành viên');
+            }
+          });
+        });
+
+        document.getElementById('grpLeaveBtn')?.addEventListener('click', async () => {
+          if (!state.user) return;
+          try {
+            await apiFetch(`/api/groups/${encodeURIComponent(groupId)}/members/${encodeURIComponent(state.user.handle)}`, {
+              method: 'DELETE',
+            });
+            modal.hidden = true;
+            showToast('Bạn đã rời khỏi nhóm');
+            navigate('chat', { chatGroupId: null, chatHandle: null });
+          } catch (err) {
+            showToast(err.message || 'Không thể rời nhóm');
+          }
+        });
+
+        document.getElementById('grpDisbandBtn')?.addEventListener('click', async () => {
+          try {
+            await apiFetch(`/api/groups/${encodeURIComponent(groupId)}`, { method: 'DELETE' });
+            modal.hidden = true;
+            showToast('Đã giải tán nhóm');
+            navigate('chat', { chatGroupId: null, chatHandle: null });
+          } catch (err) {
+            showToast(err.message || 'Không thể giải tán nhóm');
+          }
+        });
+      } catch (err) {
+        body.innerHTML = `<div style="padding:24px;text-align:center;">${escapeHtml(err.message || 'Lỗi tải nhóm')}</div>`;
+      }
+    };
+
+    refreshAdmin();
   }
 
   function renderProfileView() {
@@ -7644,6 +8415,8 @@
     camOff: false,
     facingMode: 'user',
     pendingCandidates: [],
+    isGroup: false,
+    groupPeers: new Map(), // peerId -> { pc, stream, name, handle, offerSent, pendingCandidates }
     role: 'caller',
   };
 
@@ -7742,6 +8515,18 @@
         localVideo.srcObject = callState.localStream;
       }
       localVideo.play().catch(() => null);
+    }
+    if (callState.isGroup) {
+      const gridEl = document.getElementById('callGroupGrid');
+      if (gridEl) {
+        callState.groupPeers.forEach((peerObj, pid) => {
+          const tileVid = gridEl.querySelector(`[data-group-peer-video="${CSS.escape(pid)}"]`);
+          if (tileVid && peerObj.stream && tileVid.srcObject !== peerObj.stream) {
+            tileVid.srcObject = peerObj.stream;
+            tileVid.play().catch(() => null);
+          }
+        });
+      }
     }
     if (remoteVideo && callState.remoteStream) {
       remoteVideo.muted = true;
@@ -7997,6 +8782,106 @@
     callState.pollTimer = setTimeout(pollCallSignalsOnce, delay);
   }
 
+  function createGroupPeerEntry(remotePeer) {
+    const pid = remotePeer.peerId;
+    if (callState.groupPeers.has(pid)) return callState.groupPeers.get(pid);
+    const pcConfig = {
+      iceServers: callState.iceServers || CALL_ICE_SERVERS,
+      iceCandidatePoolSize: 6,
+    };
+    if (callState.forceRelay) pcConfig.iceTransportPolicy = 'relay';
+    const pc = new RTCPeerConnection(pcConfig);
+    const stream = new MediaStream();
+    const entry = {
+      peerId: pid,
+      handle: remotePeer.handle || '',
+      name: remotePeer.name || remotePeer.handle || 'Thành viên',
+      pc,
+      stream,
+      offerSent: false,
+      pendingCandidates: [],
+    };
+    callState.groupPeers.set(pid, entry);
+
+    if (callState.localStream) {
+      callState.localStream.getTracks().forEach((t) => pc.addTrack(t, callState.localStream));
+    }
+
+    pc.ontrack = (event) => {
+      if (event.streams && event.streams[0]) {
+        event.streams[0].getTracks().forEach((tr) => {
+          if (!entry.stream.getTracks().some((x) => x.id === tr.id)) entry.stream.addTrack(tr);
+        });
+      } else if (event.track) {
+        if (!entry.stream.getTracks().some((x) => x.id === event.track.id)) entry.stream.addTrack(event.track);
+      }
+      callState.isConnected = true;
+      if (!callState.connectedAt) {
+        callState.connectedAt = Date.now();
+        clearInterval(callState.durationTimer);
+        callState.durationTimer = setInterval(updateCallStatusUI, 1000);
+      }
+      if (state.view === 'call') renderCallView();
+      else attachCallStreams();
+      updateCallStatusUI();
+    };
+
+    pc.onicecandidate = (event) => {
+      if (event.candidate && callState.roomId && callState.peerId) {
+        sendCallSignal('ice', { ...event.candidate.toJSON(), to_peer_id: pid });
+      }
+    };
+
+    pc.oniceconnectionstatechange = () => {
+      if (pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed') {
+        callState.isConnected = true;
+        if (!callState.connectedAt) {
+          callState.connectedAt = Date.now();
+          clearInterval(callState.durationTimer);
+          callState.durationTimer = setInterval(updateCallStatusUI, 1000);
+        }
+        updateCallStatusUI();
+      }
+    };
+
+    return entry;
+  }
+
+  async function syncGroupCallPeers(otherPeers = []) {
+    if (!callState.isGroup) return;
+    const activeIds = new Set(otherPeers.map((p) => p.peerId));
+    let changed = false;
+    for (const [pid, entry] of callState.groupPeers.entries()) {
+      if (!activeIds.has(pid)) {
+        try { entry.pc.close(); } catch {}
+        callState.groupPeers.delete(pid);
+        changed = true;
+      }
+    }
+    for (const rp of otherPeers) {
+      const isNew = !callState.groupPeers.has(rp.peerId);
+      const entry = createGroupPeerEntry(rp);
+      if (isNew) changed = true;
+      if (!entry.offerSent && String(callState.peerId) < String(rp.peerId)) {
+        entry.offerSent = true;
+        try {
+          const offer = await entry.pc.createOffer();
+          await entry.pc.setLocalDescription(offer);
+          await sendCallSignal('offer', { sdp: entry.pc.localDescription, to_peer_id: rp.peerId });
+        } catch {}
+      }
+    }
+    if (callState.groupPeers.size > 0) {
+      callState.peerName = `Cuộc gọi nhóm (${callState.groupPeers.size + 1} người)`;
+      callState.status = `Đang gọi (${callState.groupPeers.size + 1} người)`;
+    } else {
+      callState.peerName = 'Cuộc gọi nhóm';
+      callState.status = 'Đang chờ thành viên tham gia...';
+    }
+    if (changed && state.view === 'call') renderCallView();
+    updateCallStatusUI();
+  }
+
   async function pollCallSignalsOnce() {
     if (!callState.roomId || !callState.peerId || callState.pollBusy) {
       scheduleCallPoll();
@@ -8011,7 +8896,9 @@
       );
       if (callState.roomId !== roomId) return;
 
-      if (res.other_peer) {
+      if (callState.isGroup) {
+        await syncGroupCallPeers(Array.isArray(res.other_peers) ? res.other_peers : []);
+      } else if (res.other_peer) {
         callState.peerName = res.other_peer.name || res.other_peer.handle || callState.peerName;
         if (callState.role === 'caller' && !callState.offerSent) {
           callState.offerSent = true;
@@ -8030,6 +8917,42 @@
         callState.seenSignalIds.add(sig.id);
         if (sig.created_at > callState.lastSignalTs) {
           callState.lastSignalTs = sig.created_at;
+        }
+        if (callState.isGroup) {
+          const fromId = sig.sender_peer_id;
+          if (sig.type === 'hangup') {
+            const leaver = callState.groupPeers.get(fromId);
+            if (leaver) {
+              try { leaver.pc.close(); } catch {}
+              callState.groupPeers.delete(fromId);
+              if (state.view === 'call') renderCallView();
+            }
+            continue;
+          }
+          const entry = createGroupPeerEntry({ peerId: fromId, handle: fromId, name: 'Thành viên' });
+          if (sig.type === 'offer' && sig.payload && sig.payload.sdp) {
+            await entry.pc.setRemoteDescription(new RTCSessionDescription(sig.payload.sdp));
+            while (entry.pendingCandidates.length) {
+              const c = entry.pendingCandidates.shift();
+              try { await entry.pc.addIceCandidate(new RTCIceCandidate(c)); } catch {}
+            }
+            const ans = await entry.pc.createAnswer();
+            await entry.pc.setLocalDescription(ans);
+            await sendCallSignal('answer', { sdp: entry.pc.localDescription, to_peer_id: fromId });
+          } else if (sig.type === 'answer' && sig.payload && sig.payload.sdp) {
+            await entry.pc.setRemoteDescription(new RTCSessionDescription(sig.payload.sdp));
+            while (entry.pendingCandidates.length) {
+              const c = entry.pendingCandidates.shift();
+              try { await entry.pc.addIceCandidate(new RTCIceCandidate(c)); } catch {}
+            }
+          } else if (sig.type === 'ice' && sig.payload) {
+            if (entry.pc.remoteDescription) {
+              try { await entry.pc.addIceCandidate(new RTCIceCandidate(sig.payload)); } catch {}
+            } else {
+              entry.pendingCandidates.push(sig.payload);
+            }
+          }
+          continue;
         }
         if (sig.type === 'offer' && sig.payload && sig.payload.sdp) {
           callState.status = 'Đang kết nối P2P...';
@@ -8074,6 +8997,8 @@
     }
     leaveCallRoom(false);
     callState.roomId = roomId;
+    callState.isGroup = String(roomId).startsWith('g-');
+    callState.groupPeers = new Map();
     callState.peerId = typeof crypto !== 'undefined' && crypto.randomUUID
       ? crypto.randomUUID()
       : `p-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -8148,13 +9073,15 @@
         return;
       }
       if (joinRes.full) {
-        showToast('Phòng gọi đã đủ 2 người.');
+        showToast(callState.isGroup ? 'Phòng gọi nhóm đã đủ 10 người.' : 'Phòng gọi đã đủ 2 người.');
         leaveCallRoom(true);
         return;
       }
       callState.role = joinRes.role || 'caller';
       callState.lastSignalTs = Math.max(0, Number(joinRes.server_ts || Date.now()) - 15000);
-      if (joinRes.other_peer) {
+      if (callState.isGroup) {
+        await syncGroupCallPeers(Array.isArray(joinRes.other_peers) ? joinRes.other_peers : []);
+      } else if (joinRes.other_peer) {
         callState.peerName = joinRes.other_peer.name || joinRes.other_peer.handle || '';
         callState.status = 'Đang kết nối P2P...';
         if (callState.role === 'caller' && !callState.offerSent) {
@@ -8207,6 +9134,13 @@
       try { callState.pc.close(); } catch { /* ignore */ }
       callState.pc = null;
     }
+    if (callState.groupPeers && callState.groupPeers.size) {
+      callState.groupPeers.forEach((entry) => {
+        try { entry.pc.close(); } catch { /* ignore */ }
+      });
+      callState.groupPeers.clear();
+    }
+    callState.isGroup = false;
     if (callState.localStream) {
       callState.localStream.getTracks().forEach((t) => {
         try { t.stop(); } catch { /* ignore */ }
@@ -8320,9 +9254,25 @@
     const roomId = state.callRoomId || callState.roomId || '';
     const callUrl = `${window.location.origin}/#call/${roomId}`;
 
+    const groupTilesHtml = callState.isGroup
+      ? Array.from(callState.groupPeers.values())
+          .map(
+            (gp) => `
+            <div class="call-group-tile">
+              <video data-group-peer-video="${escapeHtml(gp.peerId)}" autoplay playsinline></video>
+              <span class="call-group-tile-name">${escapeHtml(gp.name || gp.handle || 'Thành viên')}</span>
+            </div>`
+          )
+          .join('')
+      : '';
+
     el.innerHTML = `
       <div class="call-room">
-        <video class="call-remote-video" id="callRemoteVideo" autoplay playsinline></video>
+        ${
+          callState.isGroup
+            ? `<div class="call-group-grid" id="callGroupGrid">${groupTilesHtml}</div>`
+            : `<video class="call-remote-video" id="callRemoteVideo" autoplay playsinline></video>`
+        }
         <div class="call-placeholder" id="callPlaceholder" ${callState.isConnected ? 'hidden' : ''}>
           <div class="call-placeholder-pulse">${ICONS.video}</div>
           <h3>${escapeHtml(callState.peerName || 'Phòng gọi Video P2P')}</h3>
