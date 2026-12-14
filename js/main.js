@@ -5954,7 +5954,7 @@
             if (!customId) return;
             const stItem = state.customStickers.find((x) => x.id === customId);
             const modal = document.getElementById('genericModal');
-            const body = document.getElementById('genericModalBody');
+            const body = document.getElementById('genericModalContent');
             if (!modal || !body) return;
 
             const previewUrl = stItem ? sanitizeSafeUrl(stItem.url) : '';
@@ -6421,7 +6421,7 @@
   async function openCreateGroupModal() {
     if (!requireAuth()) return;
     const modal = document.getElementById('genericModal');
-    const body = document.getElementById('genericModalBody');
+    const body = document.getElementById('genericModalContent');
     if (!modal || !body) return;
 
     const selectedHandles = new Map();
@@ -6588,7 +6588,7 @@
   async function openGroupAdminModal(groupId) {
     if (!groupId || !requireAuth()) return;
     const modal = document.getElementById('genericModal');
-    const body = document.getElementById('genericModalBody');
+    const body = document.getElementById('genericModalContent');
     if (!modal || !body) return;
 
     body.innerHTML = `<div style="padding:28px;text-align:center;">Đang tải thông tin nhóm...</div>`;
@@ -9638,7 +9638,7 @@
 
   async function openVideoStickerTrimModal(videoFile) {
     const modal = document.getElementById('genericModal');
-    const body = document.getElementById('genericModalBody');
+    const body = document.getElementById('genericModalContent');
     if (!modal || !body) {
       return { startSec: 0, durationSec: 5 };
     }
