@@ -5392,6 +5392,112 @@ video {
   padding: 0 2px;
 }
 
+/* Scroll & UX polish for Group Create / Admin Modals & Crop Overlay */
+.generic-sheet:has(.ios-group-modal) {
+  padding: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  max-height: 88dvh;
+}
+
+.ios-group-modal {
+  display: flex;
+  flex-direction: column;
+  max-height: 88dvh;
+  overflow: hidden;
+  padding-right: 0;
+  gap: 0;
+}
+
+.ios-group-modal .ios-modal-head {
+  flex-shrink: 0;
+  padding: 16px 18px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+}
+
+.ios-group-modal-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  padding: 14px 18px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.ios-group-modal-body > * {
+  flex-shrink: 0;
+}
+
+.group-user-scroll-list {
+  max-height: 240px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
+}
+
+.group-user-scroll-list::-webkit-scrollbar,
+.ios-group-modal-body::-webkit-scrollbar,
+.grp-add-suggestions::-webkit-scrollbar {
+  width: 6px;
+}
+
+.group-user-scroll-list::-webkit-scrollbar-thumb,
+.ios-group-modal-body::-webkit-scrollbar-thumb,
+.grp-add-suggestions::-webkit-scrollbar-thumb {
+  background: rgba(15, 20, 25, 0.2);
+  border-radius: 999px;
+}
+
+.group-user-empty {
+  padding: 16px 12px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.group-picker-chips {
+  max-height: 84px;
+  overflow-y: auto;
+}
+
+.ios-group-avatar-badge {
+  position: absolute;
+  right: 2px;
+  bottom: 2px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: rgba(15, 20, 25, 0.72);
+  color: #fff;
+  font-size: 11px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1.5px solid #fff;
+  pointer-events: none;
+}
+
+.grp-add-suggestions {
+  margin-top: 8px;
+  max-height: 180px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-top: 1px solid var(--border);
+  padding-top: 4px;
+}
+
+#cropOverlayModal.modal-backdrop {
+  z-index: 160;
+  align-items: center;
+}
+
 /* Multi-Person Group Call Grid */
 .call-group-grid {
   position: absolute;
@@ -6591,6 +6697,112 @@ video {
   padding: 0 2px;
 }
 
+/* Scroll & UX polish for Group Create / Admin Modals & Crop Overlay */
+.generic-sheet:has(.ios-group-modal) {
+  padding: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  max-height: 88dvh;
+}
+
+.ios-group-modal {
+  display: flex;
+  flex-direction: column;
+  max-height: 88dvh;
+  overflow: hidden;
+  padding-right: 0;
+  gap: 0;
+}
+
+.ios-group-modal .ios-modal-head {
+  flex-shrink: 0;
+  padding: 16px 18px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+}
+
+.ios-group-modal-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  padding: 14px 18px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.ios-group-modal-body > * {
+  flex-shrink: 0;
+}
+
+.group-user-scroll-list {
+  max-height: 240px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
+}
+
+.group-user-scroll-list::-webkit-scrollbar,
+.ios-group-modal-body::-webkit-scrollbar,
+.grp-add-suggestions::-webkit-scrollbar {
+  width: 6px;
+}
+
+.group-user-scroll-list::-webkit-scrollbar-thumb,
+.ios-group-modal-body::-webkit-scrollbar-thumb,
+.grp-add-suggestions::-webkit-scrollbar-thumb {
+  background: rgba(15, 20, 25, 0.2);
+  border-radius: 999px;
+}
+
+.group-user-empty {
+  padding: 16px 12px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.group-picker-chips {
+  max-height: 84px;
+  overflow-y: auto;
+}
+
+.ios-group-avatar-badge {
+  position: absolute;
+  right: 2px;
+  bottom: 2px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: rgba(15, 20, 25, 0.72);
+  color: #fff;
+  font-size: 11px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1.5px solid #fff;
+  pointer-events: none;
+}
+
+.grp-add-suggestions {
+  margin-top: 8px;
+  max-height: 180px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-top: 1px solid var(--border);
+  padding-top: 4px;
+}
+
+#cropOverlayModal.modal-backdrop {
+  z-index: 160;
+  align-items: center;
+}
+
 /* Multi-Person Group Call Grid */
 .call-group-grid {
   position: absolute;
@@ -7413,6 +7625,112 @@ video {
   font-size: 15px;
   cursor: pointer;
   padding: 0 2px;
+}
+
+/* Scroll & UX polish for Group Create / Admin Modals & Crop Overlay */
+.generic-sheet:has(.ios-group-modal) {
+  padding: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  max-height: 88dvh;
+}
+
+.ios-group-modal {
+  display: flex;
+  flex-direction: column;
+  max-height: 88dvh;
+  overflow: hidden;
+  padding-right: 0;
+  gap: 0;
+}
+
+.ios-group-modal .ios-modal-head {
+  flex-shrink: 0;
+  padding: 16px 18px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+}
+
+.ios-group-modal-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  padding: 14px 18px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.ios-group-modal-body > * {
+  flex-shrink: 0;
+}
+
+.group-user-scroll-list {
+  max-height: 240px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
+}
+
+.group-user-scroll-list::-webkit-scrollbar,
+.ios-group-modal-body::-webkit-scrollbar,
+.grp-add-suggestions::-webkit-scrollbar {
+  width: 6px;
+}
+
+.group-user-scroll-list::-webkit-scrollbar-thumb,
+.ios-group-modal-body::-webkit-scrollbar-thumb,
+.grp-add-suggestions::-webkit-scrollbar-thumb {
+  background: rgba(15, 20, 25, 0.2);
+  border-radius: 999px;
+}
+
+.group-user-empty {
+  padding: 16px 12px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.group-picker-chips {
+  max-height: 84px;
+  overflow-y: auto;
+}
+
+.ios-group-avatar-badge {
+  position: absolute;
+  right: 2px;
+  bottom: 2px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: rgba(15, 20, 25, 0.72);
+  color: #fff;
+  font-size: 11px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1.5px solid #fff;
+  pointer-events: none;
+}
+
+.grp-add-suggestions {
+  margin-top: 8px;
+  max-height: 180px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-top: 1px solid var(--border);
+  padding-top: 4px;
+}
+
+#cropOverlayModal.modal-backdrop {
+  z-index: 160;
+  align-items: center;
 }
 
 /* Multi-Person Group Call Grid */

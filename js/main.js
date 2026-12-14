@@ -6436,6 +6436,136 @@
     }</div>`;
   }
 
+  function normalizeGroupSearchText(str) {
+    return String(str || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/đ/g, 'd')
+      .replace(/Đ/g, 'd')
+      .toLowerCase()
+      .trim();
+  }
+
+  function createGroupUserSearcher({ getExcludedHandles = () => new Set(), limit = 40 } = {}) {
+    const knownUsers = new Map();
+    const queryCache = new Map();
+    let timer = null;
+    let seq = 0;
+    let fetchedDefault = false;
+
+    const addUsers = (list) => {
+      if (!Array.isArray(list)) return;
+      for (const u of list) {
+        if (!u || !u.handle) continue;
+        const key = String(u.handle).toLowerCase();
+        const prev = knownUsers.get(key);
+        knownUsers.set(key, prev ? { ...prev, ...u } : u);
+      }
+    };
+
+    addUsers(state.chatPickerUsers || []);
+    if (Array.isArray(state.chatThreads)) {
+      addUsers(state.chatThreads.filter((t) => !t.is_group && t.partner).map((t) => t.partner));
+    }
+
+    const filterAndRank = (rawQuery) => {
+      const cleanQ = String(rawQuery || '').replace(/^@+/, '').trim();
+      const lowerQ = cleanQ.toLowerCase();
+      const normQ = normalizeGroupSearchText(cleanQ);
+      const excluded = getExcludedHandles();
+      const myHandle = String(state.user?.handle || '').toLowerCase();
+
+      const scored = [];
+      for (const u of knownUsers.values()) {
+        const hLower = String(u.handle || '').toLowerCase();
+        if (!hLower || hLower === myHandle || excluded.has(hLower)) continue;
+        if (!normQ) {
+          const boost = (u.is_following && u.follows_me ? 2 : u.is_following ? 1 : 0);
+          scored.push({ u, score: boost });
+          continue;
+        }
+        const nNorm = normalizeGroupSearchText(u.name || u.handle);
+        let score = -1;
+        if (hLower === lowerQ) score = 100;
+        else if (hLower.startsWith(lowerQ)) score = 80;
+        else if (nNorm === normQ) score = 70;
+        else if (nNorm.startsWith(normQ) || nNorm.split(/\s+/).some((w) => w.startsWith(normQ))) score = 60;
+        else if (hLower.includes(lowerQ)) score = 45;
+        else if (nNorm.includes(normQ)) score = 35;
+
+        if (score >= 0) {
+          if (u.is_following && u.follows_me) score += 4;
+          else if (u.is_following) score += 2;
+          scored.push({ u, score });
+        }
+      }
+
+      scored.sort((a, b) => b.score - a.score || String(a.u.name || a.u.handle).localeCompare(String(b.u.name || b.u.handle)));
+      return scored.slice(0, limit).map((x) => x.u);
+    };
+
+    const search = (rawQuery, { onResults, onLoading } = {}) => {
+      const cleanQ = String(rawQuery || '').replace(/^@+/, '').trim();
+      const normQ = normalizeGroupSearchText(cleanQ);
+      clearTimeout(timer);
+      const currentSeq = ++seq;
+
+      const localMatches = filterAndRank(cleanQ);
+      if (onResults) onResults(localMatches, { fromCache: true, query: cleanQ });
+
+      if (!cleanQ) {
+        if (fetchedDefault || knownUsers.size >= 8) return;
+        fetchedDefault = true;
+        if (onLoading) onLoading(true);
+        apiFetch('/api/chat/users?q=', { silent: true })
+          .then((res) => {
+            if (currentSeq !== seq) return;
+            const list = Array.isArray(res?.users) ? res.users : [];
+            addUsers(list);
+            if (!state.chatPickerUsers?.length) state.chatPickerUsers = list;
+            if (onResults) onResults(filterAndRank(''), { fromCache: false, query: '' });
+          })
+          .catch(() => {})
+          .finally(() => {
+            if (currentSeq === seq && onLoading) onLoading(false);
+          });
+        return;
+      }
+
+      if (queryCache.has(normQ)) {
+        addUsers(queryCache.get(normQ));
+        if (onResults) onResults(filterAndRank(cleanQ), { fromCache: true, query: cleanQ });
+        return;
+      }
+
+      if (cleanQ.length < 2 && localMatches.length >= 3) return;
+
+      timer = setTimeout(async () => {
+        if (currentSeq !== seq) return;
+        if (onLoading) onLoading(true);
+        try {
+          const res = await apiFetch(`/api/chat/users?q=${encodeURIComponent(cleanQ)}`, { silent: true });
+          if (currentSeq !== seq) return;
+          const list = Array.isArray(res?.users) ? res.users : [];
+          queryCache.set(normQ, list);
+          addUsers(list);
+          if (onResults) onResults(filterAndRank(cleanQ), { fromCache: false, query: cleanQ });
+        } catch {
+          // Ignore transient search errors
+        } finally {
+          if (currentSeq === seq && onLoading) onLoading(false);
+        }
+      }, 320);
+    };
+
+    const destroy = () => {
+      clearTimeout(timer);
+      seq++;
+    };
+
+    return { addUsers, filterAndRank, search, destroy, getUser: (h) => knownUsers.get(String(h || '').toLowerCase()) };
+  }
+
   async function openCreateGroupModal() {
     if (!requireAuth()) return;
     const modal = document.getElementById('genericModal');
@@ -6444,18 +6574,115 @@
 
     const selectedHandles = new Map();
     let searchQuery = '';
-    let searchResults = state.chatPickerUsers || [];
     let avatarUrl = '';
+    let isSearchingRemote = false;
 
-    const renderBody = () => {
-      const chipsHtml = Array.from(selectedHandles.values())
-        .map(
-          (u) => `<span class="group-picker-chip">${escapeHtml(u.name || `@${u.handle}`)}<button type="button" data-remove-pick="${escapeHtml(u.handle)}">×</button></span>`
-        )
-        .join('');
-      const listHtml = searchResults
-        .filter((u) => u.handle !== state.user?.handle && !selectedHandles.has(u.handle))
-        .slice(0, 12)
+    const searcher = createGroupUserSearcher({
+      getExcludedHandles: () => new Set(Array.from(selectedHandles.keys()).map((h) => h.toLowerCase())),
+      limit: 40,
+    });
+
+    const closeModal = () => {
+      searcher.destroy();
+      modal.hidden = true;
+    };
+
+    body.innerHTML = `
+      <div class="ios-group-modal">
+        <div class="ios-modal-head">
+          <h3>Tạo nhóm chat mới</h3>
+          <button type="button" class="ios-close-btn" id="closeCreateGroupBtn" aria-label="Đóng">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+          </button>
+        </div>
+        <div class="ios-group-modal-body">
+          <div class="ios-group-card ios-group-row" style="gap:12px;">
+            <label class="ios-group-hero-avatar" id="createGroupAvatarPreview" style="width:56px;height:56px;cursor:pointer;flex-shrink:0;" title="Chọn & cân chỉnh ảnh nhóm">
+              <input type="file" id="createGroupAvatarFile" accept="image/*" hidden />
+              <span class="ios-group-avatar-placeholder" style="width:24px;height:24px;display:inline-flex;">${ICONS.camera}</span>
+              <span class="ios-group-avatar-badge" aria-hidden="true">✎</span>
+            </label>
+            <input type="text" id="createGroupNameInput" placeholder="Nhập tên nhóm..." maxlength="60" autocomplete="off" style="flex:1;min-width:0;border:none;outline:none;background:transparent;font-size:15px;font-weight:600;" />
+          </div>
+          <div class="group-picker-chips" id="createGroupChips" hidden></div>
+          <div class="ios-group-section-title" id="createGroupMemberTitle">Chọn thành viên (1/10)</div>
+          <div class="ios-group-card">
+            <div class="ios-search-row">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+              <input type="search" id="createGroupUserSearch" placeholder="Tìm theo tên hoặc @handle..." autocomplete="off" style="width:100%;border:none;outline:none;background:transparent;font-size:14px;" />
+            </div>
+            <div id="createGroupUserList" class="group-user-scroll-list"></div>
+          </div>
+          <button type="button" class="btn-primary" id="submitCreateGroupBtn" style="width:100%;padding:12px 16px;font-size:15px;">Tạo nhóm (1 thành viên)</button>
+        </div>
+      </div>
+    `;
+
+    modal.hidden = false;
+
+    const chipsEl = document.getElementById('createGroupChips');
+    const titleEl = document.getElementById('createGroupMemberTitle');
+    const listEl = document.getElementById('createGroupUserList');
+    const submitBtn = document.getElementById('submitCreateGroupBtn');
+    const searchInput = document.getElementById('createGroupUserSearch');
+    const avatarLabel = document.getElementById('createGroupAvatarPreview');
+
+    const updateAvatarPreview = (url) => {
+      if (!avatarLabel) return;
+      const oldImg = avatarLabel.querySelector('img');
+      const oldPlaceholder = avatarLabel.querySelector('.ios-group-avatar-placeholder');
+      if (url) {
+        if (oldPlaceholder) oldPlaceholder.style.display = 'none';
+        if (oldImg) {
+          oldImg.src = sanitizeSafeUrl(url);
+        } else {
+          const img = document.createElement('img');
+          img.src = sanitizeSafeUrl(url);
+          img.alt = 'Group';
+          avatarLabel.insertBefore(img, avatarLabel.querySelector('.ios-group-avatar-badge'));
+        }
+      }
+    };
+
+    const updateSelectionChrome = () => {
+      const total = 1 + selectedHandles.size;
+      if (titleEl) titleEl.textContent = `Chọn thành viên (${total}/10)`;
+      if (submitBtn && !submitBtn.disabled) {
+        submitBtn.textContent = `Tạo nhóm (${total} thành viên)`;
+      }
+      if (chipsEl) {
+        if (selectedHandles.size === 0) {
+          chipsEl.hidden = true;
+          chipsEl.innerHTML = '';
+        } else {
+          chipsEl.hidden = false;
+          chipsEl.innerHTML = Array.from(selectedHandles.values())
+            .map(
+              (u) =>
+                `<span class="group-picker-chip">${escapeHtml(u.name || `@${u.handle}`)}<button type="button" data-remove-pick="${escapeHtml(u.handle)}" aria-label="Bỏ chọn">×</button></span>`
+            )
+            .join('');
+          chipsEl.querySelectorAll('[data-remove-pick]').forEach((btn) => {
+            btn.addEventListener('click', (ev) => {
+              ev.stopPropagation();
+              selectedHandles.delete(btn.getAttribute('data-remove-pick'));
+              updateSelectionChrome();
+              renderUserList(searcher.filterAndRank(searchQuery));
+            });
+          });
+        }
+      }
+    };
+
+    const renderUserList = (users) => {
+      if (!listEl) return;
+      if (!users || users.length === 0) {
+        listEl.innerHTML = isSearchingRemote
+          ? '<div class="group-user-empty">Đang tìm kiếm...</div>'
+          : '<div class="group-user-empty">Không tìm thấy người dùng phù hợp</div>';
+        return;
+      }
+      listEl.innerHTML = users
         .map(
           (u) => `
           <div class="group-member-row" style="cursor:pointer;" data-add-pick="${escapeHtml(u.handle)}">
@@ -6471,141 +6698,111 @@
         )
         .join('');
 
-      body.innerHTML = `
-        <div class="ios-group-modal">
-          <div class="ios-modal-head">
-            <h3>Tạo nhóm chat mới</h3>
-            <button type="button" class="ios-close-btn" id="closeCreateGroupBtn" aria-label="Đóng">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-            </button>
-          </div>
-          <div class="ios-group-card ios-group-row" style="gap:12px;">
-            <label class="ios-group-hero-avatar" style="width:52px;height:52px;cursor:pointer;" title="Chọn ảnh nhóm">
-              <input type="file" id="createGroupAvatarFile" accept="image/*" hidden />
-              ${avatarUrl ? `<img src="${escapeHtml(sanitizeSafeUrl(avatarUrl))}" alt="Group" />` : `<span style="width:24px;height:24px;display:inline-flex;">${ICONS.camera}</span>`}
-            </label>
-            <input type="text" id="createGroupNameInput" placeholder="Nhập tên nhóm..." maxlength="60" autocomplete="off" style="flex:1;min-width:0;border:none;outline:none;background:transparent;font-size:15px;font-weight:600;" />
-          </div>
-          ${chipsHtml ? `<div class="group-picker-chips">${chipsHtml}</div>` : ''}
-          <div class="ios-group-section-title">Chọn thành viên (${1 + selectedHandles.size}/10)</div>
-          <div class="ios-group-card">
-            <div class="ios-search-row">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-              <input type="search" id="createGroupUserSearch" value="${escapeHtml(searchQuery)}" placeholder="Tìm theo tên hoặc @handle..." autocomplete="off" style="width:100%;border:none;outline:none;background:transparent;font-size:14px;" />
-            </div>
-            <div id="createGroupUserList">${listHtml || '<div style="padding:12px;text-align:center;font-size:13px;color:var(--text-muted);">Không tìm thấy người dùng</div>'}</div>
-          </div>
-          <button type="button" class="btn-primary" id="submitCreateGroupBtn" style="width:100%;padding:12px 16px;font-size:15px;">Tạo nhóm (${1 + selectedHandles.size} thành viên)</button>
-        </div>
-      `;
-
-      const nameInp = document.getElementById('createGroupNameInput');
-      const savedName = body.dataset.draftName || '';
-      if (nameInp && savedName) nameInp.value = savedName;
-      nameInp?.addEventListener('input', () => {
-        body.dataset.draftName = nameInp.value;
-      });
-
-      document.getElementById('closeCreateGroupBtn')?.addEventListener('click', () => {
-        delete body.dataset.draftName;
-        modal.hidden = true;
-      });
-
-      document.getElementById('createGroupAvatarFile')?.addEventListener('change', async (ev) => {
-        const f = ev.target.files && ev.target.files[0];
-        if (!f) return;
-        try {
-          const compressed = await compressImageUnder200KB(f);
-          const fd = new FormData();
-          fd.append('file', compressed);
-          fd.append('folder', 'avatar');
-          const res = await apiFetch('/api/media/upload', { method: 'POST', body: fd });
-          if (res && res.url) {
-            avatarUrl = res.url;
-            renderBody();
-          }
-        } catch (err) {
-          showToast(err.message || 'Lỗi tải ảnh nhóm');
-        }
-      });
-
-      const sInp = document.getElementById('createGroupUserSearch');
-      let tmr = null;
-      sInp?.addEventListener('input', () => {
-        searchQuery = sInp.value;
-        clearTimeout(tmr);
-        tmr = setTimeout(async () => {
-          try {
-            const res = await apiFetch(`/api/chat/users?q=${encodeURIComponent(searchQuery.trim())}`, { silent: true });
-            searchResults = Array.isArray(res.users) ? res.users : [];
-            renderBody();
-            const nextS = document.getElementById('createGroupUserSearch');
-            if (nextS) {
-              nextS.focus();
-              nextS.setSelectionRange(nextS.value.length, nextS.value.length);
-            }
-          } catch {}
-        }, 220);
-      });
-
-      body.querySelectorAll('[data-add-pick]').forEach((row) => {
+      listEl.querySelectorAll('[data-add-pick]').forEach((row) => {
         row.addEventListener('click', () => {
           if (1 + selectedHandles.size >= 10) {
             showToast('Nhóm tối đa 10 thành viên.');
             return;
           }
           const h = row.getAttribute('data-add-pick');
-          const u = searchResults.find((x) => x.handle === h);
+          const u = searcher.getUser(h);
           if (u) {
             selectedHandles.set(u.handle, u);
-            renderBody();
+            updateSelectionChrome();
+            renderUserList(searcher.filterAndRank(searchQuery));
           }
         });
-      });
-
-      body.querySelectorAll('[data-remove-pick]').forEach((btn) => {
-        btn.addEventListener('click', (ev) => {
-          ev.stopPropagation();
-          selectedHandles.delete(btn.getAttribute('data-remove-pick'));
-          renderBody();
-        });
-      });
-
-      document.getElementById('submitCreateGroupBtn')?.addEventListener('click', async (ev) => {
-        const gName = (document.getElementById('createGroupNameInput')?.value || '').trim();
-        if (!gName) {
-          showToast('Vui lòng nhập tên nhóm.');
-          return;
-        }
-        const btn = ev.currentTarget;
-        btn.disabled = true;
-        btn.textContent = 'Đang tạo nhóm...';
-        try {
-          const res = await apiFetch('/api/groups', {
-            method: 'POST',
-            body: JSON.stringify({
-              name: gName,
-              avatar_url: avatarUrl,
-              member_handles: Array.from(selectedHandles.keys()),
-            }),
-          });
-          delete body.dataset.draftName;
-          modal.hidden = true;
-          await loadChatThreads();
-          if (res && res.group && res.group.id) {
-            navigate('chat', { chatGroupId: res.group.id, chatHandle: null });
-          }
-        } catch (err) {
-          btn.disabled = false;
-          btn.textContent = `Tạo nhóm (${1 + selectedHandles.size} thành viên)`;
-          showToast(err.message || 'Không thể tạo nhóm.');
-        }
       });
     };
 
-    delete body.dataset.draftName;
-    modal.hidden = false;
-    renderBody();
+    document.getElementById('closeCreateGroupBtn')?.addEventListener('click', closeModal);
+
+    document.getElementById('createGroupAvatarFile')?.addEventListener('change', (ev) => {
+      const f = ev.target.files && ev.target.files[0];
+      ev.target.value = '';
+      if (!f) return;
+      if (!f.type.startsWith('image/')) {
+        showToast('Vui lòng chọn tệp hình ảnh.');
+        return;
+      }
+      openImageCropModal({
+        file: f,
+        title: 'Cân chỉnh ảnh đại diện nhóm',
+        aspectRatio: 1,
+        isCircle: true,
+        outputWidth: 512,
+        outputHeight: 512,
+        useOverlay: true,
+        cancelLabel: 'Hủy',
+        applyLabel: 'Dùng ảnh này',
+        onConfirm: async (croppedFile) => {
+          try {
+            showToast('Đang tải ảnh nhóm lên...');
+            const compressed = await compressImageUnder200KB(croppedFile);
+            const fd = new FormData();
+            fd.append('file', compressed);
+            fd.append('folder', 'avatar');
+            const res = await apiFetch('/api/media/upload', { method: 'POST', body: fd });
+            if (res && res.url) {
+              avatarUrl = res.url;
+              updateAvatarPreview(avatarUrl);
+              showToast('Đã chọn ảnh đại diện nhóm');
+            }
+          } catch (err) {
+            showToast(err.message || 'Lỗi tải ảnh nhóm');
+          }
+        },
+      });
+    });
+
+    searchInput?.addEventListener('input', () => {
+      searchQuery = searchInput.value;
+      searcher.search(searchQuery, {
+        onLoading: (loading) => {
+          isSearchingRemote = loading;
+          if (loading && listEl && !listEl.querySelector('.group-member-row')) {
+            listEl.innerHTML = '<div class="group-user-empty">Đang tìm kiếm...</div>';
+          }
+        },
+        onResults: (users) => {
+          renderUserList(users);
+        },
+      });
+    });
+
+    submitBtn?.addEventListener('click', async () => {
+      const gName = (document.getElementById('createGroupNameInput')?.value || '').trim();
+      if (!gName) {
+        showToast('Vui lòng nhập tên nhóm.');
+        document.getElementById('createGroupNameInput')?.focus();
+        return;
+      }
+      submitBtn.disabled = true;
+      submitBtn.textContent = 'Đang tạo nhóm...';
+      try {
+        const res = await apiFetch('/api/groups', {
+          method: 'POST',
+          body: JSON.stringify({
+            name: gName,
+            avatar_url: avatarUrl,
+            member_handles: Array.from(selectedHandles.keys()),
+          }),
+        });
+        closeModal();
+        await loadChatThreads();
+        if (res && res.group && res.group.id) {
+          navigate('chat', { chatGroupId: res.group.id, chatHandle: null });
+        }
+      } catch (err) {
+        submitBtn.disabled = false;
+        submitBtn.textContent = `Tạo nhóm (${1 + selectedHandles.size} thành viên)`;
+        showToast(err.message || 'Không thể tạo nhóm.');
+      }
+    });
+
+    updateSelectionChrome();
+    searcher.search('', { onResults: renderUserList });
+    setTimeout(() => document.getElementById('createGroupNameInput')?.focus(), 60);
   }
 
   async function openGroupAdminModal(groupId) {
@@ -6617,7 +6814,20 @@
     body.innerHTML = `<div style="padding:28px;text-align:center;">Đang tải thông tin nhóm...</div>`;
     modal.hidden = false;
 
-    const refreshAdmin = async () => {
+    let addMemberSearcher = null;
+    let memberFilterQuery = '';
+
+    const closeModal = () => {
+      if (addMemberSearcher) addMemberSearcher.destroy();
+      modal.hidden = true;
+    };
+
+    const refreshAdmin = async ({ preserveScroll = true } = {}) => {
+      const prevScrollTop = preserveScroll ? body.querySelector('.ios-group-modal-body')?.scrollTop || 0 : 0;
+      if (addMemberSearcher) {
+        addMemberSearcher.destroy();
+        addMemberSearcher = null;
+      }
       try {
         const data = await apiFetch(`/api/groups/${encodeURIComponent(groupId)}`);
         const g = data.group;
@@ -6629,9 +6839,53 @@
         const isAdminOrOwner = isOwner || g.my_role === 'admin';
         const canEditInfo = isAdminOrOwner || !g.only_admin_edit;
         const canInvite = isAdminOrOwner || !g.only_admin_invite;
+        const maxMembers = g.max_members || 10;
 
         const roleText = (r) => (r === 'owner' ? 'Trưởng nhóm' : r === 'admin' ? 'Quản trị viên' : 'Thành viên');
         const safeAv = g.avatar_url ? sanitizeSafeUrl(g.avatar_url) : '';
+
+        const renderMemberRows = (filterQ = '') => {
+          const normQ = normalizeGroupSearchText(filterQ.replace(/^@+/, ''));
+          const filtered = normQ
+            ? members.filter(
+                (m) =>
+                  String(m.handle || '').toLowerCase().includes(normQ) ||
+                  normalizeGroupSearchText(m.name || '').includes(normQ)
+              )
+            : members;
+          if (!filtered.length) {
+            return '<div class="group-user-empty">Không tìm thấy thành viên nào</div>';
+          }
+          return filtered
+            .map((m) => {
+              const isMe = state.user && m.handle.toLowerCase() === state.user.handle.toLowerCase();
+              const canKick = !isMe && isAdminOrOwner && m.role !== 'owner' && (isOwner || m.role !== 'admin');
+              return `
+              <div class="group-member-row">
+                ${renderAvatar(m, 'avatar-sm')}
+                <div class="group-member-meta">
+                  <strong>
+                    ${escapeHtml(m.name)}${renderVerifiedBadge(m)}
+                    ${m.role === 'owner' ? '<span class="group-role-badge is-owner">Trưởng nhóm</span>' : m.role === 'admin' ? '<span class="group-role-badge is-admin">QTV</span>' : ''}
+                  </strong>
+                  <span>@${escapeHtml(m.handle)}${isMe ? ' · Bạn' : ''}</span>
+                </div>
+                <div style="display:flex;gap:5px;flex-shrink:0;">
+                  ${
+                    isOwner && !isMe
+                      ? `<button type="button" class="btn-secondary btn-sm" data-grp-toggle-role="${escapeHtml(m.handle)}" data-cur-role="${escapeHtml(m.role)}">${m.role === 'admin' ? 'Hạ QTV' : 'Đặt QTV'}</button>`
+                      : ''
+                  }
+                  ${
+                    canKick
+                      ? `<button type="button" class="btn-secondary btn-sm" style="color:#ef4444;" data-grp-kick="${escapeHtml(m.handle)}">Xóa</button>`
+                      : ''
+                  }
+                </div>
+              </div>`;
+            })
+            .join('');
+        };
 
         body.innerHTML = `
           <div class="ios-group-modal">
@@ -6642,131 +6896,118 @@
               </button>
             </div>
 
-            <div class="ios-group-hero">
-              <label class="ios-group-hero-avatar" style="${canEditInfo ? 'cursor:pointer;' : ''}" title="${canEditInfo ? 'Đổi ảnh nhóm' : ''}">
-                ${canEditInfo ? '<input type="file" id="grpAdminAvatarFile" accept="image/*" hidden />' : ''}
-                ${safeAv ? `<img src="${escapeHtml(safeAv)}" alt="${escapeHtml(g.name)}" />` : escapeHtml(String(g.name || 'G').slice(0, 2).toUpperCase())}
-              </label>
-              <div style="display:flex;align-items:center;gap:6px;width:100%;justify-content:center;">
-                ${
-                  canEditInfo
-                    ? `<input type="text" id="grpAdminNameInput" value="${escapeHtml(g.name)}" maxlength="60" autocomplete="off" style="text-align:center;font-size:17px;font-weight:800;border:1px solid var(--border);border-radius:10px;padding:5px 10px;background:var(--bg-subtle);max-width:220px;" />
-                       <button type="button" class="btn-primary btn-sm" id="grpAdminSaveNameBtn">Lưu</button>`
-                    : `<strong style="font-size:18px;">${escapeHtml(g.name)}</strong>`
-                }
+            <div class="ios-group-modal-body">
+              <div class="ios-group-hero">
+                <label class="ios-group-hero-avatar" style="${canEditInfo ? 'cursor:pointer;' : ''}" title="${canEditInfo ? 'Đổi & cân chỉnh ảnh nhóm' : ''}">
+                  ${canEditInfo ? '<input type="file" id="grpAdminAvatarFile" accept="image/*" hidden />' : ''}
+                  ${safeAv ? `<img src="${escapeHtml(safeAv)}" alt="${escapeHtml(g.name)}" />` : escapeHtml(String(g.name || 'G').slice(0, 2).toUpperCase())}
+                  ${canEditInfo ? '<span class="ios-group-avatar-badge" aria-hidden="true">✎</span>' : ''}
+                </label>
+                <div style="display:flex;align-items:center;gap:6px;width:100%;justify-content:center;">
+                  ${
+                    canEditInfo
+                      ? `<input type="text" id="grpAdminNameInput" value="${escapeHtml(g.name)}" maxlength="60" autocomplete="off" style="text-align:center;font-size:17px;font-weight:800;border:1px solid var(--border);border-radius:10px;padding:5px 10px;background:var(--bg-subtle);max-width:220px;" />
+                         <button type="button" class="btn-primary btn-sm" id="grpAdminSaveNameBtn" disabled>Lưu</button>`
+                      : `<strong style="font-size:18px;">${escapeHtml(g.name)}</strong>`
+                  }
+                </div>
+                <span style="font-size:12.5px;color:var(--text-muted);">${members.length}/${maxMembers} thành viên · Bạn là <strong>${roleText(g.my_role)}</strong></span>
               </div>
-              <span style="font-size:12.5px;color:var(--text-muted);">${members.length}/${g.max_members || 10} thành viên · Bạn là <strong>${roleText(g.my_role)}</strong></span>
-            </div>
 
-            <div class="ios-group-section-title">Thông báo &amp; Tùy chọn</div>
-            <div class="ios-group-card" style="padding:10px;">
+              <div class="ios-group-section-title">Thông báo &amp; Tùy chọn</div>
+              <div class="ios-group-card" style="padding:10px;">
+                ${
+                  g.invite_code
+                    ? `<div class="ios-group-row" style="padding:4px 4px 10px;margin-bottom:8px;">
+                         <div style="min-width:0;flex:1;">
+                           <div style="font-size:12px;font-weight:700;color:var(--text-muted);">Link mời cố định</div>
+                           <div style="font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text);">${escapeHtml(`${window.location.origin}/#join-group/${g.invite_code}`)}</div>
+                         </div>
+                         <button type="button" class="btn-secondary btn-sm" id="grpCopyInviteBtn" style="flex-shrink:0;">Copy link</button>
+                       </div>`
+                    : ''
+                }
+                <div class="ios-seg-ctrl" id="grpNotifySeg">
+                  <button type="button" class="ios-seg-btn ${g.notify_mode === 'all' ? 'is-active' : ''}" data-notify-mode="all">Tất cả</button>
+                  <button type="button" class="ios-seg-btn ${g.notify_mode === 'mentions' ? 'is-active' : ''}" data-notify-mode="mentions">Chỉ @nhắc</button>
+                  <button type="button" class="ios-seg-btn ${g.notify_mode === 'mute' ? 'is-active' : ''}" data-notify-mode="mute">Tắt thông báo</button>
+                </div>
+                <div class="ios-group-row" style="margin-top:8px;padding:8px 4px 2px;border-bottom:none;">
+                  <span style="font-size:13.5px;font-weight:600;">Ghim nhóm lên đầu</span>
+                  <label class="ios-toggle-switch">
+                    <input type="checkbox" id="grpPinToggle" ${g.is_pinned ? 'checked' : ''} />
+                    <span class="ios-toggle-slider"></span>
+                  </label>
+                </div>
+              </div>
+
               ${
-                g.invite_code
-                  ? `<div class="ios-group-row" style="padding:4px 4px 10px;margin-bottom:8px;">
-                       <div style="min-width:0;flex:1;">
-                         <div style="font-size:12px;font-weight:700;color:var(--text-muted);">Link mời cố định</div>
-                         <div style="font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text);">${escapeHtml(`${window.location.origin}/#join-group/${g.invite_code}`)}</div>
+                isAdminOrOwner
+                  ? `<div class="ios-group-section-title">Quyền hạn quản trị nhóm</div>
+                     <div class="ios-group-card">
+                       <div class="ios-group-row">
+                         <span style="font-size:13.5px;font-weight:600;">Chỉ QTV sửa tên &amp; ảnh nhóm</span>
+                         <label class="ios-toggle-switch">
+                           <input type="checkbox" data-grp-perm="only_admin_edit" ${g.only_admin_edit ? 'checked' : ''} />
+                           <span class="ios-toggle-slider"></span>
+                         </label>
                        </div>
-                       <button type="button" class="btn-secondary btn-sm" id="grpCopyInviteBtn" style="flex-shrink:0;">Copy link</button>
+                       <div class="ios-group-row">
+                         <span style="font-size:13.5px;font-weight:600;">Chỉ QTV thêm thành viên</span>
+                         <label class="ios-toggle-switch">
+                           <input type="checkbox" data-grp-perm="only_admin_invite" ${g.only_admin_invite ? 'checked' : ''} />
+                           <span class="ios-toggle-slider"></span>
+                         </label>
+                       </div>
+                       <div class="ios-group-row">
+                         <span style="font-size:13.5px;font-weight:600;">Chỉ QTV được nhắn tin</span>
+                         <label class="ios-toggle-switch">
+                           <input type="checkbox" data-grp-perm="only_admin_send" ${g.only_admin_send ? 'checked' : ''} />
+                           <span class="ios-toggle-slider"></span>
+                         </label>
+                       </div>
                      </div>`
                   : ''
               }
-              <div class="ios-seg-ctrl" id="grpNotifySeg">
-                <button type="button" class="ios-seg-btn ${g.notify_mode === 'all' ? 'is-active' : ''}" data-notify-mode="all">Tất cả</button>
-                <button type="button" class="ios-seg-btn ${g.notify_mode === 'mentions' ? 'is-active' : ''}" data-notify-mode="mentions">Chỉ @nhắc</button>
-                <button type="button" class="ios-seg-btn ${g.notify_mode === 'mute' ? 'is-active' : ''}" data-notify-mode="mute">Tắt thông báo</button>
+
+              <div class="ios-group-section-title">Thành viên (${members.length}/${maxMembers})</div>
+              ${
+                canInvite && members.length < maxMembers
+                  ? `<div class="ios-group-card" style="padding:10px 12px;">
+                       <div style="display:flex;gap:8px;">
+                         <input type="text" id="grpAddMemberHandleInp" placeholder="Tìm tên hoặc nhập @handle để thêm..." autocomplete="off" style="flex:1;min-width:0;border:1px solid var(--border);border-radius:10px;padding:7px 10px;font-size:13.5px;background:var(--bg);" />
+                         <button type="button" class="btn-primary btn-sm" id="grpAddMemberBtn">Thêm</button>
+                       </div>
+                       <div id="grpAddMemberSuggestions" class="grp-add-suggestions" hidden></div>
+                     </div>`
+                  : ''
+              }
+              <div class="ios-group-card">
+                ${
+                  members.length > 5
+                    ? `<div class="ios-search-row">
+                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+                         <input type="search" id="grpMemberFilterInp" value="${escapeHtml(memberFilterQuery)}" placeholder="Lọc thành viên trong nhóm..." autocomplete="off" style="width:100%;border:none;outline:none;background:transparent;font-size:13.5px;" />
+                       </div>`
+                    : ''
+                }
+                <div id="grpMembersListWrap" class="group-user-scroll-list">${renderMemberRows(memberFilterQuery)}</div>
               </div>
-              <div class="ios-group-row" style="margin-top:8px;padding:8px 4px 2px;border-bottom:none;">
-                <span style="font-size:13.5px;font-weight:600;">Ghim nhóm lên đầu</span>
-                <label class="ios-toggle-switch">
-                  <input type="checkbox" id="grpPinToggle" ${g.is_pinned ? 'checked' : ''} />
-                  <span class="ios-toggle-slider"></span>
-                </label>
+
+              <div style="display:flex;flex-direction:column;gap:8px;margin-top:4px;">
+                <button type="button" class="btn-secondary" id="grpLeaveBtn" style="width:100%;color:#ef4444;">Rời khỏi nhóm</button>
+                ${isOwner ? `<button type="button" class="sticker-delete-confirm-btn" id="grpDisbandBtn" style="width:100%;">Giải tán nhóm vĩnh viễn</button>` : ''}
               </div>
-            </div>
-
-            ${
-              isAdminOrOwner
-                ? `<div class="ios-group-section-title">Quyền hạn quản trị nhóm</div>
-                   <div class="ios-group-card">
-                     <div class="ios-group-row">
-                       <span style="font-size:13.5px;font-weight:600;">Chỉ QTV sửa tên &amp; ảnh nhóm</span>
-                       <label class="ios-toggle-switch">
-                         <input type="checkbox" data-grp-perm="only_admin_edit" ${g.only_admin_edit ? 'checked' : ''} />
-                         <span class="ios-toggle-slider"></span>
-                       </label>
-                     </div>
-                     <div class="ios-group-row">
-                       <span style="font-size:13.5px;font-weight:600;">Chỉ QTV thêm thành viên</span>
-                       <label class="ios-toggle-switch">
-                         <input type="checkbox" data-grp-perm="only_admin_invite" ${g.only_admin_invite ? 'checked' : ''} />
-                         <span class="ios-toggle-slider"></span>
-                       </label>
-                     </div>
-                     <div class="ios-group-row">
-                       <span style="font-size:13.5px;font-weight:600;">Chỉ QTV được nhắn tin</span>
-                       <label class="ios-toggle-switch">
-                         <input type="checkbox" data-grp-perm="only_admin_send" ${g.only_admin_send ? 'checked' : ''} />
-                         <span class="ios-toggle-slider"></span>
-                       </label>
-                     </div>
-                   </div>`
-                : ''
-            }
-
-            <div class="ios-group-section-title">Thành viên (${members.length}/${g.max_members || 10})</div>
-            ${
-              canInvite && members.length < (g.max_members || 10)
-                ? `<div class="ios-group-card" style="padding:10px 12px;">
-                     <div style="display:flex;gap:8px;">
-                       <input type="text" id="grpAddMemberHandleInp" placeholder="Nhập @handle để thêm vào nhóm..." autocomplete="off" style="flex:1;min-width:0;border:1px solid var(--border);border-radius:10px;padding:7px 10px;font-size:13.5px;background:#fff;" />
-                       <button type="button" class="btn-primary btn-sm" id="grpAddMemberBtn">Thêm</button>
-                     </div>
-                   </div>`
-                : ''
-            }
-            <div class="ios-group-card">
-              ${members
-                .map((m) => {
-                  const isMe = state.user && m.handle.toLowerCase() === state.user.handle.toLowerCase();
-                  const canKick = !isMe && isAdminOrOwner && m.role !== 'owner' && (isOwner || m.role !== 'admin');
-                  return `
-                  <div class="group-member-row">
-                    ${renderAvatar(m, 'avatar-sm')}
-                    <div class="group-member-meta">
-                      <strong>
-                        ${escapeHtml(m.name)}${renderVerifiedBadge(m)}
-                        ${m.role === 'owner' ? '<span class="group-role-badge is-owner">Trưởng nhóm</span>' : m.role === 'admin' ? '<span class="group-role-badge is-admin">QTV</span>' : ''}
-                      </strong>
-                      <span>@${escapeHtml(m.handle)}${isMe ? ' · Bạn' : ''}</span>
-                    </div>
-                    <div style="display:flex;gap:5px;flex-shrink:0;">
-                      ${
-                        isOwner && !isMe
-                          ? `<button type="button" class="btn-secondary btn-sm" data-grp-toggle-role="${escapeHtml(m.handle)}" data-cur-role="${escapeHtml(m.role)}">${m.role === 'admin' ? 'Hạ QTV' : 'Đặt QTV'}</button>`
-                          : ''
-                      }
-                      ${
-                        canKick
-                          ? `<button type="button" class="btn-secondary btn-sm" style="color:#ef4444;" data-grp-kick="${escapeHtml(m.handle)}">Xóa</button>`
-                          : ''
-                      }
-                    </div>
-                  </div>`;
-                })
-                .join('')}
-            </div>
-
-            <div style="display:flex;flex-direction:column;gap:8px;margin-top:4px;">
-              <button type="button" class="btn-secondary" id="grpLeaveBtn" style="width:100%;color:#ef4444;">Rời khỏi nhóm</button>
-              ${isOwner ? `<button type="button" class="sticker-delete-confirm-btn" id="grpDisbandBtn" style="width:100%;">Giải tán nhóm vĩnh viễn</button>` : ''}
             </div>
           </div>
         `;
 
-        document.getElementById('closeGroupAdminBtn')?.addEventListener('click', () => {
-          modal.hidden = true;
-        });
+        const scrollBody = body.querySelector('.ios-group-modal-body');
+        if (scrollBody && prevScrollTop > 0) {
+          scrollBody.scrollTop = prevScrollTop;
+        }
+
+        document.getElementById('closeGroupAdminBtn')?.addEventListener('click', closeModal);
 
         document.getElementById('grpCopyInviteBtn')?.addEventListener('click', async () => {
           if (!g.invite_code) return;
@@ -6775,9 +7016,15 @@
           showToast('Đã sao chép link mời nhóm cố định!');
         });
 
-        document.getElementById('grpAdminSaveNameBtn')?.addEventListener('click', async () => {
-          const nextName = (document.getElementById('grpAdminNameInput')?.value || '').trim();
-          if (!nextName) return;
+        const nameInput = document.getElementById('grpAdminNameInput');
+        const saveNameBtn = document.getElementById('grpAdminSaveNameBtn');
+        const saveGroupName = async () => {
+          const nextName = (nameInput?.value || '').trim();
+          if (!nextName || nextName === g.name) return;
+          if (saveNameBtn) {
+            saveNameBtn.disabled = true;
+            saveNameBtn.textContent = 'Đang lưu...';
+          }
           try {
             await apiFetch(`/api/groups/${encodeURIComponent(groupId)}`, {
               method: 'PATCH',
@@ -6787,36 +7034,72 @@
             await refreshAdmin();
             if (state.chatActiveGroupId === groupId) loadGroupChat(groupId, { silent: true });
           } catch (err) {
+            if (saveNameBtn) {
+              saveNameBtn.disabled = false;
+              saveNameBtn.textContent = 'Lưu';
+            }
             showToast(err.message || 'Không thể đổi tên');
           }
+        };
+        nameInput?.addEventListener('input', () => {
+          const val = nameInput.value.trim();
+          if (saveNameBtn) saveNameBtn.disabled = !val || val === g.name;
         });
-
-        document.getElementById('grpAdminAvatarFile')?.addEventListener('change', async (ev) => {
-          const f = ev.target.files && ev.target.files[0];
-          if (!f) return;
-          try {
-            const compressed = await compressImageUnder200KB(f);
-            const fd = new FormData();
-            fd.append('file', compressed);
-            fd.append('folder', 'avatar');
-            const up = await apiFetch('/api/media/upload', { method: 'POST', body: fd });
-            if (up && up.url) {
-              await apiFetch(`/api/groups/${encodeURIComponent(groupId)}`, {
-                method: 'PATCH',
-                body: JSON.stringify({ avatar_url: up.url }),
-              });
-              showToast('Đã cập nhật ảnh nhóm');
-              await refreshAdmin();
-              if (state.chatActiveGroupId === groupId) loadGroupChat(groupId, { silent: true });
-            }
-          } catch (err) {
-            showToast(err.message || 'Không thể cập nhật ảnh nhóm');
+        nameInput?.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            saveGroupName();
           }
+        });
+        saveNameBtn?.addEventListener('click', saveGroupName);
+
+        document.getElementById('grpAdminAvatarFile')?.addEventListener('change', (ev) => {
+          const f = ev.target.files && ev.target.files[0];
+          ev.target.value = '';
+          if (!f) return;
+          if (!f.type.startsWith('image/')) {
+            showToast('Vui lòng chọn tệp hình ảnh.');
+            return;
+          }
+          openImageCropModal({
+            file: f,
+            title: 'Cân chỉnh ảnh đại diện nhóm',
+            aspectRatio: 1,
+            isCircle: true,
+            outputWidth: 512,
+            outputHeight: 512,
+            useOverlay: true,
+            cancelLabel: 'Hủy',
+            applyLabel: 'Cập nhật ảnh',
+            onConfirm: async (croppedFile) => {
+              try {
+                showToast('Đang tải ảnh nhóm lên...');
+                const compressed = await compressImageUnder200KB(croppedFile);
+                const fd = new FormData();
+                fd.append('file', compressed);
+                fd.append('folder', 'avatar');
+                const up = await apiFetch('/api/media/upload', { method: 'POST', body: fd });
+                if (up && up.url) {
+                  await apiFetch(`/api/groups/${encodeURIComponent(groupId)}`, {
+                    method: 'PATCH',
+                    body: JSON.stringify({ avatar_url: up.url }),
+                  });
+                  showToast('Đã cập nhật ảnh nhóm');
+                  await refreshAdmin();
+                  if (state.chatActiveGroupId === groupId) loadGroupChat(groupId, { silent: true });
+                }
+              } catch (err) {
+                showToast(err.message || 'Không thể cập nhật ảnh nhóm');
+              }
+            },
+          });
         });
 
         body.querySelectorAll('[data-notify-mode]').forEach((btn) => {
           btn.addEventListener('click', async () => {
             const mode = btn.getAttribute('data-notify-mode');
+            const prevActive = body.querySelector('[data-notify-mode].is-active');
+            body.querySelectorAll('[data-notify-mode]').forEach((b) => b.classList.toggle('is-active', b === btn));
             try {
               await apiFetch(`/api/groups/${encodeURIComponent(groupId)}/settings`, {
                 method: 'POST',
@@ -6825,8 +7108,8 @@
               showToast(
                 mode === 'mute' ? 'Đã tắt thông báo nhóm' : mode === 'mentions' ? 'Chỉ thông báo khi @nhắc tên' : 'Đã bật tất cả thông báo'
               );
-              refreshAdmin();
             } catch (err) {
+              body.querySelectorAll('[data-notify-mode]').forEach((b) => b.classList.toggle('is-active', b === prevActive));
               showToast(err.message || 'Lỗi cập nhật');
             }
           });
@@ -6839,7 +7122,9 @@
               body: JSON.stringify({ is_pinned: ev.target.checked }),
             });
             loadChatThreads();
-          } catch {}
+          } catch {
+            ev.target.checked = !ev.target.checked;
+          }
         });
 
         body.querySelectorAll('[data-grp-perm]').forEach((chk) => {
@@ -6859,64 +7144,138 @@
           });
         });
 
-        document.getElementById('grpAddMemberBtn')?.addEventListener('click', async () => {
-          const inp = document.getElementById('grpAddMemberHandleInp');
-          const raw = (inp?.value || '').replace(/^@+/, '').trim();
-          if (!raw) return;
+        const addMemberByHandle = async (rawHandle) => {
+          const clean = String(rawHandle || '').replace(/^@+/, '').trim();
+          if (!clean) return;
           try {
             await apiFetch(`/api/groups/${encodeURIComponent(groupId)}/members`, {
               method: 'POST',
-              body: JSON.stringify({ handles: [raw] }),
+              body: JSON.stringify({ handles: [clean] }),
             });
-            showToast(`Đã thêm @${raw}`);
+            showToast(`Đã thêm @${clean}`);
             await refreshAdmin();
             if (state.chatActiveGroupId === groupId) loadGroupChat(groupId, { silent: true });
           } catch (err) {
             showToast(err.message || 'Không thể thêm thành viên');
           }
-        });
+        };
 
-        body.querySelectorAll('[data-grp-toggle-role]').forEach((btn) => {
-          btn.addEventListener('click', async () => {
-            const h = btn.getAttribute('data-grp-toggle-role');
-            const cur = btn.getAttribute('data-cur-role');
-            const nextRole = cur === 'admin' ? 'member' : 'admin';
-            try {
-              await apiFetch(`/api/groups/${encodeURIComponent(groupId)}/members/${encodeURIComponent(h)}`, {
-                method: 'PATCH',
-                body: JSON.stringify({ role: nextRole }),
-              });
-              showToast(`Đã cập nhật quyền cho @${h}`);
-              await refreshAdmin();
-            } catch (err) {
-              showToast(err.message || 'Lỗi phân quyền');
+        const addInp = document.getElementById('grpAddMemberHandleInp');
+        const addSugEl = document.getElementById('grpAddMemberSuggestions');
+        if (addInp && addSugEl) {
+          const existingMemberSet = new Set(members.map((m) => String(m.handle || '').toLowerCase()));
+          addMemberSearcher = createGroupUserSearcher({
+            getExcludedHandles: () => existingMemberSet,
+            limit: 12,
+          });
+          addInp.addEventListener('input', () => {
+            const val = addInp.value.trim();
+            if (!val) {
+              addSugEl.hidden = true;
+              addSugEl.innerHTML = '';
+              return;
+            }
+            addMemberSearcher.search(val, {
+              onResults: (users) => {
+                if (!addInp.value.trim()) {
+                  addSugEl.hidden = true;
+                  return;
+                }
+                if (!users.length) {
+                  addSugEl.hidden = true;
+                  addSugEl.innerHTML = '';
+                  return;
+                }
+                addSugEl.hidden = false;
+                addSugEl.innerHTML = users
+                  .map(
+                    (u) => `
+                    <div class="group-member-row" style="cursor:pointer;padding:8px 6px;" data-grp-pick-add="${escapeHtml(u.handle)}">
+                      ${renderAvatar(u, 'avatar-sm')}
+                      <div class="group-member-meta">
+                        <strong>${escapeHtml(u.name || u.handle)}${renderVerifiedBadge(u)}</strong>
+                        <span>@${escapeHtml(u.handle)}</span>
+                      </div>
+                      <button type="button" class="ios-add-circle-btn" aria-label="Thêm">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+                      </button>
+                    </div>`
+                  )
+                  .join('');
+                addSugEl.querySelectorAll('[data-grp-pick-add]').forEach((row) => {
+                  row.addEventListener('click', () => {
+                    addMemberByHandle(row.getAttribute('data-grp-pick-add'));
+                  });
+                });
+              },
+            });
+          });
+          addInp.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              addMemberByHandle(addInp.value);
             }
           });
+        }
+
+        document.getElementById('grpAddMemberBtn')?.addEventListener('click', () => {
+          addMemberByHandle(document.getElementById('grpAddMemberHandleInp')?.value);
         });
 
-        body.querySelectorAll('[data-grp-kick]').forEach((btn) => {
-          btn.addEventListener('click', async () => {
-            const h = btn.getAttribute('data-grp-kick');
-            try {
-              await apiFetch(`/api/groups/${encodeURIComponent(groupId)}/members/${encodeURIComponent(h)}`, {
-                method: 'DELETE',
-              });
-              showToast(`Đã mời @${h} rời nhóm`);
-              await refreshAdmin();
-              if (state.chatActiveGroupId === groupId) loadGroupChat(groupId, { silent: true });
-            } catch (err) {
-              showToast(err.message || 'Không thể xóa thành viên');
-            }
+        const bindMemberActions = () => {
+          body.querySelectorAll('[data-grp-toggle-role]').forEach((btn) => {
+            btn.addEventListener('click', async () => {
+              const h = btn.getAttribute('data-grp-toggle-role');
+              const cur = btn.getAttribute('data-cur-role');
+              const nextRole = cur === 'admin' ? 'member' : 'admin';
+              try {
+                await apiFetch(`/api/groups/${encodeURIComponent(groupId)}/members/${encodeURIComponent(h)}`, {
+                  method: 'PATCH',
+                  body: JSON.stringify({ role: nextRole }),
+                });
+                showToast(`Đã cập nhật quyền cho @${h}`);
+                await refreshAdmin();
+              } catch (err) {
+                showToast(err.message || 'Lỗi phân quyền');
+              }
+            });
           });
+
+          body.querySelectorAll('[data-grp-kick]').forEach((btn) => {
+            btn.addEventListener('click', async () => {
+              const h = btn.getAttribute('data-grp-kick');
+              try {
+                await apiFetch(`/api/groups/${encodeURIComponent(groupId)}/members/${encodeURIComponent(h)}`, {
+                  method: 'DELETE',
+                });
+                showToast(`Đã mời @${h} rời nhóm`);
+                await refreshAdmin();
+                if (state.chatActiveGroupId === groupId) loadGroupChat(groupId, { silent: true });
+              } catch (err) {
+                showToast(err.message || 'Không thể xóa thành viên');
+              }
+            });
+          });
+        };
+        bindMemberActions();
+
+        document.getElementById('grpMemberFilterInp')?.addEventListener('input', (ev) => {
+          memberFilterQuery = ev.target.value;
+          const wrap = document.getElementById('grpMembersListWrap');
+          if (wrap) {
+            wrap.innerHTML = renderMemberRows(memberFilterQuery);
+            bindMemberActions();
+          }
         });
 
         document.getElementById('grpLeaveBtn')?.addEventListener('click', async () => {
           if (!state.user) return;
+          if (!window.confirm('Bạn có chắc muốn rời khỏi nhóm này?')) return;
           try {
             await apiFetch(`/api/groups/${encodeURIComponent(groupId)}/members/${encodeURIComponent(state.user.handle)}`, {
               method: 'DELETE',
             });
-            modal.hidden = true;
+            closeModal();
             showToast('Bạn đã rời khỏi nhóm');
             navigate('chat', { chatGroupId: null, chatHandle: null });
           } catch (err) {
@@ -6925,9 +7284,10 @@
         });
 
         document.getElementById('grpDisbandBtn')?.addEventListener('click', async () => {
+          if (!window.confirm('Giải tán nhóm sẽ xóa vĩnh viễn nhóm và toàn bộ tin nhắn. Bạn chắc chắn chứ?')) return;
           try {
             await apiFetch(`/api/groups/${encodeURIComponent(groupId)}`, { method: 'DELETE' });
-            modal.hidden = true;
+            closeModal();
             showToast('Đã giải tán nhóm');
             navigate('chat', { chatGroupId: null, chatHandle: null });
           } catch (err) {
@@ -6939,7 +7299,7 @@
       }
     };
 
-    refreshAdmin();
+    refreshAdmin({ preserveScroll: false });
   }
 
   function renderProfileView() {
@@ -10754,11 +11114,33 @@
     outputWidth = 512,
     outputHeight = 512,
     allowAspectSwitch = false,
+    useOverlay = false,
+    cancelLabel = '',
+    applyLabel = '',
     onConfirm,
     onCancel = null,
   }) {
-    const modal = document.getElementById('genericModal');
-    const content = document.getElementById('genericModalContent');
+    const genericModal = document.getElementById('genericModal');
+    const shouldOverlay = Boolean(useOverlay || (genericModal && !genericModal.hidden));
+    let modal = genericModal;
+    let content = document.getElementById('genericModalContent');
+
+    if (shouldOverlay) {
+      let overlay = document.getElementById('cropOverlayModal');
+      if (!overlay) {
+        overlay = document.createElement('div');
+        overlay.id = 'cropOverlayModal';
+        overlay.className = 'modal-backdrop';
+        overlay.setAttribute('aria-modal', 'true');
+        overlay.setAttribute('role', 'dialog');
+        overlay.hidden = true;
+        overlay.innerHTML = '<div class="generic-sheet" id="cropOverlayContent"></div>';
+        document.body.appendChild(overlay);
+      }
+      modal = overlay;
+      content = overlay.querySelector('#cropOverlayContent');
+    }
+
     const objectUrl = URL.createObjectURL(file);
 
     const maxVpW = Math.min(340, window.innerWidth - 64);
@@ -10778,8 +11160,16 @@
     let currentRatio = aspectRatio;
     let { w: vpWidth, h: vpHeight } = computeViewportDims(currentRatio);
 
+    const cancelText = cancelLabel || (allowAspectSwitch && onCancel ? 'Use Original' : 'Hủy');
+    const applyText = applyLabel || 'Áp dụng';
+
     content.innerHTML = `
-      <h3>${escapeHtml(title || 'Crop Image')}</h3>
+      <div class="ios-modal-head" style="margin-bottom:8px;">
+        <h3 style="margin:0;">${escapeHtml(title || 'Cân chỉnh ảnh')}</h3>
+        <button type="button" class="ios-close-btn" data-crop-close aria-label="Đóng">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
       ${
         allowAspectSwitch
           ? `<div class="crop-ratio-bar" id="cropRatioBar">
@@ -10795,20 +11185,24 @@
         <img id="cropPreviewImg" src="${objectUrl}" alt="Crop preview" />
         <div class="crop-guide ${isCircle ? 'is-circle' : ''}"></div>
       </div>
+      <div style="text-align:center;font-size:12px;color:var(--text-muted);margin:-6px 0 10px;">Kéo ảnh để căn chỉnh · Cuộn hoặc kéo thanh để thu phóng</div>
       <div class="crop-controls">
-        <span style="font-size:12.5px; color:var(--text-muted);">Zoom</span>
-        <input type="range" id="cropZoomRange" min="1" max="3" step="0.05" value="1" />
+        <span style="font-size:12.5px; color:var(--text-muted);">Thu phóng</span>
+        <input type="range" id="cropZoomRange" min="1" max="3" step="0.02" value="1" />
       </div>
       <div style="display:flex; justify-content:flex-end; gap:10px;">
-        <button type="button" class="btn-secondary btn-sm" id="cropCancelBtn">${allowAspectSwitch && onCancel ? 'Use Original' : 'Cancel'}</button>
-        <button type="button" class="btn-primary btn-sm" id="cropApplyBtn">Apply</button>
+        <button type="button" class="btn-secondary btn-sm" id="cropCancelBtn">${escapeHtml(cancelText)}</button>
+        <button type="button" class="btn-primary btn-sm" id="cropApplyBtn">${escapeHtml(applyText)}</button>
       </div>
     `;
 
     modal.hidden = false;
-    const vp = document.getElementById('cropViewport');
-    const img = document.getElementById('cropPreviewImg');
-    const zoomInput = document.getElementById('cropZoomRange');
+    const vp = content.querySelector('#cropViewport');
+    const img = content.querySelector('#cropPreviewImg');
+    const zoomInput = content.querySelector('#cropZoomRange');
+    const cancelBtn = content.querySelector('#cropCancelBtn');
+    const applyBtn = content.querySelector('#cropApplyBtn');
+    const closeIconBtn = content.querySelector('[data-crop-close]');
 
     let baseScale = 1;
     let zoom = 1;
@@ -10865,7 +11259,7 @@
     }
 
     if (allowAspectSwitch) {
-      const ratioBar = document.getElementById('cropRatioBar');
+      const ratioBar = content.querySelector('#cropRatioBar');
       ratioBar?.querySelectorAll('.crop-ratio-btn').forEach((btn) => {
         btn.addEventListener('click', () => {
           ratioBar.querySelectorAll('.crop-ratio-btn').forEach((b) => b.classList.remove('is-active'));
@@ -10890,6 +11284,18 @@
     vp.addEventListener('pointerup', () => (dragging = false));
     vp.addEventListener('pointercancel', () => (dragging = false));
 
+    vp.addEventListener(
+      'wheel',
+      (e) => {
+        e.preventDefault();
+        const delta = e.deltaY < 0 ? 0.1 : -0.1;
+        zoom = Math.max(1, Math.min(3, Number((zoom + delta).toFixed(2))));
+        zoomInput.value = String(zoom);
+        applyTransform();
+      },
+      { passive: false }
+    );
+
     zoomInput.addEventListener('input', () => {
       zoom = Number(zoomInput.value);
       applyTransform();
@@ -10900,47 +11306,57 @@
       URL.revokeObjectURL(objectUrl);
     };
 
-    document.getElementById('cropCancelBtn').onclick = async () => {
+    const handleCancel = async () => {
       cleanup();
       if (onCancel) await onCancel();
     };
-    document.getElementById('cropApplyBtn').onclick = async () => {
-      let outW = outputWidth;
-      let outH = outputHeight;
-      if (allowAspectSwitch) {
-        const maxOut = 1440;
-        if (currentRatio >= 1) {
-          outW = maxOut;
-          outH = Math.max(1, Math.round(maxOut / currentRatio));
-        } else {
-          outH = maxOut;
-          outW = Math.max(1, Math.round(maxOut * currentRatio));
+    cancelBtn.onclick = handleCancel;
+    closeIconBtn.onclick = handleCancel;
+    applyBtn.onclick = async () => {
+      applyBtn.disabled = true;
+      applyBtn.textContent = 'Đang xử lý...';
+      try {
+        let outW = outputWidth;
+        let outH = outputHeight;
+        if (allowAspectSwitch) {
+          const maxOut = 1440;
+          if (currentRatio >= 1) {
+            outW = maxOut;
+            outH = Math.max(1, Math.round(maxOut / currentRatio));
+          } else {
+            outH = maxOut;
+            outW = Math.max(1, Math.round(maxOut * currentRatio));
+          }
         }
+        const canvas = document.createElement('canvas');
+        canvas.width = outW;
+        canvas.height = outH;
+        const ctx = canvas.getContext('2d');
+
+        const scale = baseScale * zoom;
+        const drawW = img.naturalWidth * scale * (outW / vpWidth);
+        const drawH = img.naturalHeight * scale * (outH / vpHeight);
+        const drawX = outW / 2 + panX * (outW / vpWidth) - drawW / 2;
+        const drawY = outH / 2 + panY * (outH / vpHeight) - drawH / 2;
+
+        ctx.drawImage(img, drawX, drawY, drawW, drawH);
+
+        const blob = await new Promise((res) => {
+          canvas.toBlob((b) => {
+            if (b) res(b);
+            else canvas.toBlob(res, 'image/jpeg', 0.88);
+          }, 'image/webp', 0.88);
+        });
+
+        const croppedFile = new File([blob], 'cropped.webp', { type: blob.type || 'image/webp' });
+        const previewUrl = canvas.toDataURL(blob.type || 'image/webp', 0.88);
+        cleanup();
+        if (onConfirm) await onConfirm(croppedFile, previewUrl);
+      } catch (err) {
+        applyBtn.disabled = false;
+        applyBtn.textContent = applyText;
+        showToast(err?.message || 'Không thể cắt ảnh.');
       }
-      const canvas = document.createElement('canvas');
-      canvas.width = outW;
-      canvas.height = outH;
-      const ctx = canvas.getContext('2d');
-
-      const scale = baseScale * zoom;
-      const drawW = img.naturalWidth * scale * (outW / vpWidth);
-      const drawH = img.naturalHeight * scale * (outH / vpHeight);
-      const drawX = outW / 2 + panX * (outW / vpWidth) - drawW / 2;
-      const drawY = outH / 2 + panY * (outH / vpHeight) - drawH / 2;
-
-      ctx.drawImage(img, drawX, drawY, drawW, drawH);
-
-      const blob = await new Promise((res) => {
-        canvas.toBlob((b) => {
-          if (b) res(b);
-          else canvas.toBlob(res, 'image/jpeg', 0.88);
-        }, 'image/webp', 0.88);
-      });
-
-      const croppedFile = new File([blob], 'cropped.webp', { type: blob.type || 'image/webp' });
-      const previewUrl = canvas.toDataURL(blob.type || 'image/webp', 0.88);
-      cleanup();
-      if (onConfirm) await onConfirm(croppedFile, previewUrl);
     };
   }
 

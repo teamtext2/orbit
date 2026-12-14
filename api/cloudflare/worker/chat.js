@@ -338,8 +338,11 @@ async function handleGetChatThreads(env, currentUser, corsHeaders, ctx) {
 
 async function handleGetChatUsers(env, currentUser, q, corsHeaders) {
   let rows = [];
-  if (q) {
-    const likeQ = `%${q}%`;
+  const cleanQ = String(q || '').replace(/^@+/, '').trim();
+  if (cleanQ) {
+    const escaped = cleanQ.replace(/[\\%_]/g, '\\$&');
+    const likeQ = `%${escaped}%`;
+    const prefixQ = `${escaped}%`;
     const res = await env.DB.prepare(
       `SELECT u.handle, u.is_verified, u.badge_country, u.badge_org_name, u.badge_org_icon,
               COALESCE(NULLIF(op.display_name, ''), u.name) AS name,
@@ -350,10 +353,34 @@ async function handleGetChatUsers(env, currentUser, q, corsHeaders) {
        LEFT JOIN orbit_user_profiles op ON op.user_id = u.id
        WHERE u.id != ?
          AND u.id NOT IN (SELECT blocked_id FROM blocks WHERE blocker_id = ?)
-         AND (u.handle LIKE ? OR u.name LIKE ? OR op.display_name LIKE ?)
-       ORDER BY (is_following AND follows_me) DESC, is_following DESC, u.followers_count DESC, u.created_at DESC
-       LIMIT 8`
-    ).bind(currentUser.id, currentUser.id, currentUser.id, currentUser.id, likeQ, likeQ, likeQ).all();
+         AND (
+           LOWER(u.handle) LIKE LOWER(?) ESCAPE '\\'
+           OR LOWER(u.name) LIKE LOWER(?) ESCAPE '\\'
+           OR LOWER(COALESCE(op.display_name, '')) LIKE LOWER(?) ESCAPE '\\'
+         )
+       ORDER BY
+         (LOWER(u.handle) = LOWER(?)) DESC,
+         (LOWER(u.handle) LIKE LOWER(?) ESCAPE '\\') DESC,
+         (LOWER(COALESCE(NULLIF(op.display_name, ''), u.name)) LIKE LOWER(?) ESCAPE '\\') DESC,
+         (is_following AND follows_me) DESC,
+         is_following DESC,
+         u.followers_count DESC,
+         u.created_at DESC
+       LIMIT 20`
+    )
+      .bind(
+        currentUser.id,
+        currentUser.id,
+        currentUser.id,
+        currentUser.id,
+        likeQ,
+        likeQ,
+        likeQ,
+        cleanQ,
+        prefixQ,
+        prefixQ
+      )
+      .all();
     rows = res.results || [];
   } else {
     const [msgRes, followingRes, followersRes, blockedRes] = await Promise.all([
