@@ -6444,8 +6444,36 @@
 
     const selectedHandles = new Map();
     let searchQuery = '';
-    let searchResults = state.chatPickerUsers || [];
+    const baseUsers = Array.isArray(state.chatPickerUsers) ? state.chatPickerUsers : [];
+    let searchResults = baseUsers;
+    const searchCache = new Map();
+    let searchSeq = 0;
     let avatarUrl = '';
+
+    const getFilteredUsers = () => {
+      const qLower = searchQuery.trim().toLowerCase().replace(/^@+/, '');
+      const pool = qLower && searchCache.has(qLower) ? searchCache.get(qLower) : searchResults;
+      const filtered = pool.filter((u) => {
+        if (u.handle === state.user?.handle || selectedHandles.has(u.handle)) return false;
+        if (!qLower) return true;
+        return (
+          String(u.handle || '').toLowerCase().includes(qLower) ||
+          String(u.name || '').toLowerCase().includes(qLower)
+        );
+      });
+      if (qLower) {
+        filtered.sort((a, b) => {
+          const ah = String(a.handle || '').toLowerCase();
+          const bh = String(b.handle || '').toLowerCase();
+          const an = String(a.name || '').toLowerCase();
+          const bn = String(b.name || '').toLowerCase();
+          const aExact = ah === qLower || an === qLower ? 0 : ah.startsWith(qLower) || an.startsWith(qLower) ? 1 : 2;
+          const bExact = bh === qLower || bn === qLower ? 0 : bh.startsWith(qLower) || bn.startsWith(qLower) ? 1 : 2;
+          return aExact - bExact;
+        });
+      }
+      return filtered.slice(0, 30);
+    };
 
     const renderBody = () => {
       const chipsHtml = Array.from(selectedHandles.values())
@@ -6453,9 +6481,7 @@
           (u) => `<span class="group-picker-chip">${escapeHtml(u.name || `@${u.handle}`)}<button type="button" data-remove-pick="${escapeHtml(u.handle)}">×</button></span>`
         )
         .join('');
-      const listHtml = searchResults
-        .filter((u) => u.handle !== state.user?.handle && !selectedHandles.has(u.handle))
-        .slice(0, 12)
+      const listHtml = getFilteredUsers()
         .map(
           (u) => `
           <div class="group-member-row" style="cursor:pointer;" data-add-pick="${escapeHtml(u.handle)}">
@@ -6511,33 +6537,69 @@
         modal.hidden = true;
       });
 
-      document.getElementById('createGroupAvatarFile')?.addEventListener('change', async (ev) => {
+      document.getElementById('createGroupAvatarFile')?.addEventListener('change', (ev) => {
         const f = ev.target.files && ev.target.files[0];
+        ev.target.value = '';
         if (!f) return;
-        try {
-          const compressed = await compressImageUnder200KB(f);
-          const fd = new FormData();
-          fd.append('file', compressed);
-          fd.append('folder', 'avatar');
-          const res = await apiFetch('/api/media/upload', { method: 'POST', body: fd });
-          if (res && res.url) {
-            avatarUrl = res.url;
+        openImageCropModal({
+          file: f,
+          title: 'Căn chỉnh ảnh đại diện nhóm',
+          aspectRatio: 1,
+          isCircle: true,
+          outputWidth: 512,
+          outputHeight: 512,
+          onConfirm: async (croppedFile) => {
+            try {
+              const compressed = await compressImageUnder200KB(croppedFile);
+              const fd = new FormData();
+              fd.append('file', compressed);
+              fd.append('folder', 'avatar');
+              const res = await apiFetch('/api/media/upload', { method: 'POST', body: fd });
+              if (res && res.url) avatarUrl = res.url;
+            } catch (err) {
+              showToast(err.message || 'Lỗi tải ảnh nhóm');
+            } finally {
+              modal.hidden = false;
+              renderBody();
+            }
+          },
+          onCancel: () => {
+            modal.hidden = false;
             renderBody();
-          }
-        } catch (err) {
-          showToast(err.message || 'Lỗi tải ảnh nhóm');
-        }
+          },
+        });
       });
 
       const sInp = document.getElementById('createGroupUserSearch');
       let tmr = null;
       sInp?.addEventListener('input', () => {
         searchQuery = sInp.value;
+        const qLower = searchQuery.trim().toLowerCase().replace(/^@+/, '');
         clearTimeout(tmr);
+        if (!qLower) {
+          searchResults = baseUsers;
+          renderBody();
+          const nextS = document.getElementById('createGroupUserSearch');
+          if (nextS) nextS.focus();
+          return;
+        }
+        if (searchCache.has(qLower) || qLower.length < 2) {
+          renderBody();
+          const nextS = document.getElementById('createGroupUserSearch');
+          if (nextS) {
+            nextS.focus();
+            nextS.setSelectionRange(nextS.value.length, nextS.value.length);
+          }
+          return;
+        }
+        const seq = ++searchSeq;
         tmr = setTimeout(async () => {
           try {
-            const res = await apiFetch(`/api/chat/users?q=${encodeURIComponent(searchQuery.trim())}`, { silent: true });
-            searchResults = Array.isArray(res.users) ? res.users : [];
+            const res = await apiFetch(`/api/chat/users?q=${encodeURIComponent(qLower)}`, { silent: true });
+            if (seq !== searchSeq) return;
+            const list = Array.isArray(res.users) ? res.users : [];
+            searchCache.set(qLower, list);
+            searchResults = list;
             renderBody();
             const nextS = document.getElementById('createGroupUserSearch');
             if (nextS) {
@@ -6545,7 +6607,7 @@
               nextS.setSelectionRange(nextS.value.length, nextS.value.length);
             }
           } catch {}
-        }, 220);
+        }, 350);
       });
 
       body.querySelectorAll('[data-add-pick]').forEach((row) => {
@@ -6791,27 +6853,44 @@
           }
         });
 
-        document.getElementById('grpAdminAvatarFile')?.addEventListener('change', async (ev) => {
+        document.getElementById('grpAdminAvatarFile')?.addEventListener('change', (ev) => {
           const f = ev.target.files && ev.target.files[0];
+          ev.target.value = '';
           if (!f) return;
-          try {
-            const compressed = await compressImageUnder200KB(f);
-            const fd = new FormData();
-            fd.append('file', compressed);
-            fd.append('folder', 'avatar');
-            const up = await apiFetch('/api/media/upload', { method: 'POST', body: fd });
-            if (up && up.url) {
-              await apiFetch(`/api/groups/${encodeURIComponent(groupId)}`, {
-                method: 'PATCH',
-                body: JSON.stringify({ avatar_url: up.url }),
-              });
-              showToast('Đã cập nhật ảnh nhóm');
-              await refreshAdmin();
-              if (state.chatActiveGroupId === groupId) loadGroupChat(groupId, { silent: true });
-            }
-          } catch (err) {
-            showToast(err.message || 'Không thể cập nhật ảnh nhóm');
-          }
+          openImageCropModal({
+            file: f,
+            title: 'Căn chỉnh ảnh đại diện nhóm',
+            aspectRatio: 1,
+            isCircle: true,
+            outputWidth: 512,
+            outputHeight: 512,
+            onConfirm: async (croppedFile) => {
+              try {
+                const compressed = await compressImageUnder200KB(croppedFile);
+                const fd = new FormData();
+                fd.append('file', compressed);
+                fd.append('folder', 'avatar');
+                const up = await apiFetch('/api/media/upload', { method: 'POST', body: fd });
+                if (up && up.url) {
+                  await apiFetch(`/api/groups/${encodeURIComponent(groupId)}`, {
+                    method: 'PATCH',
+                    body: JSON.stringify({ avatar_url: up.url }),
+                  });
+                  showToast('Đã cập nhật ảnh nhóm');
+                  if (state.chatActiveGroupId === groupId) loadGroupChat(groupId, { silent: true });
+                }
+              } catch (err) {
+                showToast(err.message || 'Không thể cập nhật ảnh nhóm');
+              } finally {
+                modal.hidden = false;
+                refreshAdmin();
+              }
+            },
+            onCancel: () => {
+              modal.hidden = false;
+              refreshAdmin();
+            },
+          });
         });
 
         body.querySelectorAll('[data-notify-mode]').forEach((btn) => {
@@ -12183,508 +12262,4 @@
         }
       });
       videoUrlInput.addEventListener('paste', () => {
-        setTimeout(() => addVideoLinkFromInput(), 0);
-      });
-    }
-
-    // Auto-extract video link or Open Graph preview when pasting into Compose Modal
-    const attachLinkPreviewFromUrl = async (rawUrl) => {
-      if (state.modalMediaItems.length > 0 || !state.token) return;
-      const cleanUrl = String(rawUrl || '').trim().replace(/[.,!?;:)\]]+$/, '');
-      if (!/^https?:\/\/[^\s<>"']+$/i.test(cleanUrl)) return;
-      try {
-        const res = await apiFetch('/api/og/preview', {
-          method: 'POST',
-          body: JSON.stringify({ url: cleanUrl }),
-        });
-        if (!res || !res.preview || state.modalMediaItems.length > 0) return;
-        const meta = parseLinkPreviewMeta(res.preview);
-        if (!meta) return;
-        state.modalMediaItems = [
-          {
-            type: 'link_preview',
-            originalUrl: meta.url,
-            previewUrl: JSON.stringify(meta),
-            meta,
-          },
-        ];
-        updateComposeModalMedia();
-        updateComposeCounter();
-      } catch {
-        // Silent fallback: normal clickable link still renders in post text
-      }
-    };
-
-    const composeTextareaEl = document.getElementById('composeTextarea');
-    if (composeTextareaEl) {
-      composeTextareaEl.addEventListener('paste', (e) => {
-        if (state.modalMediaItems.length > 0) return;
-        const pasted = e.clipboardData ? e.clipboardData.getData('text/plain') : '';
-        if (!pasted) return;
-        if (parseSupportedVideoUrl(pasted)) {
-          setTimeout(() => {
-            attachVideoFromRawInput(pasted, { silentError: true });
-          }, 0);
-          return;
-        }
-        const urlMatch = pasted.match(/https?:\/\/[^\s<>"']+/i);
-        if (urlMatch && urlMatch[0]) {
-          setTimeout(() => {
-            attachLinkPreviewFromUrl(urlMatch[0]);
-          }, 0);
-        }
-      });
-    }
-
-    const composeSheetEl = document.querySelector('#composeModal .compose-sheet');
-    if (composeSheetEl) {
-      composeSheetEl.addEventListener('dragover', (e) => {
-        e.preventDefault();
-      });
-      composeSheetEl.addEventListener('drop', (e) => {
-        e.preventDefault();
-        const droppedText =
-          (e.dataTransfer && (e.dataTransfer.getData('text/uri-list') || e.dataTransfer.getData('text/plain'))) || '';
-        if (droppedText && parseSupportedVideoUrl(droppedText)) {
-          attachVideoFromRawInput(droppedText, { silentError: false });
-          return;
-        }
-        const droppedFiles = e.dataTransfer && e.dataTransfer.files ? Array.from(e.dataTransfer.files) : [];
-        const imageFiles = droppedFiles.filter((f) => f.type && f.type.startsWith('image/'));
-        if (imageFiles.length) {
-          handleMediaSelect({ target: { files: imageFiles, value: '' } }, 'modal', 'image');
-        }
-      });
-    }
-    document.getElementById('composeSubmitBtn').addEventListener('click', async () => {
-      const content = document.getElementById('composeTextarea').value.trim();
-      const visibility = document.getElementById('composeVisibility').value;
-      const isNsfw = Boolean(document.getElementById('composeNsfwToggle')?.checked);
-      const quotePost = state.quotingPost;
-      const mediaItems = [...state.modalMediaItems];
-      closeComposeModal(true);
-      await publishPost({
-        content,
-        mediaItems,
-        visibility,
-        isNsfw,
-        quotePost,
-      });
-      state.modalMediaItems = [];
-      renderActiveView();
-    });
-
-    // Desktop search
-    const rightSearch = document.getElementById('rightSearchInput');
-    if (rightSearch) {
-      rightSearch.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter') {
-          state.searchQuery = rightSearch.value;
-          navigate('explore');
-        }
-      });
-    }
-
-    // Close modals on backdrop click
-    document.getElementById('composeModal').addEventListener('click', (e) => {
-      if (e.target.id === 'composeModal') closeComposeModal();
-    });
-    document.getElementById('genericModal').addEventListener('click', (e) => {
-      if (e.target.id === 'genericModal') e.target.hidden = true;
-    });
-
-    document.addEventListener('visibilitychange', () => {
-      if (!document.hidden) {
-        if (state.view === 'post' && state.activePostId) {
-          dismissPostPushNotifications(state.activePostId);
-        } else if (state.view === 'chat' && state.chatActiveHandle) {
-          dismissChatPushNotifications(state.chatActiveHandle);
-        } else if (state.view === 'notifications') {
-          dismissPushNotifications({ excludeChat: true });
-        }
-        if (!state.workerOnline && !syncInFlight) {
-          state.feedLoading = true;
-          renderActiveView();
-          syncWithWorker();
-        } else {
-          pollRealtimeOnce();
-        }
-      }
-    });
-
-    // Prevent pinch-to-zoom on iOS Safari outside the photo lightbox
-    ['gesturestart', 'gesturechange', 'gestureend'].forEach((evt) => {
-      document.addEventListener(evt, (e) => {
-        if (e.target && e.target.closest('#orbitLightbox')) return;
-        e.preventDefault();
-      }, { passive: false });
-    });
-    window.addEventListener('online', () => {
-      if (!state.workerOnline && !syncInFlight) {
-        state.feedLoading = true;
-        renderActiveView();
-        syncWithWorker();
-      }
-    });
-    const isTextEditableElement = (el) => {
-      if (!el || el.nodeType !== 1) return false;
-      if (el.isContentEditable) return true;
-      if (el.tagName === 'TEXTAREA') return !el.readOnly && !el.disabled;
-      if (el.tagName === 'INPUT') {
-        const t = (el.type || 'text').toLowerCase();
-        return !['checkbox', 'radio', 'file', 'range', 'button', 'submit', 'reset', 'hidden', 'color', 'image'].includes(t) && !el.readOnly && !el.disabled;
-      }
-      return false;
-    };
-
-    const scrollCommentComposerIntoView = (el) => {
-      if (!el || window.innerWidth > 760) return;
-      if (el.id !== 'commentInput' && el.id !== 'inlineReplyInput') return;
-      const container = el.closest('.inline-reply-composer-box, .comment-composer') || el;
-      container.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    };
-
-    let keyboardBlurTimer = null;
-    document.addEventListener('focusin', (e) => {
-      if (window.innerWidth > 760) return;
-      if (isTextEditableElement(e.target)) {
-        clearTimeout(keyboardBlurTimer);
-        document.body.classList.add('is-mobile-keyboard-open');
-        setTimeout(() => scrollCommentComposerIntoView(e.target), 220);
-      }
-    });
-
-    document.addEventListener('focusout', () => {
-      clearTimeout(keyboardBlurTimer);
-      keyboardBlurTimer = setTimeout(() => {
-        if (!isTextEditableElement(document.activeElement)) {
-          document.body.classList.remove('is-mobile-keyboard-open');
-        }
-      }, 90);
-    });
-
-    if (window.visualViewport) {
-      window.visualViewport.addEventListener('resize', () => {
-        if (window.innerWidth <= 760) {
-          const active = document.activeElement;
-          const kbLikelyOpen = window.visualViewport.height < window.screen.height * 0.78;
-          if (isTextEditableElement(active) || kbLikelyOpen) {
-            document.body.classList.add('is-mobile-keyboard-open');
-            if (active && (active.id === 'commentInput' || active.id === 'inlineReplyInput')) {
-              setTimeout(() => scrollCommentComposerIntoView(active), 80);
-            }
-          } else {
-            document.body.classList.remove('is-mobile-keyboard-open');
-          }
-        } else {
-          document.body.classList.remove('is-mobile-keyboard-open');
-        }
-        if (state.view === 'chat' && state.chatActiveHandle) {
-          syncChatViewport();
-          scrollChatToBottom();
-        }
-      });
-      window.visualViewport.addEventListener('scroll', () => {
-        if (state.view === 'chat' && state.chatActiveHandle) {
-          syncChatViewport();
-        }
-      });
-    }
-    window.addEventListener('resize', () => {
-      if (state.view === 'chat' && state.chatActiveHandle) {
-        syncChatViewport();
-      }
-    });
-    if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.addEventListener('message', (event) => {
-        if (event.data && event.data.type === 'REALTIME_SYNC') {
-          if (!document.hidden) {
-            if (state.view === 'post' && state.activePostId) {
-              dismissPostPushNotifications(state.activePostId);
-            } else if (state.view === 'chat' && state.chatActiveHandle) {
-              dismissChatPushNotifications(state.chatActiveHandle);
-            } else if (state.view === 'notifications') {
-              dismissPushNotifications({ excludeChat: true });
-            }
-          }
-          pollRealtimeOnce();
-        }
-      });
-    }
-
-    window.addEventListener('popstate', () => {
-      if (state.navDepth > 0) state.navDepth -= 1;
-      parseHashRoute(true);
-    });
-    window.addEventListener('hashchange', () => parseHashRoute(true));
-
-    // Smooth auto-load at bottom for Feed (only when hasMore & not blocked)
-    let scrollTicking = false;
-    window.addEventListener(
-      'scroll',
-      () => {
-        if (scrollTicking) return;
-        scrollTicking = true;
-        requestAnimationFrame(() => {
-          scrollTicking = false;
-          if (state.view !== 'feed') return;
-          if (!state.workerOnline || !state.feedHasMore || state.feedLoading || state.feedLoadingMore || state.feedAutoLoadBlocked) return;
-          if (!state.posts.length) return;
-          if (window.innerHeight + window.scrollY >= document.body.offsetHeight - 360) {
-            loadMoreFeed();
-          }
-        });
-      },
-      { passive: true }
-    );
-
-    // Pull-to-refresh at top of Feed (mobile touch)
-    let ptrStartY = 0;
-    let ptrStartX = 0;
-    let ptrPullDy = 0;
-    let ptrActive = false;
-    let ptrRefreshing = false;
-
-    const getScrollTop = () => window.scrollY || document.documentElement.scrollTop || document.body.scrollTop || 0;
-
-    const setPtrVisual = (heightPx, text, isSpinning = false) => {
-      const ind = document.getElementById('ptrIndicator');
-      if (!ind) return;
-      ind.style.height = heightPx > 0 ? `${heightPx}px` : '0px';
-      ind.style.opacity = heightPx > 0 ? '1' : '0';
-      if (!text) {
-        ind.innerHTML = '';
-        return;
-      }
-      ind.innerHTML = isSpinning
-        ? `<span class="mini-spinner" aria-hidden="true"></span><span>${text}</span>`
-        : `<span>${text}</span>`;
-    };
-
-    document.addEventListener(
-      'touchstart',
-      (e) => {
-        if (ptrRefreshing || state.view !== 'feed' || e.touches.length !== 1) return;
-        if (e.target && e.target.closest('.modal-backdrop, input, textarea, select')) return;
-        if (getScrollTop() > 4) return;
-        ptrStartY = e.touches[0].clientY;
-        ptrStartX = e.touches[0].clientX;
-        ptrPullDy = 0;
-        ptrActive = true;
-      },
-      { passive: true }
-    );
-
-    document.addEventListener(
-      'touchmove',
-      (e) => {
-        if (!ptrActive || ptrRefreshing || e.touches.length !== 1) return;
-        if (getScrollTop() > 4) {
-          ptrActive = false;
-          setPtrVisual(0, '');
-          return;
-        }
-        const dy = e.touches[0].clientY - ptrStartY;
-        const dx = Math.abs(e.touches[0].clientX - ptrStartX);
-        if (dy <= 0 || dx > dy) {
-          if (dy < -8) ptrActive = false;
-          setPtrVisual(0, '');
-          return;
-        }
-        ptrPullDy = dy;
-        if (dy > 10) {
-          const h = Math.min(54, Math.round(dy * 0.52));
-          setPtrVisual(h, dy >= 56 ? 'Release to refresh' : 'Pull down to refresh');
-        }
-      },
-      { passive: true }
-    );
-
-    const finishPtr = async () => {
-      if (!ptrActive) return;
-      ptrActive = false;
-      if (ptrPullDy >= 56 && !ptrRefreshing && state.view === 'feed') {
-        ptrRefreshing = true;
-        setPtrVisual(44, 'Refreshing...', true);
-        await refreshCurrentFeed();
-        ptrRefreshing = false;
-      }
-      ptrPullDy = 0;
-      setPtrVisual(0, '');
-    };
-
-    document.addEventListener('touchend', finishPtr, { passive: true });
-    document.addEventListener('touchcancel', finishPtr, { passive: true });
-  }
-
-  // --- @username Mention Autocomplete ---
-  function setupMentionAutocomplete() {
-    const TARGET_IDS = new Set(['inlinePostText', 'profilePostText', 'composeTextarea', 'commentInput', 'inlineReplyInput']);
-    let box = null;
-    let activeInput = null;
-    let activeQuery = '';
-    let activeStart = -1;
-    let items = [];
-    let selectedIndex = 0;
-    let fetchTimer = null;
-
-    const closeBox = () => {
-      if (box) box.hidden = true;
-      items = [];
-      activeInput = null;
-    };
-
-    const getLocalUsers = (q) => {
-      const map = new Map();
-      state.posts.forEach((p) => {
-        if (p && p.user && p.user.handle) {
-          map.set(p.user.handle.toLowerCase(), p.user);
-        }
-      });
-      const lq = q.toLowerCase();
-      return Array.from(map.values())
-        .filter((u) => !lq || u.handle.toLowerCase().includes(lq) || (u.name && u.name.toLowerCase().includes(lq)))
-        .slice(0, 6);
-    };
-
-    const insertMention = (handle) => {
-      if (!activeInput || activeStart < 0) return;
-      const val = activeInput.value;
-      const cursor = activeInput.selectionStart || val.length;
-      const before = val.slice(0, activeStart);
-      const after = val.slice(cursor);
-      const inserted = `@${handle} `;
-      activeInput.value = before + inserted + after;
-      const newPos = before.length + inserted.length;
-      activeInput.setSelectionRange(newPos, newPos);
-      activeInput.focus();
-      activeInput.dispatchEvent(new Event('input', { bubbles: true }));
-      closeBox();
-    };
-
-    const renderBox = () => {
-      if (!activeInput || !items.length) {
-        if (box) box.hidden = true;
-        return;
-      }
-      if (!box) {
-        box = document.createElement('div');
-        box.className = 'mention-suggest-box';
-        document.body.appendChild(box);
-      }
-
-      const rect = activeInput.getBoundingClientRect();
-      const spaceBelow = window.innerHeight - rect.bottom;
-      box.style.left = `${Math.max(12, Math.min(rect.left, window.innerWidth - 280))}px`;
-      if (spaceBelow < 200 && rect.top > 200) {
-        box.style.top = 'auto';
-        box.style.bottom = `${window.innerHeight - rect.top + 6}px`;
-      } else {
-        box.style.bottom = 'auto';
-        box.style.top = `${rect.bottom + 6}px`;
-      }
-
-      box.innerHTML = items
-        .map(
-          (u, idx) => `
-          <button type="button" class="mention-suggest-item ${idx === selectedIndex ? 'is-active' : ''}" data-mention-idx="${idx}">
-            ${renderAvatar(u, 'avatar-sm')}
-            <span class="mention-suggest-meta">
-              <span class="mention-suggest-name">${escapeHtml(u.name || u.handle)}${renderVerifiedBadge(u)}</span>
-              <span class="mention-suggest-handle">@${escapeHtml(u.handle)}</span>
-            </span>
-          </button>`
-        )
-        .join('');
-      box.hidden = false;
-
-      box.querySelectorAll('[data-mention-idx]').forEach((btn) => {
-        btn.onmousedown = (e) => {
-          e.preventDefault();
-          const u = items[Number(btn.getAttribute('data-mention-idx'))];
-          if (u) insertMention(u.handle);
-        };
-      });
-    };
-
-    document.addEventListener('input', (e) => {
-      const target = e.target;
-      if (!target || !TARGET_IDS.has(target.id)) return;
-      const cursor = target.selectionStart || 0;
-      const textBefore = target.value.slice(0, cursor);
-      const m = textBefore.match(/(?:^|\s)@([a-zA-Z0-9_.-]{0,30})$/);
-      if (!m) {
-        closeBox();
-        return;
-      }
-      activeInput = target;
-      activeQuery = m[1];
-      activeStart = cursor - activeQuery.length - 1;
-      selectedIndex = 0;
-
-      items = getLocalUsers(activeQuery);
-      renderBox();
-
-      if (state.workerOnline) {
-        clearTimeout(fetchTimer);
-        fetchTimer = setTimeout(async () => {
-          const qSnap = activeQuery;
-          try {
-            const data = await apiFetch(`/api/users/search?q=${encodeURIComponent(qSnap)}`);
-            if (activeInput && activeQuery === qSnap && Array.isArray(data.users)) {
-              items = data.users;
-              selectedIndex = 0;
-              renderBox();
-            }
-          } catch {
-            // Keep local suggestions
-          }
-        }, 150);
-      }
-    });
-
-    document.addEventListener('keydown', (e) => {
-      if (!box || box.hidden || !items.length) return;
-      if (e.key === 'ArrowDown') {
-        e.preventDefault();
-        selectedIndex = (selectedIndex + 1) % items.length;
-        renderBox();
-      } else if (e.key === 'ArrowUp') {
-        e.preventDefault();
-        selectedIndex = (selectedIndex - 1 + items.length) % items.length;
-        renderBox();
-      } else if (e.key === 'Enter' || e.key === 'Tab') {
-        e.preventDefault();
-        e.stopPropagation();
-        const u = items[selectedIndex];
-        if (u) insertMention(u.handle);
-      } else if (e.key === 'Escape') {
-        closeBox();
-      }
-    }, true);
-
-    document.addEventListener('click', (e) => {
-      if (box && !box.hidden && !e.target.closest('.mention-suggest-box') && e.target !== activeInput) {
-        closeBox();
-      }
-    });
-  }
-
-  // --- Bootstrap ---
-  function init() {
-    if ('scrollRestoration' in history) {
-      history.scrollRestoration = 'manual';
-    }
-    loadSharedSpac2Session();
-    bindEvents();
-    setupMentionAutocomplete();
-    parseHashRoute(true);
-    renderSidebars();
-    syncWithWorker();
-    if (state.token) {
-      verifyActiveSessionOrLogout(true);
-    }
-  }
-
-  init();
-})();
+... [truncated for diff preview]
