@@ -5102,14 +5102,7 @@ video {
   gap: 14px;
   max-height: 80vh;
   overflow-y: auto;
-  -webkit-overflow-scrolling: touch;
-  overscroll-behavior: contain;
-  scrollbar-width: thin;
-  padding-right: 4px;
-}
-
-.ios-group-modal > * {
-  flex-shrink: 0;
+  padding-right: 2px;
 }
 
 .ios-modal-head {
@@ -5189,13 +5182,6 @@ video {
 .ios-add-circle-btn svg {
   width: 17px;
   height: 17px;
-}
-
-#createGroupUserList {
-  max-height: 240px;
-  overflow-y: auto;
-  -webkit-overflow-scrolling: touch;
-  overscroll-behavior: contain;
 }
 
 .ios-group-hero {
@@ -6315,14 +6301,7 @@ video {
   gap: 14px;
   max-height: 80vh;
   overflow-y: auto;
-  -webkit-overflow-scrolling: touch;
-  overscroll-behavior: contain;
-  scrollbar-width: thin;
-  padding-right: 4px;
-}
-
-.ios-group-modal > * {
-  flex-shrink: 0;
+  padding-right: 2px;
 }
 
 .ios-modal-head {
@@ -6402,13 +6381,6 @@ video {
 .ios-add-circle-btn svg {
   width: 17px;
   height: 17px;
-}
-
-#createGroupUserList {
-  max-height: 240px;
-  overflow-y: auto;
-  -webkit-overflow-scrolling: touch;
-  overscroll-behavior: contain;
 }
 
 .ios-group-hero {
@@ -7153,14 +7125,7 @@ video {
   gap: 14px;
   max-height: 80vh;
   overflow-y: auto;
-  -webkit-overflow-scrolling: touch;
-  overscroll-behavior: contain;
-  scrollbar-width: thin;
-  padding-right: 4px;
-}
-
-.ios-group-modal > * {
-  flex-shrink: 0;
+  padding-right: 2px;
 }
 
 .ios-modal-head {
@@ -7240,13 +7205,6 @@ video {
 .ios-add-circle-btn svg {
   width: 17px;
   height: 17px;
-}
-
-#createGroupUserList {
-  max-height: 240px;
-  overflow-y: auto;
-  -webkit-overflow-scrolling: touch;
-  overscroll-behavior: contain;
 }
 
 .ios-group-hero {
