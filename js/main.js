@@ -785,6 +785,88 @@
     return true;
   }
 
+  function updateGroupThreadInPlace(groupId, msg, { incrementUnread = false } = {}) {
+    if (!groupId || !Array.isArray(state.chatThreads)) return false;
+    const idx = state.chatThreads.findIndex((t) => t.is_group && t.group && t.group.id === groupId);
+    if (idx === -1) return false;
+    const thread = state.chatThreads[idx];
+    const nextThread = {
+      ...thread,
+      last_message: msg
+        ? {
+            id: msg.id,
+            content: msg.content || '',
+            msg_type: msg.msg_type || 'text',
+            sender_name: msg.sender_name || msg.sender_handle || '',
+            sender_handle: msg.sender_handle || '',
+            shared_post_id: msg.shared_post_id || '',
+            media_count: Array.isArray(msg.media_urls) ? msg.media_urls.length : 0,
+            created_at: msg.created_at || Date.now(),
+          }
+        : thread.last_message,
+      unread_count: incrementUnread ? Number(thread.unread_count || 0) + 1 : 0,
+    };
+    const rest = state.chatThreads.filter((_, i) => i !== idx);
+    state.chatThreads = [nextThread, ...rest];
+    state.chatThreads.sort((a, b) => {
+      const aPin = a.is_pinned ? 1 : 0;
+      const bPin = b.is_pinned ? 1 : 0;
+      if (aPin !== bPin) return bPin - aPin;
+      return Number(b.last_message?.created_at || 0) - Number(a.last_message?.created_at || 0);
+    });
+    return true;
+  }
+
+  function applyIncomingGroupMessages(groupId, messages) {
+    if (!groupId || !Array.isArray(messages) || !messages.length) return false;
+    if (state.view !== 'chat' || state.chatActiveGroupId !== groupId) return false;
+    const existingIds = new Set(state.chatMessages.map((m) => m.id));
+    const fresh = messages.filter((m) => m && m.id && !existingIds.has(m.id));
+    if (!fresh.length) return false;
+    state.chatMessages = [...state.chatMessages, ...fresh];
+    updateGroupThreadInPlace(groupId, fresh[fresh.length - 1], { incrementUnread: false });
+    renderChatView();
+    scrollChatToBottom(false, true);
+    if (!document.hidden) {
+      apiFetch(`/api/groups/${encodeURIComponent(groupId)}/messages?limit=1`, { silent: true }).catch(() => null);
+    }
+    return true;
+  }
+
+  function applyIncomingGroupReceipts(groupId, receipts) {
+    if (!groupId || !Array.isArray(receipts) || !receipts.length) return false;
+    if (state.view !== 'chat' || state.chatActiveGroupId !== groupId) return false;
+    const rMap = new Map(receipts.map((r) => [r.id, r]));
+    let changed = false;
+    state.chatMessages = state.chatMessages.map((m) => {
+      const r = rMap.get(m.id);
+      if (!r) return m;
+      if (
+        Boolean(m.is_pinned) !== Boolean(r.is_pinned) ||
+        Boolean(m.is_deleted) !== Boolean(r.is_deleted) ||
+        Number(m.likes_count || 0) !== Number(r.likes_count || 0) ||
+        Boolean(m.liked_by_me) !== Boolean(r.liked_by_me) ||
+        String(m.my_reaction || '') !== String(r.my_reaction || '') ||
+        JSON.stringify(m.reactions || []) !== JSON.stringify(r.reactions || [])
+      ) {
+        changed = true;
+        return {
+          ...m,
+          is_pinned: Boolean(r.is_pinned),
+          is_deleted: Boolean(r.is_deleted),
+          ...(r.is_deleted ? { content: '', media_urls: [], shared_post_id: '', is_pinned: false } : {}),
+          likes_count: Number(r.likes_count || 0),
+          liked_by_me: Boolean(r.liked_by_me),
+          my_reaction: r.my_reaction || '',
+          reactions: Array.isArray(r.reactions) ? r.reactions : [],
+        };
+      }
+      return m;
+    });
+    if (changed) renderChatView();
+    return changed;
+  }
+
   function runCatchUpSync() {
     if (!isWsPilotUser() || !state.workerOnline) return Promise.resolve();
     if (catchUpInFlight) return catchUpInFlight;
@@ -794,8 +876,11 @@
           const chatParam = state.view === 'chat' && state.chatActiveHandle
             ? `&chat_partner=${encodeURIComponent(state.chatActiveHandle)}`
             : '';
+          const groupParam = state.view === 'chat' && state.chatActiveGroupId
+            ? `&chat_group_id=${encodeURIComponent(state.chatActiveGroupId)}`
+            : '';
           const data = await apiFetch(
-            `/api/realtime?scope=personal&since=${state.lastChatSyncTs}${chatParam}`,
+            `/api/realtime?scope=personal&since=${state.lastChatSyncTs}${chatParam}${groupParam}`,
             { silent: true }
           );
           if (!data) break;
@@ -817,6 +902,17 @@
               state.lastChatSyncTs = lastMsgTs;
               continue;
             }
+          }
+          if (state.view === 'chat' && state.chatActiveGroupId) {
+            if (Array.isArray(data.group_receipts) && data.group_receipts.length) {
+              applyIncomingGroupReceipts(state.chatActiveGroupId, data.group_receipts);
+            }
+            if (Array.isArray(data.new_group_messages) && data.new_group_messages.length) {
+              applyIncomingGroupMessages(state.chatActiveGroupId, data.new_group_messages);
+            }
+          }
+          if (data.group_sync_needed && state.view === 'chat' && !state.chatActiveHandle && !state.chatActiveGroupId) {
+            loadChatThreads();
           }
           if (Array.isArray(data.new_notifications) && data.new_notifications.length) {
             if (applyIncomingNotifications(data.new_notifications)) {
@@ -963,6 +1059,7 @@
         if (inThisGroup) {
           if (!state.chatMessages.some((m) => m.id === payload.message.id)) {
             state.chatMessages = [...state.chatMessages, payload.message];
+            updateGroupThreadInPlace(gid, payload.message, { incrementUnread: false });
             renderChatView();
             scrollChatToBottom(false, true);
           }
@@ -995,20 +1092,68 @@
               });
             }
           }
-          loadChatThreads();
+          const updatedInPlace = updateGroupThreadInPlace(gid, gm, { incrementUnread: true });
+          if (updatedInPlace) {
+            if (state.view === 'chat' && !state.chatActiveHandle && !state.chatActiveGroupId) {
+              renderChatView();
+            }
+          } else {
+            loadChatThreads();
+          }
+        }
+      } else if (payload.type === 'group_reaction' && payload.message_id) {
+        if (state.view === 'chat' && state.chatActiveGroupId === payload.group_id) {
+          let changed = false;
+          state.chatMessages = state.chatMessages.map((m) => {
+            if (m.id !== payload.message_id) return m;
+            changed = true;
+            return {
+              ...m,
+              reactions: Array.isArray(payload.reactions) ? payload.reactions : [],
+              likes_count: Number(payload.likes_count || 0),
+              liked_by_me: Boolean(m.my_reaction),
+            };
+          });
+          if (changed) renderChatView();
+        }
+      } else if (payload.type === 'group_pin' && payload.message_id) {
+        if (state.view === 'chat' && state.chatActiveGroupId === payload.group_id) {
+          let changed = false;
+          state.chatMessages = state.chatMessages.map((m) => {
+            if (m.id !== payload.message_id) return m;
+            changed = true;
+            return { ...m, is_pinned: Boolean(payload.is_pinned) };
+          });
+          if (changed) renderChatView();
+        }
+      } else if (payload.type === 'group_message_deleted' && payload.message_id) {
+        if (state.view === 'chat' && state.chatActiveGroupId === payload.group_id) {
+          let changed = false;
+          state.chatMessages = state.chatMessages.map((m) => {
+            if (m.id !== payload.message_id) return m;
+            changed = true;
+            return { ...m, is_deleted: true, content: '', media_urls: [], shared_post_id: '', is_pinned: false };
+          });
+          if (changed) renderChatView();
         }
       } else if (payload.type === 'group_update') {
-        if (state.view === 'chat' && state.chatActiveGroupId === payload.group_id) {
+        if (payload.action === 'added') {
+          showToast('Bạn vừa được thêm vào một nhóm chat mới');
+          loadChatThreads();
+        } else if (state.view === 'chat' && state.chatActiveGroupId === payload.group_id) {
           loadGroupChat(payload.group_id, { silent: true });
         } else {
           loadChatThreads();
         }
       } else if (payload.type === 'group_deleted') {
+        if (Array.isArray(state.chatThreads)) {
+          state.chatThreads = state.chatThreads.filter((t) => !(t.is_group && t.group?.id === payload.group_id));
+        }
         if (state.view === 'chat' && state.chatActiveGroupId === payload.group_id) {
           showToast('Bạn đã rời nhóm hoặc nhóm đã bị giải tán.');
           navigate('chat', { chatGroupId: null, chatHandle: null });
-        } else {
-          loadChatThreads();
+        } else if (state.view === 'chat' && !state.chatActiveHandle && !state.chatActiveGroupId) {
+          renderChatView();
         }
       } else if (payload.type === 'notification' && payload.notification) {
         if (applyIncomingNotifications([payload.notification])) {
@@ -1093,8 +1238,11 @@
       const chatParam = state.view === 'chat' && state.chatActiveHandle
         ? `&chat_partner=${encodeURIComponent(state.chatActiveHandle)}`
         : '';
+      const groupParam = state.view === 'chat' && state.chatActiveGroupId
+        ? `&chat_group_id=${encodeURIComponent(state.chatActiveGroupId)}`
+        : '';
       const data = await apiFetch(
-        `/api/realtime?since=${state.lastRealtimeTs}&tab=${encodeURIComponent(state.feedTab)}${postParam}${chatParam}`,
+        `/api/realtime?since=${state.lastRealtimeTs}&tab=${encodeURIComponent(state.feedTab)}${postParam}${chatParam}${groupParam}`,
         { silent: true }
       );
       if (data.server_ts) {
@@ -1213,7 +1361,7 @@
         if (latestIncomingOther) {
           notifyIncomingChatMessage(latestIncomingOther);
         }
-        if (state.view === 'chat' && !state.chatActiveHandle) {
+        if (state.view === 'chat' && !state.chatActiveHandle && !state.chatActiveGroupId) {
           loadChatThreads();
         } else if (appendedToActive) {
           renderChatView();
@@ -1222,6 +1370,18 @@
             apiFetch(`/api/chat/messages/${encodeURIComponent(state.chatActiveHandle)}?limit=1`, { silent: true }).catch(() => null);
           }
         }
+      }
+
+      if (state.view === 'chat' && state.chatActiveGroupId) {
+        if (Array.isArray(data.group_receipts) && data.group_receipts.length) {
+          applyIncomingGroupReceipts(state.chatActiveGroupId, data.group_receipts);
+        }
+        if (Array.isArray(data.new_group_messages) && data.new_group_messages.length) {
+          applyIncomingGroupMessages(state.chatActiveGroupId, data.new_group_messages);
+        }
+      }
+      if (data.group_sync_needed && state.view === 'chat' && !state.chatActiveHandle && !state.chatActiveGroupId) {
+        loadChatThreads();
       }
 
       if (shouldRenderNotifs) {
@@ -6203,7 +6363,7 @@
                       ${renderGroupAvatarHtml(grp)}
                       <div class="chat-thread-meta">
                         <div class="chat-thread-top">
-                          <span class="chat-thread-name">${escapeHtml(grp.name)}<span class="chat-group-count-pill">👥 ${Number(grp.member_count || 1)}</span>${t.is_pinned ? ' <span title="Đã ghim" style="font-size:12px;">📌</span>' : ''}</span>
+                          <span class="chat-thread-name">${escapeHtml(grp.name)}<span class="chat-group-count-pill"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>${Number(grp.member_count || 1)}</span>${t.is_pinned ? ' <span title="Đã ghim" style="font-size:12px;">📌</span>' : ''}</span>
                           <span class="chat-thread-time">${lm.created_at ? formatRelativeTime(lm.created_at) : ''}</span>
                         </div>
                         <div class="chat-thread-bottom">

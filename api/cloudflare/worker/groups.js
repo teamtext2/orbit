@@ -154,7 +154,7 @@ async function insertSystemMessage(env, groupId, actor, text, now) {
   };
 }
 
-function formatGroupMessageRow(r, viewerId) {
+export function formatGroupMessageRow(r, viewerId) {
   const isDeleted = Number(r.deleted_at || 0) > 0;
   const rx = parseChatReactions(r.liked_by_ids, viewerId);
   const mediaUrls = isDeleted ? [] : parseMediaUrls(r.media_urls);
@@ -950,7 +950,19 @@ export async function handleGroupRoutes(request, url, env, currentUser, corsHead
       const allMembers = await getGroupMemberIds(env, groupId);
       for (const mem of allMembers) {
         if (mem.user_id !== currentUser.id) {
-          emitToUserSocket(env, mem.user_id, { type: 'group_update', group_id: groupId }, ctx);
+          emitToUserSocket(
+            env,
+            mem.user_id,
+            {
+              type: 'group_reaction',
+              group_id: groupId,
+              message_id: msgId,
+              reactions: nextRx.reactions,
+              likes_count: nextRx.total,
+              actor_id: currentUser.id,
+            },
+            ctx
+          );
         }
       }
       return json({ reactions: nextRx.reactions, my_reaction: nextRx.my_reaction, likes_count: nextRx.total }, 200, corsHeaders);
@@ -960,6 +972,17 @@ export async function handleGroupRoutes(request, url, env, currentUser, corsHead
       if (!isAdminOrOwner) return json({ error: 'Chỉ Quản trị viên mới được ghim tin nhắn' }, 403, corsHeaders);
       const nextPin = msgRow.is_pinned ? 0 : 1;
       await env.DB.prepare(`UPDATE chat_group_messages SET is_pinned = ? WHERE id = ?`).bind(nextPin, msgId).run();
+      const allMembers = await getGroupMemberIds(env, groupId);
+      for (const mem of allMembers) {
+        if (mem.user_id !== currentUser.id) {
+          emitToUserSocket(
+            env,
+            mem.user_id,
+            { type: 'group_pin', group_id: groupId, message_id: msgId, is_pinned: Boolean(nextPin) },
+            ctx
+          );
+        }
+      }
       return json({ is_pinned: Boolean(nextPin) }, 200, corsHeaders);
     }
 
@@ -971,7 +994,12 @@ export async function handleGroupRoutes(request, url, env, currentUser, corsHead
       const allMembers = await getGroupMemberIds(env, groupId);
       for (const mem of allMembers) {
         if (mem.user_id !== currentUser.id) {
-          emitToUserSocket(env, mem.user_id, { type: 'group_update', group_id: groupId }, ctx);
+          emitToUserSocket(
+            env,
+            mem.user_id,
+            { type: 'group_message_deleted', group_id: groupId, message_id: msgId },
+            ctx
+          );
         }
       }
       return json({ ok: true, id: msgId }, 200, corsHeaders);
