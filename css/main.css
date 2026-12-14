@@ -5100,9 +5100,88 @@ video {
   display: flex;
   flex-direction: column;
   gap: 14px;
-  max-height: 78vh;
+  max-height: 80vh;
   overflow-y: auto;
   padding-right: 2px;
+}
+
+.ios-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 4px;
+}
+
+.ios-modal-head h3 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+
+.ios-close-btn {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: none;
+  background: rgba(15, 20, 25, 0.08);
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: transform 0.12s ease, background 0.15s ease;
+}
+
+.ios-close-btn:active {
+  transform: scale(0.9);
+}
+
+.ios-close-btn svg {
+  width: 16px;
+  height: 16px;
+}
+
+.ios-search-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.7);
+}
+
+.ios-search-row svg {
+  width: 16px;
+  height: 16px;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.ios-add-circle-btn {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  border: none;
+  background: var(--accent-soft, rgba(252, 132, 36, 0.12));
+  color: var(--accent, #FC8424);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: transform 0.12s ease, background 0.15s ease;
+}
+
+.ios-add-circle-btn:active {
+  transform: scale(0.9);
+}
+
+.ios-add-circle-btn svg {
+  width: 17px;
+  height: 17px;
 }
 
 .ios-group-hero {
@@ -6220,9 +6299,88 @@ video {
   display: flex;
   flex-direction: column;
   gap: 14px;
-  max-height: 78vh;
+  max-height: 80vh;
   overflow-y: auto;
   padding-right: 2px;
+}
+
+.ios-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 4px;
+}
+
+.ios-modal-head h3 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+
+.ios-close-btn {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: none;
+  background: rgba(15, 20, 25, 0.08);
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: transform 0.12s ease, background 0.15s ease;
+}
+
+.ios-close-btn:active {
+  transform: scale(0.9);
+}
+
+.ios-close-btn svg {
+  width: 16px;
+  height: 16px;
+}
+
+.ios-search-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.7);
+}
+
+.ios-search-row svg {
+  width: 16px;
+  height: 16px;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.ios-add-circle-btn {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  border: none;
+  background: var(--accent-soft, rgba(252, 132, 36, 0.12));
+  color: var(--accent, #FC8424);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: transform 0.12s ease, background 0.15s ease;
+}
+
+.ios-add-circle-btn:active {
+  transform: scale(0.9);
+}
+
+.ios-add-circle-btn svg {
+  width: 17px;
+  height: 17px;
 }
 
 .ios-group-hero {
@@ -6965,9 +7123,88 @@ video {
   display: flex;
   flex-direction: column;
   gap: 14px;
-  max-height: 78vh;
+  max-height: 80vh;
   overflow-y: auto;
   padding-right: 2px;
+}
+
+.ios-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 4px;
+}
+
+.ios-modal-head h3 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+
+.ios-close-btn {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: none;
+  background: rgba(15, 20, 25, 0.08);
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: transform 0.12s ease, background 0.15s ease;
+}
+
+.ios-close-btn:active {
+  transform: scale(0.9);
+}
+
+.ios-close-btn svg {
+  width: 16px;
+  height: 16px;
+}
+
+.ios-search-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.7);
+}
+
+.ios-search-row svg {
+  width: 16px;
+  height: 16px;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.ios-add-circle-btn {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  border: none;
+  background: var(--accent-soft, rgba(252, 132, 36, 0.12));
+  color: var(--accent, #FC8424);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: transform 0.12s ease, background 0.15s ease;
+}
+
+.ios-add-circle-btn:active {
+  transform: scale(0.9);
+}
+
+.ios-add-circle-btn svg {
+  width: 17px;
+  height: 17px;
 }
 
 .ios-group-hero {

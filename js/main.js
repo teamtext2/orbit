@@ -2459,6 +2459,24 @@
     if (hash.startsWith('group/')) {
       return navigate('chat', { chatGroupId: hash.slice('group/'.length), chatHandle: null, fromHistory });
     }
+    if (hash.startsWith('join-group/')) {
+      const code = hash.slice('join-group/'.length).trim();
+      if (code && state.token) {
+        apiFetch(`/api/groups/join/${encodeURIComponent(code)}`, { method: 'POST' })
+          .then((res) => {
+            if (res && res.group_id) {
+              showToast(res.already_member ? 'Bạn đã ở trong nhóm này' : 'Đã tham gia nhóm!');
+              loadChatThreads();
+              navigate('chat', { chatGroupId: res.group_id, chatHandle: null });
+            }
+          })
+          .catch((err) => {
+            showToast(err?.message || 'Không thể tham gia nhóm');
+            navigate('chat', { chatHandle: null, chatGroupId: null });
+          });
+      }
+      return navigate('chat', { chatHandle: null, chatGroupId: null, fromHistory });
+    }
     if (hash.startsWith('profile/')) {
       return navigate('profile', { profileHandle: hash.slice('profile/'.length), fromHistory });
     }
@@ -6446,33 +6464,38 @@
               <strong>${escapeHtml(u.name || u.handle)}${renderVerifiedBadge(u)}</strong>
               <span>@${escapeHtml(u.handle)}</span>
             </div>
-            <button type="button" class="btn-secondary btn-sm">+ Thêm</button>
+            <button type="button" class="ios-add-circle-btn" aria-label="Thêm">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+            </button>
           </div>`
         )
         .join('');
 
       body.innerHTML = `
         <div class="ios-group-modal">
-          <div class="modal-head">
-            <h3>Tạo nhóm chat mới (tối đa 10 người)</h3>
-            <button type="button" class="icon-btn" id="closeCreateGroupBtn">×</button>
+          <div class="ios-modal-head">
+            <h3>Tạo nhóm chat mới</h3>
+            <button type="button" class="ios-close-btn" id="closeCreateGroupBtn" aria-label="Đóng">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+            </button>
           </div>
           <div class="ios-group-card ios-group-row" style="gap:12px;">
-            <label class="ios-group-hero-avatar" style="width:52px;height:52px;font-size:18px;cursor:pointer;" title="Chọn ảnh nhóm">
+            <label class="ios-group-hero-avatar" style="width:52px;height:52px;cursor:pointer;" title="Chọn ảnh nhóm">
               <input type="file" id="createGroupAvatarFile" accept="image/*" hidden />
-              ${avatarUrl ? `<img src="${escapeHtml(sanitizeSafeUrl(avatarUrl))}" alt="Group" />` : '📷'}
+              ${avatarUrl ? `<img src="${escapeHtml(sanitizeSafeUrl(avatarUrl))}" alt="Group" />` : `<span style="width:24px;height:24px;display:inline-flex;">${ICONS.camera}</span>`}
             </label>
             <input type="text" id="createGroupNameInput" placeholder="Nhập tên nhóm..." maxlength="60" autocomplete="off" style="flex:1;min-width:0;border:none;outline:none;background:transparent;font-size:15px;font-weight:600;" />
           </div>
           ${chipsHtml ? `<div class="group-picker-chips">${chipsHtml}</div>` : ''}
           <div class="ios-group-section-title">Chọn thành viên (${1 + selectedHandles.size}/10)</div>
           <div class="ios-group-card">
-            <div class="ios-group-row">
+            <div class="ios-search-row">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
               <input type="search" id="createGroupUserSearch" value="${escapeHtml(searchQuery)}" placeholder="Tìm theo tên hoặc @handle..." autocomplete="off" style="width:100%;border:none;outline:none;background:transparent;font-size:14px;" />
             </div>
             <div id="createGroupUserList">${listHtml || '<div style="padding:12px;text-align:center;font-size:13px;color:var(--text-muted);">Không tìm thấy người dùng</div>'}</div>
           </div>
-          <button type="button" class="btn-primary" id="submitCreateGroupBtn" style="width:100%;">Tạo nhóm (${1 + selectedHandles.size} thành viên)</button>
+          <button type="button" class="btn-primary" id="submitCreateGroupBtn" style="width:100%;padding:12px 16px;font-size:15px;">Tạo nhóm (${1 + selectedHandles.size} thành viên)</button>
         </div>
       `;
 
@@ -6612,9 +6635,11 @@
 
         body.innerHTML = `
           <div class="ios-group-modal">
-            <div class="modal-head">
+            <div class="ios-modal-head">
               <h3>Quản trị nhóm</h3>
-              <button type="button" class="icon-btn" id="closeGroupAdminBtn">×</button>
+              <button type="button" class="ios-close-btn" id="closeGroupAdminBtn" aria-label="Đóng">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+              </button>
             </div>
 
             <div class="ios-group-hero">
@@ -6635,6 +6660,17 @@
 
             <div class="ios-group-section-title">Thông báo &amp; Tùy chọn</div>
             <div class="ios-group-card" style="padding:10px;">
+              ${
+                g.invite_code
+                  ? `<div class="ios-group-row" style="padding:4px 4px 10px;margin-bottom:8px;">
+                       <div style="min-width:0;flex:1;">
+                         <div style="font-size:12px;font-weight:700;color:var(--text-muted);">Link mời cố định</div>
+                         <div style="font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text);">${escapeHtml(`${window.location.origin}/#join-group/${g.invite_code}`)}</div>
+                       </div>
+                       <button type="button" class="btn-secondary btn-sm" id="grpCopyInviteBtn" style="flex-shrink:0;">Copy link</button>
+                     </div>`
+                  : ''
+              }
               <div class="ios-seg-ctrl" id="grpNotifySeg">
                 <button type="button" class="ios-seg-btn ${g.notify_mode === 'all' ? 'is-active' : ''}" data-notify-mode="all">Tất cả</button>
                 <button type="button" class="ios-seg-btn ${g.notify_mode === 'mentions' ? 'is-active' : ''}" data-notify-mode="mentions">Chỉ @nhắc</button>
@@ -6730,6 +6766,13 @@
 
         document.getElementById('closeGroupAdminBtn')?.addEventListener('click', () => {
           modal.hidden = true;
+        });
+
+        document.getElementById('grpCopyInviteBtn')?.addEventListener('click', async () => {
+          if (!g.invite_code) return;
+          const url = `${window.location.origin}/#join-group/${g.invite_code}`;
+          await copyToClipboard(url);
+          showToast('Đã sao chép link mời nhóm cố định!');
         });
 
         document.getElementById('grpAdminSaveNameBtn')?.addEventListener('click', async () => {

@@ -341,6 +341,7 @@
       <button type="button" class="tab-btn is-active" data-tab="reports">Reported Posts</button>
       <button type="button" class="tab-btn" data-tab="posts">All Posts</button>
       <button type="button" class="tab-btn" data-tab="users">Users &amp; Verified</button>
+      <button type="button" class="tab-btn" data-tab="groups">Groups</button>
     </div>
 
     <section id="reportsPanel" class="card">
@@ -375,6 +376,17 @@
         </div>
       </div>
       <div id="usersList"><p class="muted">Connect to load users.</p></div>
+    </section>
+
+    <section id="groupsPanel" class="card" hidden>
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; margin-bottom:14px; flex-wrap:wrap;">
+        <h2 style="margin:0; font-size:17px;">Chat Groups (D1 + R2)</h2>
+        <div style="display:flex; gap:8px; flex:1; max-width:360px;">
+          <input type="search" id="groupSearchInput" placeholder="Search group name, @owner, invite code..." />
+          <button type="button" class="btn btn-secondary" id="groupSearchBtn">Search</button>
+        </div>
+      </div>
+      <div id="groupsList"><p class="muted">Connect to load groups.</p></div>
     </section>
   </main>
 
@@ -955,9 +967,71 @@
         });
       }
 
+      async function loadGroups(force = false) {
+        if (loaded.groups && !force) return;
+        const q = document.getElementById('groupSearchInput').value.trim();
+        const container = document.getElementById('groupsList');
+        container.innerHTML = '<p class="muted">Loading groups...</p>';
+        const data = await adminFetch(`/api/admin/groups?q=${encodeURIComponent(q)}`, {}, 'groups');
+        loaded.groups = true;
+        const groups = data.groups || [];
+        if (!groups.length) {
+          container.innerHTML = '<p class="muted">No groups found.</p>';
+          return;
+        }
+        container.innerHTML = groups.map((g) => `
+          <div class="item-card" data-admin-group-card="${esc(g.id)}" style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+            <div style="min-width:0;flex:1;">
+              <div style="font-weight:700;display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                <span>${esc(g.name)}</span>
+                ${g.deleted_at > 0 ? '<span class="pill pill-danger">Soft Deleted</span>' : '<span class="pill pill-ok">Active</span>'}
+                <span class="pill">${g.member_count}/10 members · ${g.message_count} msgs</span>
+              </div>
+              <div class="muted" style="margin-top:3px;">
+                Owner: @${esc(g.owner_handle || 'unknown')} · Invite: <code>${esc(g.invite_code || g.id)}</code> · ${fmtDate(g.created_at)}
+              </div>
+            </div>
+            <div class="actions-row" style="margin-top:0;">
+              <button type="button" class="btn btn-secondary" data-soft-del-group="${esc(g.id)}">${g.deleted_at > 0 ? 'Restore' : 'Soft Delete'}</button>
+              <button type="button" class="btn btn-danger" data-purge-group="${esc(g.id)}">Purge (D1 + R2)</button>
+            </div>
+          </div>
+        `).join('');
+
+        container.querySelectorAll('[data-soft-del-group]').forEach((btn) => {
+          btn.onclick = async () => {
+            const gid = btn.getAttribute('data-soft-del-group');
+            btn.disabled = true;
+            try {
+              await adminFetch(`/api/admin/groups/${encodeURIComponent(gid)}/soft-delete`, { method: 'POST' });
+              await loadGroups(true);
+            } catch (err) {
+              showError(err.message);
+              btn.disabled = false;
+            }
+          };
+        });
+
+        container.querySelectorAll('[data-purge-group]').forEach((btn) => {
+          btn.onclick = async () => {
+            const gid = btn.getAttribute('data-purge-group');
+            if (!confirm('Purge this group permanently from D1 & R2? All messages and media will be deleted.')) return;
+            btn.disabled = true;
+            try {
+              await adminFetch(`/api/admin/groups/${encodeURIComponent(gid)}`, { method: 'DELETE' });
+              container.querySelector(`[data-admin-group-card="${CSS.escape(gid)}"]`)?.remove();
+            } catch (err) {
+              showError(err.message);
+              btn.disabled = false;
+            }
+          };
+        });
+      }
+
       async function loadActiveTab(force = false) {
         if (activeTab === 'reports') await loadReports(force);
         else if (activeTab === 'posts') await loadPosts(force);
+        else if (activeTab === 'groups') await loadGroups(force);
         else await loadUsers(force);
       }
 
@@ -1003,6 +1077,10 @@
       document.getElementById('userSearchInput').onkeydown = (e) => {
         if (e.key === 'Enter' && isConnected) loadUsers(true).catch((err) => err.name !== 'AbortError' && showError(err.message));
       };
+      document.getElementById('groupSearchBtn').onclick = () => isConnected && loadGroups(true).catch((e) => e.name !== 'AbortError' && showError(e.message));
+      document.getElementById('groupSearchInput').onkeydown = (e) => {
+        if (e.key === 'Enter' && isConnected) loadGroups(true).catch((err) => err.name !== 'AbortError' && showError(err.message));
+      };
 
       document.querySelectorAll('[data-tab]').forEach((btn) => {
         btn.onclick = () => {
@@ -1011,6 +1089,7 @@
           document.getElementById('reportsPanel').hidden = activeTab !== 'reports';
           document.getElementById('postsPanel').hidden = activeTab !== 'posts';
           document.getElementById('usersPanel').hidden = activeTab !== 'users';
+          document.getElementById('groupsPanel').hidden = activeTab !== 'groups';
           if (isConnected) {
             loadActiveTab(false).catch((err) => err.name !== 'AbortError' && showError(err.message));
           }

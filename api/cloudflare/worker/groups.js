@@ -2,7 +2,7 @@
  * Spac2 Orbit — Group Chat (Max 10 Members), Roles & Permissions, Optimized Push & Realtime
  */
 
-import { DEFAULT_AVATAR_URL, json, parseMediaUrls } from './utils.js';
+import { DEFAULT_AVATAR_URL, json, parseMediaUrls, extractR2Key } from './utils.js';
 import { sendPushToUsers } from './push.js';
 import { emitToUserSocket } from './ws.js';
 import { parseChatReactions, attachSharedPostsToMessages } from './chat.js';
@@ -18,9 +18,11 @@ export async function ensureGroupTables(env) {
       name TEXT NOT NULL,
       avatar_url TEXT NOT NULL DEFAULT '',
       owner_id INTEGER NOT NULL,
+      invite_code TEXT UNIQUE,
       only_admin_edit INTEGER NOT NULL DEFAULT 0,
       only_admin_invite INTEGER NOT NULL DEFAULT 0,
       only_admin_send INTEGER NOT NULL DEFAULT 0,
+      deleted_at INTEGER NOT NULL DEFAULT 0,
       created_at INTEGER NOT NULL,
       updated_at INTEGER NOT NULL
     )`,
@@ -61,7 +63,40 @@ export async function ensureGroupTables(env) {
   for (const sql of stmts) {
     await env.DB.prepare(sql).run();
   }
+  await env.DB.prepare(`ALTER TABLE chat_groups ADD COLUMN invite_code TEXT`).run().catch(() => null);
+  await env.DB.prepare(`ALTER TABLE chat_groups ADD COLUMN deleted_at INTEGER NOT NULL DEFAULT 0`).run().catch(() => null);
+  await env.DB.prepare(`CREATE UNIQUE INDEX IF NOT EXISTS idx_chat_groups_invite ON chat_groups(invite_code)`).run().catch(() => null);
   groupTablesReady = true;
+}
+
+export async function purgeGroupCompletely(env, groupId) {
+  const [grpRow, msgRows] = await Promise.all([
+    env.DB.prepare(`SELECT avatar_url FROM chat_groups WHERE id = ? LIMIT 1`).bind(groupId).first(),
+    env.DB.prepare(`SELECT media_urls FROM chat_group_messages WHERE group_id = ?`).bind(groupId).all(),
+  ]);
+
+  const keysToDelete = new Set();
+  if (grpRow && grpRow.avatar_url) {
+    const k = extractR2Key(grpRow.avatar_url, env);
+    if (k) keysToDelete.add(k);
+  }
+  for (const r of msgRows.results || []) {
+    for (const u of parseMediaUrls(r.media_urls)) {
+      const k = extractR2Key(u, env);
+      if (k) keysToDelete.add(k);
+    }
+  }
+
+  if (keysToDelete.size && env.MEDIA_BUCKET) {
+    await Promise.allSettled(Array.from(keysToDelete).map((k) => env.MEDIA_BUCKET.delete(k)));
+  }
+
+  await env.DB.batch([
+    env.DB.prepare(`DELETE FROM chat_group_messages WHERE group_id = ?`).bind(groupId),
+    env.DB.prepare(`DELETE FROM chat_group_members WHERE group_id = ?`).bind(groupId),
+    env.DB.prepare(`DELETE FROM chat_groups WHERE id = ?`).bind(groupId),
+  ]);
+  return { r2_deleted: keysToDelete.size };
 }
 
 async function getGroupMember(env, groupId, userId) {
@@ -174,7 +209,7 @@ export async function handleGroupRoutes(request, url, env, currentUser, corsHead
        )
        LEFT JOIN users su ON su.id = lm.sender_id
        LEFT JOIN orbit_user_profiles op ON op.user_id = su.id
-       WHERE me.user_id = ?
+       WHERE me.user_id = ? AND COALESCE(g.deleted_at, 0) = 0
        ORDER BY me.is_pinned DESC, COALESCE(lm.created_at, g.updated_at) DESC`
     )
       .bind(currentUser.id, currentUser.id)
@@ -189,6 +224,7 @@ export async function handleGroupRoutes(request, url, env, currentUser, corsHead
           id: r.id,
           name: r.name,
           avatar_url: r.avatar_url || '',
+          invite_code: r.invite_code || '',
           owner_id: r.owner_id,
           member_count: Number(r.member_count || 1),
           my_role: r.my_role || 'member',
@@ -261,13 +297,14 @@ export async function handleGroupRoutes(request, url, env, currentUser, corsHead
 
     const now = Date.now();
     const groupId = `grp-${now.toString(36)}-${crypto.randomUUID().slice(0, 8)}`;
+    const inviteCode = crypto.randomUUID().replace(/-/g, '').slice(0, 10);
     const sysId = `gsys-${now.toString(36)}-${crypto.randomUUID().slice(0, 6)}`;
 
     const batch = [
       env.DB.prepare(
-        `INSERT INTO chat_groups (id, name, avatar_url, owner_id, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?)`
-      ).bind(groupId, name, avatarUrl, currentUser.id, now, now),
+        `INSERT INTO chat_groups (id, name, avatar_url, owner_id, invite_code, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`
+      ).bind(groupId, name, avatarUrl, currentUser.id, inviteCode, now, now),
       env.DB.prepare(
         `INSERT INTO chat_group_members (group_id, user_id, role, notify_mode, last_read_at, joined_at)
          VALUES (?, ?, 'owner', 'all', ?, ?)`
@@ -311,6 +348,7 @@ export async function handleGroupRoutes(request, url, env, currentUser, corsHead
           id: groupId,
           name,
           avatar_url: avatarUrl,
+          invite_code: inviteCode,
           owner_id: currentUser.id,
           member_count: 1 + invitedUsers.length,
           my_role: 'owner',
@@ -325,6 +363,34 @@ export async function handleGroupRoutes(request, url, env, currentUser, corsHead
     );
   }
 
+  // 2b. Join Group via Permanent Invite Link
+  const joinMatch = url.pathname.match(/^\/api\/groups\/join\/([a-zA-Z0-9_-]+)$/);
+  if (joinMatch && request.method === 'POST') {
+    const code = decodeURIComponent(joinMatch[1]).trim();
+    const grp = await env.DB.prepare(`SELECT * FROM chat_groups WHERE invite_code = ? LIMIT 1`).bind(code).first();
+    if (!grp || Number(grp.deleted_at || 0) > 0) {
+      return json({ error: 'Nhóm không tồn tại hoặc đã bị giải tán' }, 404, corsHeaders);
+    }
+    const existing = await getGroupMember(env, grp.id, currentUser.id);
+    if (existing) {
+      return json({ group_id: grp.id, already_member: true }, 200, corsHeaders);
+    }
+    const members = await getGroupMemberIds(env, grp.id);
+    if (members.length >= MAX_GROUP_MEMBERS) {
+      return json({ error: `Nhóm đã đủ ${MAX_GROUP_MEMBERS} thành viên` }, 400, corsHeaders);
+    }
+    const now = Date.now();
+    await env.DB.prepare(
+      `INSERT INTO chat_group_members (group_id, user_id, role, notify_mode, last_read_at, joined_at)
+       VALUES (?, ?, 'member', 'all', ?, ?)`
+    ).bind(grp.id, currentUser.id, now, now).run();
+    const sysMsg = await insertSystemMessage(env, grp.id, currentUser, 'đã tham gia nhóm qua liên kết mời', now);
+    for (const mem of members) {
+      emitToUserSocket(env, mem.user_id, { type: 'group_update', group_id: grp.id, message: sysMsg }, ctx);
+    }
+    return json({ group_id: grp.id, joined: true }, 200, corsHeaders);
+  }
+
   // Match /api/groups/:groupId/...
   const m = url.pathname.match(/^\/api\/groups\/([^/]+)(?:\/(.*))?$/);
   if (!m) return null;
@@ -332,10 +398,10 @@ export async function handleGroupRoutes(request, url, env, currentUser, corsHead
   const subPath = (m[2] || '').replace(/\/+$/, '');
   if (!groupId) return json({ error: 'Invalid group id' }, 400, corsHeaders);
 
-  const groupRow = await env.DB.prepare(`SELECT * FROM chat_groups WHERE id = ? LIMIT 1`)
+  const groupRow = await env.DB.prepare(`SELECT * FROM chat_groups WHERE id = ? AND COALESCE(deleted_at, 0) = 0 LIMIT 1`)
     .bind(groupId)
     .first();
-  if (!groupRow) return json({ error: 'Không tìm thấy nhóm' }, 404, corsHeaders);
+  if (!groupRow) return json({ error: 'Không tìm thấy nhóm hoặc nhóm đã bị giải tán' }, 404, corsHeaders);
 
   const myMember = await getGroupMember(env, groupId, currentUser.id);
   if (!myMember) return json({ error: 'Bạn không phải thành viên của nhóm này' }, 403, corsHeaders);
@@ -387,6 +453,7 @@ export async function handleGroupRoutes(request, url, env, currentUser, corsHead
           id: groupRow.id,
           name: groupRow.name,
           avatar_url: groupRow.avatar_url || '',
+          invite_code: groupRow.invite_code || '',
           owner_id: groupRow.owner_id,
           member_count: members.length,
           max_members: MAX_GROUP_MEMBERS,
@@ -472,17 +539,17 @@ export async function handleGroupRoutes(request, url, env, currentUser, corsHead
     );
   }
 
-  // 5. DELETE /api/groups/:id (Disband group — Owner only)
+  // 5. DELETE /api/groups/:id (Disband group — Owner only, purges D1 + R2)
   if (!subPath && request.method === 'DELETE') {
     if (!isOwner) return json({ error: 'Chỉ Trưởng nhóm mới có quyền giải tán nhóm' }, 403, corsHeaders);
     const allMembers = await getGroupMemberIds(env, groupId);
-    await env.DB.prepare(`DELETE FROM chat_groups WHERE id = ?`).bind(groupId).run();
+    await purgeGroupCompletely(env, groupId);
     for (const mem of allMembers) {
       if (mem.user_id !== currentUser.id) {
         emitToUserSocket(env, mem.user_id, { type: 'group_deleted', group_id: groupId }, ctx);
       }
     }
-    return json({ ok: true, id: groupId }, 200, corsHeaders);
+    return json({ ok: true, id: groupId, purged: true }, 200, corsHeaders);
   }
 
   // 6. POST /api/groups/:id/settings (Personal notify_mode, pin, archive)
@@ -650,8 +717,8 @@ export async function handleGroupRoutes(request, url, env, currentUser, corsHead
     const remList = remaining.results || [];
 
     if (!remList.length) {
-      await env.DB.prepare(`DELETE FROM chat_groups WHERE id = ?`).bind(groupId).run();
-      return json({ ok: true, deleted_group: true }, 200, corsHeaders);
+      await purgeGroupCompletely(env, groupId);
+      return json({ ok: true, deleted_group: true, purged: true }, 200, corsHeaders);
     }
 
     if (targetMember.role === 'owner') {

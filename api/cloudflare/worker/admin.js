@@ -3,6 +3,7 @@
  */
 
 import { SAFE_MEDIA_MIME_EXT, json, mapPostRows, parseMediaUrls, extractR2Key, sanitizeStoredMediaUrl } from './utils.js';
+import { ensureGroupTables, purgeGroupCompletely } from './groups.js';
 
 export function isAdminAuthorized(request, env, currentUser) {
   const headerKey = request.headers.get('X-Admin-Key') || '';
@@ -408,6 +409,57 @@ export async function handleAdminRoute(request, url, env, currentUser, corsHeade
   }
   if (url.pathname === '/api/admin/media/upload' && request.method === 'POST') {
     return await handleAdminUploadMedia(request, url, env, corsHeaders);
+  }
+  if (url.pathname === '/api/admin/groups' && request.method === 'GET') {
+    await ensureGroupTables(env);
+    const q = (url.searchParams.get('q') || '').trim().toLowerCase();
+    const res = await env.DB.prepare(
+      `SELECT g.*, u.handle AS owner_handle, u.name AS owner_name,
+              (SELECT COUNT(*) FROM chat_group_members m WHERE m.group_id = g.id) AS member_count,
+              (SELECT COUNT(*) FROM chat_group_messages gm WHERE gm.group_id = g.id) AS message_count
+       FROM chat_groups g
+       LEFT JOIN users u ON u.id = g.owner_id
+       ORDER BY g.created_at DESC
+       LIMIT 100`
+    ).all();
+    let groups = (res.results || []).map((g) => ({
+      id: g.id,
+      name: g.name,
+      avatar_url: g.avatar_url || '',
+      invite_code: g.invite_code || '',
+      owner_handle: g.owner_handle || '',
+      owner_name: g.owner_name || '',
+      member_count: Number(g.member_count || 0),
+      message_count: Number(g.message_count || 0),
+      deleted_at: Number(g.deleted_at || 0),
+      created_at: Number(g.created_at || 0),
+    }));
+    if (q) {
+      groups = groups.filter(
+        (g) =>
+          g.name.toLowerCase().includes(q) ||
+          g.owner_handle.toLowerCase().includes(q) ||
+          g.invite_code.toLowerCase().includes(q)
+      );
+    }
+    return json({ groups }, 200, corsHeaders);
+  }
+  const adminGroupSoftMatch = url.pathname.match(/^\/api\/admin\/groups\/([^/]+)\/soft-delete$/);
+  if (adminGroupSoftMatch && request.method === 'POST') {
+    await ensureGroupTables(env);
+    const gid = decodeURIComponent(adminGroupSoftMatch[1]);
+    const row = await env.DB.prepare(`SELECT id, deleted_at FROM chat_groups WHERE id = ? LIMIT 1`).bind(gid).first();
+    if (!row) return json({ error: 'Group not found' }, 404, corsHeaders);
+    const nextDeleted = Number(row.deleted_at || 0) > 0 ? 0 : Date.now();
+    await env.DB.prepare(`UPDATE chat_groups SET deleted_at = ? WHERE id = ?`).bind(nextDeleted, gid).run();
+    return json({ ok: true, id: gid, deleted_at: nextDeleted }, 200, corsHeaders);
+  }
+  const adminGroupDelMatch = url.pathname.match(/^\/api\/admin\/groups\/([^/]+)$/);
+  if (adminGroupDelMatch && request.method === 'DELETE') {
+    await ensureGroupTables(env);
+    const gid = decodeURIComponent(adminGroupDelMatch[1]);
+    const res = await purgeGroupCompletely(env, gid);
+    return json({ ok: true, id: gid, ...res }, 200, corsHeaders);
   }
   const adminVerifyMatch = url.pathname.match(/^\/api\/admin\/users\/([^/]+)\/verify$/);
   if (adminVerifyMatch && request.method === 'POST') {
