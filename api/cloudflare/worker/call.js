@@ -69,10 +69,8 @@ export async function handleCallSignalRoute(request, url, env, corsHeaders, auth
   const now = Date.now();
   const stalePeerCutoff = now - 60000; // 60s heartbeat timeout
   const staleSignalCutoff = now - 10 * 60 * 1000; // 10m signal retention
-  const isGroupRoom = roomId.startsWith('g-');
-  const maxPeers = isGroupRoom ? 10 : 2;
 
-  // 1. Join Room (max 2 for 1-on-1, max 10 for group calls)
+  // 1. Join Room (max 2 active peers)
   if (action === 'join' && request.method === 'POST') {
     const body = await request.json().catch(() => ({}));
     const peerId = String(body.peer_id || crypto.randomUUID()).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
@@ -85,14 +83,12 @@ export async function handleCallSignalRoute(request, url, env, corsHeaders, auth
       env.DB.prepare(`DELETE FROM call_signals WHERE created_at < ?`).bind(staleSignalCutoff),
     ]);
 
-    // Check if 1-on-1 call room was already ended
-    if (!isGroupRoom) {
-      const endedSig = await env.DB.prepare(
-        `SELECT 1 FROM call_signals WHERE room_id = ? AND type = 'hangup' LIMIT 1`
-      ).bind(roomId).first().catch(() => null);
-      if (endedSig) {
-        return callJson({ ended: true, error: 'Cuộc gọi đã kết thúc.' }, 410, corsHeaders);
-      }
+    // Check if this call room was already ended
+    const endedSig = await env.DB.prepare(
+      `SELECT 1 FROM call_signals WHERE room_id = ? AND type = 'hangup' LIMIT 1`
+    ).bind(roomId).first().catch(() => null);
+    if (endedSig) {
+      return callJson({ ended: true, error: 'Cuộc gọi đã kết thúc.' }, 410, corsHeaders);
     }
 
     const peersRes = await env.DB.prepare(
@@ -101,8 +97,8 @@ export async function handleCallSignalRoute(request, url, env, corsHeaders, auth
     const activePeers = peersRes.results || [];
     const others = activePeers.filter((p) => p.peer_id !== peerId);
 
-    if (others.length >= maxPeers) {
-      return callJson({ full: true, error: `Phòng gọi đã đầy (tối đa ${maxPeers} người).` }, 409, corsHeaders);
+    if (others.length >= 2) {
+      return callJson({ full: true, error: 'Call room is full (max 2 people).' }, 409, corsHeaders);
     }
 
     const existingMe = activePeers.find((p) => p.peer_id === peerId);
@@ -117,21 +113,16 @@ export async function handleCallSignalRoute(request, url, env, corsHeaders, auth
          last_seen = excluded.last_seen`
     ).bind(roomId, peerId, handle, name, role, now).run();
 
-    const otherPeers = others.map((o) => ({
-      peerId: o.peer_id,
-      handle: o.handle,
-      name: o.name,
-      role: o.role,
-    }));
+    const otherPeer = others[0]
+      ? { peerId: others[0].peer_id, handle: others[0].handle, name: others[0].name, role: others[0].role }
+      : null;
 
     return callJson(
       {
         peer_id: peerId,
         role,
-        is_group: isGroupRoom,
         peers_count: others.length + 1,
-        other_peer: otherPeers[0] || null,
-        other_peers: otherPeers,
+        other_peer: otherPeer,
         server_ts: now,
       },
       200,
@@ -170,33 +161,15 @@ export async function handleCallSignalRoute(request, url, env, corsHeaders, auth
     ];
 
     if (type === 'hangup') {
+      const escapedRoomId = roomId.replace(/[\\%_]/g, '\\$&');
       batch.push(
-        env.DB.prepare(`DELETE FROM call_peers WHERE room_id = ? AND peer_id = ?`).bind(roomId, peerId)
+        env.DB.prepare(`DELETE FROM call_peers WHERE room_id = ? AND peer_id = ?`).bind(roomId, peerId),
+        env.DB.prepare(
+          `UPDATE chat_messages
+           SET content = content || ' [ended]'
+           WHERE content LIKE ? ESCAPE '\\' AND content NOT LIKE '%[ended]%'`
+        ).bind(`%#call/${escapedRoomId}%`)
       );
-      let shouldMarkEnded = !isGroupRoom;
-      if (isGroupRoom) {
-        const remRow = await env.DB.prepare(
-          `SELECT COUNT(*) AS c FROM call_peers WHERE room_id = ? AND peer_id != ? AND last_seen >= ?`
-        ).bind(roomId, peerId, stalePeerCutoff).first();
-        if (!remRow || Number(remRow.c || 0) === 0) {
-          shouldMarkEnded = true;
-        }
-      }
-      if (shouldMarkEnded) {
-        const escapedRoomId = roomId.replace(/[\\%_]/g, '\\$&');
-        batch.push(
-          env.DB.prepare(
-            `UPDATE chat_messages
-             SET content = content || ' [ended]'
-             WHERE content LIKE ? ESCAPE '\\' AND content NOT LIKE '%[ended]%'`
-          ).bind(`%#call/${escapedRoomId}%`),
-          env.DB.prepare(
-            `UPDATE chat_group_messages
-             SET content = content || ' [ended]'
-             WHERE content LIKE ? ESCAPE '\\' AND content NOT LIKE '%[ended]%'`
-          ).bind(`%#call/${escapedRoomId}%`)
-        );
-      }
     } else {
       batch.push(
         env.DB.prepare(`UPDATE call_peers SET last_seen = ? WHERE room_id = ? AND peer_id = ?`).bind(now, roomId, peerId)
@@ -222,49 +195,40 @@ export async function handleCallSignalRoute(request, url, env, corsHeaders, auth
       `UPDATE call_peers SET last_seen = ? WHERE room_id = ? AND peer_id = ?`
     ).bind(now, roomId, peerId).run();
 
-    const [otherRowsRes, sigRes] = await Promise.all([
+    const [otherRow, sigRes] = await Promise.all([
       env.DB.prepare(
         `SELECT peer_id, handle, name, role
          FROM call_peers
          WHERE room_id = ? AND peer_id != ? AND last_seen >= ?
-         ORDER BY last_seen ASC
-         LIMIT 10`
-      ).bind(roomId, peerId, stalePeerCutoff).all(),
+         LIMIT 1`
+      ).bind(roomId, peerId, stalePeerCutoff).first(),
       env.DB.prepare(
         `SELECT id, sender_peer_id, type, payload, created_at
          FROM call_signals
          WHERE room_id = ? AND sender_peer_id != ? AND created_at >= ?
          ORDER BY created_at ASC
-         LIMIT 100`
+         LIMIT 50`
       ).bind(roomId, peerId, since).all(),
     ]);
 
-    const otherPeers = (otherRowsRes.results || []).map((r) => ({
-      peerId: r.peer_id,
-      handle: r.handle,
-      name: r.name,
-      role: r.role,
-    }));
-
-    const signals = (sigRes.results || [])
-      .map((s) => {
-        let parsed = {};
-        try { parsed = JSON.parse(s.payload || '{}'); } catch { /* ignore */ }
-        return {
-          id: s.id,
-          sender_peer_id: s.sender_peer_id,
-          type: s.type,
-          payload: parsed,
-          created_at: s.created_at,
-        };
-      })
-      .filter((s) => !s.payload?.to_peer_id || s.payload.to_peer_id === peerId);
+    const signals = (sigRes.results || []).map((s) => {
+      let parsed = {};
+      try { parsed = JSON.parse(s.payload || '{}'); } catch { /* ignore */ }
+      return {
+        id: s.id,
+        sender_peer_id: s.sender_peer_id,
+        type: s.type,
+        payload: parsed,
+        created_at: s.created_at,
+      };
+    });
 
     return callJson(
       {
         server_ts: now,
-        other_peer: otherPeers[0] || null,
-        other_peers: otherPeers,
+        other_peer: otherRow
+          ? { peerId: otherRow.peer_id, handle: otherRow.handle, name: otherRow.name, role: otherRow.role }
+          : null,
         signals,
       },
       200,

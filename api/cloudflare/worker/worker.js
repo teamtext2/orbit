@@ -39,7 +39,6 @@ import {
   attachSharedPostsToMessages,
   handleChatRoute,
 } from './chat.js';
-import { handleGroupRoutes, formatGroupMessageRow } from './groups.js';
 import {
   handleGetFeed,
   handleTrackImpressions,
@@ -598,8 +597,7 @@ export default {
         const tab = url.searchParams.get('tab') || 'latest';
         const scope = url.searchParams.get('scope') || 'full';
         const chatPartner = (url.searchParams.get('chat_partner') || '').replace(/^@+/, '').trim();
-        const chatGroupId = (url.searchParams.get('chat_group_id') || '').trim();
-        return await handleRealtimeSync(env, currentUser, since, postId, tab, corsHeaders, chatPartner, scope, chatGroupId);
+        return await handleRealtimeSync(env, currentUser, since, postId, tab, corsHeaders, chatPartner, scope);
       }
 
       // Impression Event Tracking
@@ -670,10 +668,6 @@ export default {
       // Direct Chat (delegated to chat.js)
       const chatRes = await handleChatRoute(request, url, env, currentUser, corsHeaders, ctx);
       if (chatRes) return chatRes;
-
-      // Group Chat (Max 10 Members, Roles & Permissions)
-      const groupRes = await handleGroupRoutes(request, url, env, currentUser, corsHeaders, ctx);
-      if (groupRes) return groupRes;
 
       // User Profile & Social Graph
       if (url.pathname === '/api/users/me' && request.method === 'PATCH') {
@@ -1227,7 +1221,7 @@ async function handleDeleteSticker(stickerId, env, currentUser, corsHeaders) {
 // ============================================================================
 
 
-async function handleRealtimeSync(env, currentUser, since, postId, tab, corsHeaders, chatPartner = '', scope = 'full', chatGroupId = '') {
+async function handleRealtimeSync(env, currentUser, since, postId, tab, corsHeaders, chatPartner = '', scope = 'full') {
   const viewerId = currentUser ? currentUser.id : -1;
   const serverTs = Date.now();
   const safeSince = since > 0 ? since : serverTs - 10000;
@@ -1386,9 +1380,6 @@ async function handleRealtimeSync(env, currentUser, since, postId, tab, corsHead
   let newChatMessages = [];
   let chatReceipts = [];
   let hasMoreChat = false;
-  let groupSyncNeeded = false;
-  let newGroupMessages = [];
-  let groupReceipts = [];
   if (currentUser) {
     try {
       const nowMs = Date.now();
@@ -1500,88 +1491,6 @@ async function handleRealtimeSync(env, currentUser, since, postId, tab, corsHead
         }),
         currentUser.id
       );
-
-      // Lightweight Group Delta Sync (only when HTTP fallback / catch-up runs)
-      try {
-        const [grpChangeRow, grpJoinedRow] = await Promise.all([
-          env.DB.prepare(
-            `SELECT 1 AS hit
-             FROM chat_group_members gm
-             JOIN chat_groups g ON g.id = gm.group_id
-             WHERE gm.user_id = ?
-               AND (
-                 gm.joined_at > ?
-                 OR g.updated_at > ?
-                 OR g.deleted_at > ?
-                 OR EXISTS(
-                   SELECT 1 FROM chat_group_messages m
-                   WHERE m.group_id = g.id AND (m.created_at > ? OR m.deleted_at > ?)
-                   LIMIT 1
-                 )
-               )
-             LIMIT 1`
-          )
-            .bind(currentUser.id, safeSince, safeSince, safeSince, safeSince, safeSince)
-            .first(),
-          chatGroupId
-            ? env.DB.prepare(
-                `SELECT 1 AS is_member FROM chat_group_members gm
-                 JOIN chat_groups g ON g.id = gm.group_id
-                 WHERE gm.group_id = ? AND gm.user_id = ? AND COALESCE(g.deleted_at, 0) = 0
-                 LIMIT 1`
-              )
-                .bind(chatGroupId, currentUser.id)
-                .first()
-            : Promise.resolve(null),
-        ]);
-        groupSyncNeeded = Boolean(grpChangeRow && grpChangeRow.hit);
-
-        if (chatGroupId && grpJoinedRow && grpJoinedRow.is_member) {
-          const [gMsgsRes, gRecRes] = await Promise.all([
-            env.DB.prepare(
-              `SELECT m.*, u.handle AS sender_handle,
-                      COALESCE(NULLIF(op.display_name, ''), u.name) AS sender_name,
-                      COALESCE(NULLIF(op.avatar_url, ''), u.avatar_url) AS sender_avatar,
-                      u.is_verified AS sender_verified
-               FROM chat_group_messages m
-               JOIN users u ON u.id = m.sender_id
-               LEFT JOIN orbit_user_profiles op ON op.user_id = u.id
-               WHERE m.group_id = ? AND m.created_at > ?
-               ORDER BY m.created_at ASC
-               LIMIT 20`
-            )
-              .bind(chatGroupId, safeSince)
-              .all(),
-            env.DB.prepare(
-              `SELECT id, is_pinned, deleted_at, liked_by_ids
-               FROM chat_group_messages
-               WHERE group_id = ?
-               ORDER BY created_at DESC
-               LIMIT 25`
-            )
-              .bind(chatGroupId)
-              .all(),
-          ]);
-
-          const formattedGrpMsgs = (gMsgsRes.results || []).map((r) => formatGroupMessageRow(r, currentUser.id));
-          newGroupMessages = await attachSharedPostsToMessages(env, formattedGrpMsgs, currentUser.id);
-          groupReceipts = (gRecRes.results || []).map((r) => {
-            const isDeleted = Number(r.deleted_at || 0) > 0;
-            const rx = parseChatReactions(r.liked_by_ids, currentUser.id);
-            return {
-              id: r.id,
-              is_pinned: !isDeleted && Boolean(r.is_pinned),
-              is_deleted: isDeleted,
-              likes_count: isDeleted ? 0 : rx.total,
-              liked_by_me: isDeleted ? false : rx.liked_by_me,
-              my_reaction: isDeleted ? '' : rx.my_reaction,
-              reactions: isDeleted ? [] : rx.reactions,
-            };
-          });
-        }
-      } catch {
-        // Ignore transient group sync errors (e.g. if group tables not initialized yet)
-      }
     } catch {
       // Ignore transient chat realtime errors
     }
@@ -1611,9 +1520,6 @@ async function handleRealtimeSync(env, currentUser, since, postId, tab, corsHead
       new_chat_messages: newChatMessages,
       chat_receipts: chatReceipts,
       has_more_chat: hasMoreChat,
-      group_sync_needed: groupSyncNeeded,
-      new_group_messages: newGroupMessages,
-      group_receipts: groupReceipts,
     },
     200,
     corsHeaders
