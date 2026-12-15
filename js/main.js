@@ -1,6 +1,6 @@
 /**
  * Spac2 Orbit — Ultra-fast Single Page Application (SPA)
- * Shares unified authentication session with Spac2 Cloud Account Center (/cloud/account/)
+ * Shares unified authentication session with Spac2 Account Center (/acc/)
  * and communicates with Cloudflare Worker (D1 + R2).
  */
 (() => {
@@ -16,10 +16,10 @@
     WORKER_URL: localStorage.getItem('orbit_worker_url') || 'https://api.orbit.spac2.com',
     SPAC2_API_URL: 'https://sever.spac2.com',
     SPAC2_SYNC_URL: 'https://sync.sever.spac2.com',
-    SPAC2_HOME_URL: `${SPAC2_ORIGIN}/cloud/`,
-    ACCOUNT_LOGIN_URL: `${SPAC2_ORIGIN}/cloud/account/login`,
-    ACCOUNT_PROFILE_URL: `${SPAC2_ORIGIN}/cloud/?tab=account`,
-    ACCOUNT_FORGOT_PASSWORD_URL: `${SPAC2_ORIGIN}/cloud/account/forgot-password`,
+    SPAC2_HOME_URL: `${SPAC2_ORIGIN}/acc/`,
+    ACCOUNT_LOGIN_URL: `${SPAC2_ORIGIN}/acc/account/login`,
+    ACCOUNT_PROFILE_URL: `${SPAC2_ORIGIN}/acc/`,
+    ACCOUNT_FORGOT_PASSWORD_URL: `${SPAC2_ORIGIN}/acc/account/forgot-password`,
   };
 
   const DEFAULT_AVATAR_URL = 'media/default-avatar.svg';
@@ -275,7 +275,7 @@
     const domainAttr = window.location.hostname.endsWith('.spac2.com') || window.location.hostname === 'spac2.com'
       ? '; domain=.spac2.com'
       : '';
-    const cookiePaths = ['/', '/cloud', '/cloud/', '/cloud/account', '/cloud/account/'];
+    const cookiePaths = ['/', '/acc', '/acc/', '/acc/account', '/acc/account/'];
     cookiePaths.forEach((p) => {
       document.cookie = `auth_token=; path=${p}; max-age=0; SameSite=Lax`;
       document.cookie = `spac2_jwt=; path=${p}; max-age=0; SameSite=Lax`;
@@ -6656,7 +6656,7 @@
           const authChannel = new BroadcastChannel('spac2_auth_channel');
           authChannel.postMessage({ type: 'LOGOUT' });
         } catch (_) {}
-        window.location.href = 'https://spac2.com/cloud/?action=logout&from=orbit';
+        window.location.href = 'https://spac2.com/acc/?action=logout&from=orbit';
       });
     }
 

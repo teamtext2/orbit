@@ -635,7 +635,7 @@
         ? 'https://spac2.com'
         : '';
       const WORKER_URL = (localStorage.getItem('orbit_worker_url') || 'https://api.orbit.spac2.com').replace(/\/+$/, '');
-      const ACCOUNT_LOGIN_URL = `${SPAC2_ORIGIN}/cloud/account/login`;
+      const ACCOUNT_LOGIN_URL = `${SPAC2_ORIGIN}/acc/account/login`;
 
       const readCookie = (name) => {
         const parts = document.cookie ? document.cookie.split('; ') : [];
