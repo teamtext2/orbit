@@ -635,7 +635,7 @@
         ? 'https://spac2.com'
         : '';
       const WORKER_URL = (localStorage.getItem('orbit_worker_url') || 'https://api.orbit.spac2.com').replace(/\/+$/, '');
-      const ACCOUNT_LOGIN_URL = `${SPAC2_ORIGIN}/account/login.html`;
+      const ACCOUNT_LOGIN_URL = `${SPAC2_ORIGIN}/cloud/account/login`;
 
       const readCookie = (name) => {
         const parts = document.cookie ? document.cookie.split('; ') : [];
@@ -648,15 +648,21 @@
         return '';
       };
 
-      const getAuthToken = () => {
-        const cookieToken = readCookie('auth_token') || readCookie('spac2_jwt') || '';
-        return (
-          cookieToken ||
+      const getSpac2Token = () => {
+        let token =
           localStorage.getItem('auth_token') ||
           localStorage.getItem('spac2_jwt') ||
+          localStorage.getItem('text2_jwt') ||
           localStorage.getItem('spac2os_token') ||
-          ''
-        );
+          localStorage.getItem('text2os_token') ||
+          localStorage.getItem('text2_auth_token') ||
+          '';
+        if (!token && document.cookie) {
+          const m = document.cookie.match(/(?:^|;\s*)auth_token=([^;]+)/);
+          if (m && m[1]) token = decodeURIComponent(m[1]);
+        }
+        if (!token) token = readCookie('spac2_jwt') || '';
+        return token.trim();
       };
 
       const urlInput = document.getElementById('dmcaUrlInput');
@@ -692,14 +698,14 @@
       backBtn?.addEventListener('click', goBackToOrbit);
 
       const syncAuthUI = () => {
-        const token = getAuthToken();
+        const token = getSpac2Token();
         authNotice.hidden = Boolean(token);
         return Boolean(token);
       };
 
       loginBtn?.addEventListener('click', () => {
         const redirect = encodeURIComponent(window.location.href);
-        window.location.href = `${ACCOUNT_LOGIN_URL}?auto=1&redirect=${redirect}`;
+        window.location.href = `${ACCOUNT_LOGIN_URL}?redirect=${redirect}`;
       });
 
       document.querySelectorAll('#dmcaReasonList .ios-radio-row').forEach((row) => {
@@ -853,7 +859,7 @@
 
       submitBtn?.addEventListener('click', async () => {
         if (!activePostId) return;
-        const token = getAuthToken();
+        const token = getSpac2Token();
         if (!token) {
           syncAuthUI();
           return;

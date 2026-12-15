@@ -431,7 +431,14 @@
 
         const headers = new Headers(opts.headers || {});
         const adminKey = keyInput.value.trim();
-        const jwt = localStorage.getItem('auth_token') || localStorage.getItem('spac2_jwt') || '';
+        const jwt =
+          localStorage.getItem('auth_token') ||
+          localStorage.getItem('spac2_jwt') ||
+          localStorage.getItem('text2_jwt') ||
+          localStorage.getItem('spac2os_token') ||
+          localStorage.getItem('text2os_token') ||
+          localStorage.getItem('text2_auth_token') ||
+          '';
         if (adminKey) headers.set('X-Admin-Key', adminKey);
         if (jwt) headers.set('Authorization', `Bearer ${jwt}`);
         if (opts.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');

@@ -1,6 +1,6 @@
 /**
  * Spac2 Orbit — Ultra-fast Single Page Application (SPA)
- * Shares unified authentication session with Spac2 Account Center (/account/)
+ * Shares unified authentication session with Spac2 Cloud Account Center (/cloud/account/)
  * and communicates with Cloudflare Worker (D1 + R2).
  */
 (() => {
@@ -15,9 +15,11 @@
     // Set your deployed Cloudflare Worker URL here (or override via localStorage.setItem('orbit_worker_url', ...))
     WORKER_URL: localStorage.getItem('orbit_worker_url') || 'https://api.orbit.spac2.com',
     SPAC2_API_URL: 'https://sever.spac2.com',
-    SPAC2_HOME_URL: `${SPAC2_ORIGIN}/`,
-    ACCOUNT_LOGIN_URL: `${SPAC2_ORIGIN}/account/login.html`,
-    ACCOUNT_PROFILE_URL: `${SPAC2_ORIGIN}/account/profile.html`,
+    SPAC2_SYNC_URL: 'https://sync.sever.spac2.com',
+    SPAC2_HOME_URL: `${SPAC2_ORIGIN}/cloud/`,
+    ACCOUNT_LOGIN_URL: `${SPAC2_ORIGIN}/cloud/account/login`,
+    ACCOUNT_PROFILE_URL: `${SPAC2_ORIGIN}/cloud/account/profile`,
+    ACCOUNT_FORGOT_PASSWORD_URL: `${SPAC2_ORIGIN}/cloud/account/forgot-password`,
   };
 
   const DEFAULT_AVATAR_URL = 'media/default-avatar.svg';
@@ -168,22 +170,57 @@
     return Math.floor(Date.now() / 1000) >= exp;
   }
 
+  function getSpac2Token() {
+    let token =
+      localStorage.getItem('auth_token') ||
+      localStorage.getItem('spac2_jwt') ||
+      localStorage.getItem('text2_jwt') ||
+      localStorage.getItem('spac2os_token') ||
+      localStorage.getItem('text2os_token') ||
+      localStorage.getItem('text2_auth_token') ||
+      '';
+    if (!token && document.cookie) {
+      const m = document.cookie.match(/(?:^|;\s*)auth_token=([^;]+)/);
+      if (m && m[1]) token = decodeURIComponent(m[1]);
+    }
+    if (!token) {
+      token = readCookie('spac2_jwt') || '';
+    }
+    return token.trim();
+  }
+
+  function applyRefreshedSpac2Token(res) {
+    try {
+      const newToken = res?.headers?.get('X-New-Spac2-Token');
+      if (newToken && newToken.trim()) {
+        const clean = newToken.trim();
+        localStorage.setItem('auth_token', clean);
+        state.token = clean;
+      }
+    } catch {}
+  }
+
   function loadSharedSpac2Session() {
     const cookieToken = readCookie('auth_token') || readCookie('spac2_jwt') || null;
 
     // On orbit.spac2.com, if shared .spac2.com auth cookies were cleared (logged out on spac2.com),
     // immediately wipe Orbit's stale localStorage session so it never shows the old account!
-    if (IS_ORBIT_SUBDOMAIN && !cookieToken && (localStorage.getItem('auth_token') || localStorage.getItem('spac2_jwt') || localStorage.getItem('spac2_user'))) {
+    if (
+      IS_ORBIT_SUBDOMAIN &&
+      !cookieToken &&
+      (localStorage.getItem('auth_token') ||
+        localStorage.getItem('spac2_jwt') ||
+        localStorage.getItem('text2_jwt') ||
+        localStorage.getItem('spac2os_token') ||
+        localStorage.getItem('text2os_token') ||
+        localStorage.getItem('text2_auth_token') ||
+        localStorage.getItem('spac2_user'))
+    ) {
       clearSharedSpac2Session();
       return;
     }
 
-    const token =
-      cookieToken ||
-      localStorage.getItem('auth_token') ||
-      localStorage.getItem('spac2_jwt') ||
-      localStorage.getItem('spac2os_token') ||
-      null;
+    const token = getSpac2Token() || null;
 
     if (!token || isTokenExpired(token)) {
       clearSharedSpac2Session();
@@ -230,22 +267,25 @@
   function clearSharedSpac2Session() {
     const keys = [
       'auth_token', 'spac2_jwt', 'text2_jwt', 'spac2_user', 'text2_user',
-      'user-profile', 'spac2os_token', 'text2os_token', 'spac2os_user_id',
-      'text2os_user_id', 'user_id', 'spac2os_username', 'text2os_username',
-      'username', 'spac2os_user_email', 'text2os_user_email', 'email',
+      'user-profile', 'spac2os_token', 'text2os_token', 'text2_auth_token',
+      'spac2os_user_id', 'text2os_user_id', 'user_id', 'spac2os_username',
+      'text2os_username', 'username', 'spac2os_user_email', 'text2os_user_email', 'email',
     ];
     keys.forEach((k) => localStorage.removeItem(k));
     const domainAttr = window.location.hostname.endsWith('.spac2.com') || window.location.hostname === 'spac2.com'
       ? '; domain=.spac2.com'
       : '';
-    document.cookie = 'auth_token=; path=/; max-age=0; SameSite=Lax';
-    document.cookie = 'spac2_jwt=; path=/; max-age=0; SameSite=Lax';
-    document.cookie = 'user-profile=; path=/; max-age=0; SameSite=Lax';
-    if (domainAttr) {
-      document.cookie = `auth_token=; path=/; max-age=0; SameSite=Lax${domainAttr}`;
-      document.cookie = `spac2_jwt=; path=/; max-age=0; SameSite=Lax${domainAttr}`;
-      document.cookie = `user-profile=; path=/; max-age=0; SameSite=Lax${domainAttr}`;
-    }
+    const cookiePaths = ['/', '/cloud', '/cloud/', '/cloud/account', '/cloud/account/'];
+    cookiePaths.forEach((p) => {
+      document.cookie = `auth_token=; path=${p}; max-age=0; SameSite=Lax`;
+      document.cookie = `spac2_jwt=; path=${p}; max-age=0; SameSite=Lax`;
+      document.cookie = `user-profile=; path=${p}; max-age=0; SameSite=Lax`;
+      if (domainAttr) {
+        document.cookie = `auth_token=; path=${p}; max-age=0; SameSite=Lax${domainAttr}`;
+        document.cookie = `spac2_jwt=; path=${p}; max-age=0; SameSite=Lax${domainAttr}`;
+        document.cookie = `user-profile=; path=${p}; max-age=0; SameSite=Lax${domainAttr}`;
+      }
+    });
     state.token = null;
     state.user = null;
   }
@@ -256,12 +296,13 @@
     sessionExpiredHandling = true;
     clearSharedSpac2Session();
     try { showToast(message); } catch {}
-    setTimeout(redirectToSpac2Login, 500);
+    setTimeout(() => redirectToSpac2Login(true), 500);
   }
 
-  function redirectToSpac2Login() {
+  function redirectToSpac2Login(sessionExpired = false) {
     const redirect = encodeURIComponent(window.location.href);
-    window.location.href = `${CONFIG.ACCOUNT_LOGIN_URL}?auto=1&redirect=${redirect}`;
+    const query = sessionExpired ? `session_expired=1&redirect=${redirect}` : `redirect=${redirect}`;
+    window.location.href = `${CONFIG.ACCOUNT_LOGIN_URL}?${query}`;
   }
 
   function requireAuth() {
@@ -373,15 +414,18 @@
   }
 
   async function refreshSpac2ProfileFromMainApi() {
-    if (!state.token) return;
+    const token = getSpac2Token() || state.token;
+    if (!token) return;
     const base = (localStorage.getItem('server-url') || CONFIG.SPAC2_API_URL).replace(/\/+$/, '');
     const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
     const timerId = controller ? setTimeout(() => controller.abort(), 6000) : null;
     try {
       const res = await fetch(`${base}/api/auth/me`, {
-        headers: { Authorization: `Bearer ${state.token}` },
+        headers: { Authorization: `Bearer ${token}` },
+        credentials: 'include',
         signal: controller ? controller.signal : undefined,
       });
+      applyRefreshedSpac2Token(res);
       if (res.status === 401) {
         handleSessionExpired();
         return;
@@ -421,8 +465,9 @@
 
   let lastSessionVerifyAt = 0;
   async function verifyActiveSessionOrLogout(force = false) {
-    if (!state.token) return;
-    if (isTokenExpired(state.token)) {
+    const token = getSpac2Token() || state.token;
+    if (!token) return;
+    if (isTokenExpired(token)) {
       handleSessionExpired();
       return;
     }
@@ -430,12 +475,14 @@
     if (!force && now - lastSessionVerifyAt < 10000) return;
     lastSessionVerifyAt = now;
 
-    const base = (localStorage.getItem('auth-server-url') || 'https://sever.spac2.com').replace(/\/+$/, '');
+    const base = (localStorage.getItem('auth-server-url') || CONFIG.SPAC2_API_URL).replace(/\/+$/, '');
     try {
       const res = await fetch(`${base}/api/auth/verify`, {
         method: 'GET',
-        headers: { Authorization: `Bearer ${state.token}` },
+        headers: { Authorization: `Bearer ${token}` },
+        credentials: 'include',
       });
+      applyRefreshedSpac2Token(res);
       if (res.status === 401 || res.status === 403) {
         handleSessionExpired();
         return;
@@ -458,7 +505,8 @@
   });
   window.addEventListener('focus', () => verifyActiveSessionOrLogout(false));
   window.addEventListener('storage', (e) => {
-    if ((e.key === 'auth_token' || e.key === 'spac2_jwt') && !e.newValue && state.token) {
+    const tokenKeys = ['auth_token', 'spac2_jwt', 'text2_jwt', 'spac2os_token', 'text2os_token', 'text2_auth_token'];
+    if (tokenKeys.includes(e.key) && !e.newValue && state.token) {
       handleSessionExpired();
     }
   });
@@ -6600,16 +6648,15 @@
     const logoutBtn = document.getElementById('orbitLogoutBtn');
     if (logoutBtn) {
       logoutBtn.addEventListener('click', () => {
-        ['orbit_token', 'orbit_user', 'spac2_jwt', 'auth_token', 'spac2_user', 'user-profile'].forEach((k) => {
+        ['orbit_token', 'orbit_user'].forEach((k) => {
           try { localStorage.removeItem(k); } catch (_) {}
         });
-        state.token = null;
-        state.user = null;
+        clearSharedSpac2Session();
         try {
           const authChannel = new BroadcastChannel('spac2_auth_channel');
           authChannel.postMessage({ type: 'LOGOUT' });
         } catch (_) {}
-        window.location.href = 'https://spac2.com/account/profile?action=logout&from=orbit';
+        window.location.href = 'https://spac2.com/cloud/account/profile?action=logout';
       });
     }
 
