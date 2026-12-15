@@ -5,7 +5,7 @@
 ## Kiến trúc & Chia sẻ phiên đăng nhập
 
 1. **Một trung tâm tài khoản duy nhất (`/cloud/account/`)**:
-   - Người dùng đăng nhập/đăng ký tại `/cloud/account/login` và quản lý tên/ảnh đại diện tại `/cloud/account/profile`.
+   - Người dùng đăng nhập/đăng ký tại `/cloud/account/login` và quản lý tên/ảnh đại diện tại `/cloud/?tab=account`.
    - Phiên đăng nhập (`auth_token`, `spac2_jwt`, `spac2_user`, `user-profile`) được lưu đồng bộ qua `localStorage` và `cookie` (`Domain=.spac2.com; path=/; SameSite=Lax`), nên khi vào `/orbit/` người dùng đã tự động đăng nhập sẵn.
 2. **Cloudflare Worker (`orbit/api/cloudflare/worker/worker.js`)**:
    - Xác thực **Spac2 HS256 JWT** bằng WebCrypto (`SPAC2_JWT_SECRET` khớp với `api/config.py`).

@@ -18,7 +18,7 @@
     SPAC2_SYNC_URL: 'https://sync.sever.spac2.com',
     SPAC2_HOME_URL: `${SPAC2_ORIGIN}/cloud/`,
     ACCOUNT_LOGIN_URL: `${SPAC2_ORIGIN}/cloud/account/login`,
-    ACCOUNT_PROFILE_URL: `${SPAC2_ORIGIN}/cloud/account/profile`,
+    ACCOUNT_PROFILE_URL: `${SPAC2_ORIGIN}/cloud/?tab=account`,
     ACCOUNT_FORGOT_PASSWORD_URL: `${SPAC2_ORIGIN}/cloud/account/forgot-password`,
   };
 
@@ -6656,7 +6656,7 @@
           const authChannel = new BroadcastChannel('spac2_auth_channel');
           authChannel.postMessage({ type: 'LOGOUT' });
         } catch (_) {}
-        window.location.href = 'https://spac2.com/cloud/account/profile?action=logout';
+        window.location.href = 'https://spac2.com/cloud/?action=logout&from=orbit';
       });
     }
 
