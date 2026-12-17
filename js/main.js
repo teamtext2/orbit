@@ -6611,6 +6611,15 @@
           <span class="account-menu-chevron">${ICONS.chevron}</span>
         </button>
 
+        <button type="button" class="account-menu-item" id="openScheduledPostsBtn">
+          <svg class="account-menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="3" y="4" width="18" height="18" rx="3"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/><circle cx="15.5" cy="15.5" r="3.5"/><path d="M15.5 14v1.5l1 .8"/></svg>
+          <div class="account-menu-text">
+            <span class="account-menu-title">Scheduled posts</span>
+            <span class="account-menu-sub">Quản lý bài viết đã lên lịch đăng</span>
+          </div>
+          <span class="account-menu-chevron">${ICONS.chevron}</span>
+        </button>
+
         <button type="button" class="account-menu-item" id="openBlockedBtn">
           <svg class="account-menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="12" r="9"/><path d="m5.6 5.6 12.8 12.8"/></svg>
           <div class="account-menu-text">
@@ -6664,6 +6673,7 @@
     if (loginBtn) loginBtn.addEventListener('click', redirectToSpac2Login);
 
     document.getElementById('accountPushToggleBtn').addEventListener('click', togglePushNotifications);
+    document.getElementById('openScheduledPostsBtn')?.addEventListener('click', openScheduledPostsModal);
     document.getElementById('openBlockedBtn').addEventListener('click', openBlockedModal);
     document.getElementById('openHelpBtn').addEventListener('click', openHelpModal);
 
@@ -9022,59 +9032,64 @@
     return res.url;
   }
 
-  async function publishPost({ content, mediaItems = [], visibility, isNsfw = false, quotePost = null }) {
+  async function publishPost({ content, mediaItems = [], visibility, isNsfw = false, quotePost = null, scheduledAt = null, timezone = null }) {
     if (!content && mediaItems.length === 0 && !quotePost) return;
 
+    const isScheduled = Boolean(scheduledAt && Number.isFinite(Number(scheduledAt)));
     const previewUrls = mediaItems.map((m) => m.previewUrl).filter(Boolean);
     const mediaType = mediaItems.length ? mediaItems[0].type : '';
-
     const hasFileUpload = mediaItems.some((m) => m.file);
 
-    // 1. Show post IMMEDIATELY with Base64 / local preview
-    const optimisticPost = {
-      id: `post-${Date.now()}`,
-      user: {
-        handle: state.user.handle,
-        name: state.user.name,
-        avatar_url: state.user.avatar_url,
-        bio: state.user.bio,
-      },
-      content,
-      media_url: previewUrls[0] || '',
-      media_urls: previewUrls,
-      media_type: mediaType,
-      visibility: visibility || 'public',
-      is_nsfw: Boolean(isNsfw),
-      quote_post_id: quotePost ? quotePost.id : '',
-      quoted_post: quotePost || null,
-      created_at: Date.now(),
-      likes_count: 0,
-      comments_count: 0,
-      reposts_count: 0,
-      liked_by_me: false,
-      reposted_by_me: false,
-      comments: [],
-      _uploading: Boolean(hasFileUpload),
-      _uploadError: '',
-    };
+    let optimisticPost = null;
+    if (!isScheduled) {
+      // 1. Show post IMMEDIATELY with Base64 / local preview
+      optimisticPost = {
+        id: `post-${Date.now()}`,
+        user: {
+          handle: state.user.handle,
+          name: state.user.name,
+          avatar_url: state.user.avatar_url,
+          bio: state.user.bio,
+        },
+        content,
+        media_url: previewUrls[0] || '',
+        media_urls: previewUrls,
+        media_type: mediaType,
+        visibility: visibility || 'public',
+        is_nsfw: Boolean(isNsfw),
+        quote_post_id: quotePost ? quotePost.id : '',
+        quoted_post: quotePost || null,
+        created_at: Date.now(),
+        likes_count: 0,
+        comments_count: 0,
+        reposts_count: 0,
+        liked_by_me: false,
+        reposted_by_me: false,
+        comments: [],
+        _uploading: Boolean(hasFileUpload),
+        _uploadError: '',
+      };
 
-    if (quotePost) {
-      quotePost.reposts_count = (quotePost.reposts_count || 0) + 1;
-    }
+      if (quotePost) {
+        quotePost.reposts_count = (quotePost.reposts_count || 0) + 1;
+      }
 
-    state.posts.unshift(optimisticPost);
-    if (state.profilePosts.length || state.view === 'profile') {
-      state.profilePosts.unshift(optimisticPost);
+      state.posts.unshift(optimisticPost);
+      if (state.profilePosts.length || state.view === 'profile') {
+        state.profilePosts.unshift(optimisticPost);
+      }
+      saveDemoPosts();
+      renderActiveView();
     }
-    saveDemoPosts();
-    renderActiveView();
 
     // 2. Always attempt background compression (<200KB) + R2 upload + D1 save when authenticated
     if (!state.token) {
-      optimisticPost._uploading = false;
-      optimisticPost._uploadError = 'Not signed in';
+      if (optimisticPost) {
+        optimisticPost._uploading = false;
+        optimisticPost._uploadError = 'Not signed in';
+        renderActiveView();
+      }
       showToast('Please sign in to publish posts.');
-      renderActiveView();
       return;
     }
 
@@ -9105,20 +9120,32 @@
           );
         }
 
+        const payload = {
+          content,
+          media_url: finalUrls[0] || '',
+          media_urls: finalUrls,
+          media_type: mediaType,
+          visibility: visibility || 'public',
+          is_nsfw: Boolean(isNsfw),
+          quote_post_id: quotePost ? quotePost.id : '',
+        };
+        if (isScheduled) {
+          payload.scheduled_at = Number(scheduledAt);
+          payload.timezone = timezone || detectDeviceTimezone();
+        }
+
         const res = await apiFetch('/api/posts', {
           method: 'POST',
-          body: JSON.stringify({
-            content,
-            media_url: finalUrls[0] || '',
-            media_urls: finalUrls,
-            media_type: mediaType,
-            visibility: visibility || 'public',
-            is_nsfw: Boolean(isNsfw),
-            quote_post_id: quotePost ? quotePost.id : '',
-          }),
+          body: JSON.stringify(payload),
         });
 
         state.workerOnline = true;
+        if (isScheduled) {
+          const tz = payload.timezone;
+          showToast(`Đã lên lịch đăng bài (${formatZonedDateTime(payload.scheduled_at, tz)} • ${formatUtcOffsetLabel(getTimezoneOffsetMinutesAt(payload.scheduled_at, tz))})`);
+          return;
+        }
+
         if (res && res.post) {
           optimisticPost.id = res.post.id;
           optimisticPost.media_url = res.post.media_url || finalUrls[0] || '';
@@ -9134,9 +9161,13 @@
         state.feedCache[state.feedTab] = { posts: state.posts, hasMore: state.feedHasMore };
         showToast('Done');
       } catch (err) {
-        optimisticPost._uploading = false;
-        optimisticPost._uploadError = err.message || 'Upload failed';
-        showToast(`Post failed: ${optimisticPost._uploadError}`);
+        if (optimisticPost) {
+          optimisticPost._uploading = false;
+          optimisticPost._uploadError = err.message || 'Upload failed';
+          showToast(`Post failed: ${optimisticPost._uploadError}`);
+        } else {
+          showToast(err.message || 'Không thể lên lịch bài viết.');
+        }
       } finally {
         state.backgroundUploads = Math.max(0, state.backgroundUploads - 1);
         updateUploadStatusUI();
@@ -9330,6 +9361,573 @@
     window.visualViewport.addEventListener('scroll', syncComposeModalViewport);
   }
 
+  // --- Post Scheduling & Country Timezone Engine ---
+  const CURATED_TIMEZONES = [
+    { tz: 'Asia/Ho_Chi_Minh', label: 'Việt Nam — Hồ Chí Minh / Hà Nội', keywords: 'vietnam vn saigon hanoi +07' },
+    { tz: 'Asia/Bangkok', label: 'Thái Lan — Bangkok', keywords: 'thailand bangkok +07' },
+    { tz: 'Asia/Singapore', label: 'Singapore', keywords: 'singapore sg +08' },
+    { tz: 'Asia/Tokyo', label: 'Nhật Bản — Tokyo', keywords: 'japan tokyo jp +09' },
+    { tz: 'Asia/Seoul', label: 'Hàn Quốc — Seoul', keywords: 'korea seoul kr +09' },
+    { tz: 'Asia/Taipei', label: 'Đài Loan — Taipei', keywords: 'taiwan taipei tw +08' },
+    { tz: 'Asia/Shanghai', label: 'Trung Quốc — Bắc Kinh / Thượng Hải', keywords: 'china beijing shanghai cn +08' },
+    { tz: 'Asia/Hong_Kong', label: 'Hồng Kông', keywords: 'hong kong hk +08' },
+    { tz: 'Asia/Manila', label: 'Philippines — Manila', keywords: 'philippines manila ph +08' },
+    { tz: 'Asia/Kuala_Lumpur', label: 'Malaysia — Kuala Lumpur', keywords: 'malaysia kuala lumpur my +08' },
+    { tz: 'Asia/Jakarta', label: 'Indonesia — Jakarta', keywords: 'indonesia jakarta id +07' },
+    { tz: 'Asia/Kolkata', label: 'Ấn Độ — New Delhi / Mumbai', keywords: 'india delhi mumbai kolkata in +05:30' },
+    { tz: 'Asia/Dubai', label: 'UAE — Dubai', keywords: 'uae dubai ae +04' },
+    { tz: 'Europe/London', label: 'Anh — London', keywords: 'uk united kingdom london gb +00 +01' },
+    { tz: 'Europe/Paris', label: 'Pháp — Paris', keywords: 'france paris fr +01 +02' },
+    { tz: 'Europe/Berlin', label: 'Đức — Berlin', keywords: 'germany berlin de +01 +02' },
+    { tz: 'Europe/Moscow', label: 'Nga — Moscow', keywords: 'russia moscow ru +03' },
+    { tz: 'America/New_York', label: 'Hoa Kỳ (Đông) — New York', keywords: 'usa us new york est edt -05 -04' },
+    { tz: 'America/Chicago', label: 'Hoa Kỳ (Trung) — Chicago', keywords: 'usa us chicago cst cdt -06 -05' },
+    { tz: 'America/Los_Angeles', label: 'Hoa Kỳ (Tây) — Los Angeles', keywords: 'usa us los angeles california pst pdt -08 -07' },
+    { tz: 'America/Toronto', label: 'Canada — Toronto', keywords: 'canada toronto ca -05 -04' },
+    { tz: 'America/Sao_Paulo', label: 'Brazil — São Paulo', keywords: 'brazil sao paulo br -03' },
+    { tz: 'Australia/Sydney', label: 'Úc — Sydney', keywords: 'australia sydney au +10 +11' },
+    { tz: 'Pacific/Auckland', label: 'New Zealand — Auckland', keywords: 'new zealand auckland nz +12 +13' },
+    { tz: 'UTC', label: 'Giờ chuẩn quốc tế (UTC)', keywords: 'utc gmt +00' },
+  ];
+
+  function detectDeviceTimezone() {
+    try {
+      return Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Ho_Chi_Minh';
+    } catch {
+      return 'Asia/Ho_Chi_Minh';
+    }
+  }
+
+  function getZonedParts(utcMs, timeZone) {
+    const dtf = new Intl.DateTimeFormat('en-US', {
+      timeZone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hourCycle: 'h23',
+    });
+    const map = {};
+    for (const part of dtf.formatToParts(new Date(utcMs))) {
+      if (part.type !== 'literal') map[part.type] = Number(part.value);
+    }
+    return map;
+  }
+
+  function getTimezoneOffsetMinutesAt(utcMs, timeZone) {
+    try {
+      const p = getZonedParts(utcMs, timeZone);
+      const asUtc = Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second);
+      return Math.round((asUtc - utcMs) / 60000);
+    } catch {
+      return 0;
+    }
+  }
+
+  function formatUtcOffsetLabel(offsetMinutes) {
+    const sign = offsetMinutes >= 0 ? '+' : '-';
+    const abs = Math.abs(offsetMinutes);
+    const hh = String(Math.floor(abs / 60)).padStart(2, '0');
+    const mm = String(abs % 60).padStart(2, '0');
+    return `UTC${sign}${hh}:${mm}`;
+  }
+
+  function utcMsToZonedDateAndTime(utcMs, timeZone) {
+    try {
+      const p = getZonedParts(utcMs, timeZone);
+      const dateStr = `${String(p.year).padStart(4, '0')}-${String(p.month).padStart(2, '0')}-${String(p.day).padStart(2, '0')}`;
+      const timeStr = `${String(p.hour).padStart(2, '0')}:${String(p.minute).padStart(2, '0')}`;
+      return { dateStr, timeStr };
+    } catch {
+      const d = new Date(utcMs);
+      const dateStr = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+      const timeStr = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+      return { dateStr, timeStr };
+    }
+  }
+
+  function zonedDateTimeToUtcMs(dateStr, timeStr, timeZone) {
+    const dm = String(dateStr || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    const tm = String(timeStr || '').match(/^(\d{2}):(\d{2})$/);
+    if (!dm || !tm) return NaN;
+    const year = Number(dm[1]);
+    const month = Number(dm[2]);
+    const day = Number(dm[3]);
+    const hour = Number(tm[1]);
+    const minute = Number(tm[2]);
+    const naiveUtc = Date.UTC(year, month - 1, day, hour, minute, 0);
+    const off1 = getTimezoneOffsetMinutesAt(naiveUtc, timeZone);
+    const guess1 = naiveUtc - off1 * 60000;
+    const off2 = getTimezoneOffsetMinutesAt(guess1, timeZone);
+    return naiveUtc - off2 * 60000;
+  }
+
+  function formatZonedDateTime(utcMs, timeZone) {
+    try {
+      return new Intl.DateTimeFormat('vi-VN', {
+        timeZone,
+        weekday: 'short',
+        day: '2-digit',
+        month: '2-digit',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+        hourCycle: 'h23',
+      }).format(new Date(utcMs));
+    } catch {
+      return new Date(utcMs).toLocaleString();
+    }
+  }
+
+  function formatCountdownLabel(targetMs) {
+    const diffMs = targetMs - Date.now();
+    if (diffMs <= 0) return 'Đã quá giờ';
+    const totalMin = Math.round(diffMs / 60000);
+    if (totalMin < 60) return `Sau ${totalMin} phút`;
+    const hours = Math.floor(totalMin / 60);
+    const mins = totalMin % 60;
+    if (hours < 24) return mins ? `Sau ${hours} giờ ${mins} phút` : `Sau ${hours} giờ`;
+    const days = Math.floor(hours / 24);
+    const remHours = hours % 24;
+    return remHours ? `Sau ${days} ngày ${remHours} giờ` : `Sau ${days} ngày`;
+  }
+
+  function getTimezoneDisplayLabel(tz) {
+    const curated = CURATED_TIMEZONES.find((item) => item.tz === tz);
+    if (curated) return curated.label;
+    return tz.replace(/_/g, ' ').replace(/\//g, ' — ');
+  }
+
+  let cachedAllTimezones = null;
+  function getAllTimezonesList() {
+    if (cachedAllTimezones) return cachedAllTimezones;
+    const map = new Map();
+    for (const item of CURATED_TIMEZONES) {
+      map.set(item.tz, item);
+    }
+    try {
+      if (typeof Intl.supportedValuesOf === 'function') {
+        for (const tz of Intl.supportedValuesOf('timeZone')) {
+          if (!map.has(tz)) {
+            map.set(tz, {
+              tz,
+              label: tz.replace(/_/g, ' ').replace(/\//g, ' — '),
+              keywords: tz.toLowerCase().replace(/[_/]/g, ' '),
+            });
+          }
+        }
+      }
+    } catch {}
+    cachedAllTimezones = Array.from(map.values());
+    return cachedAllTimezones;
+  }
+
+  const scheduleDraft = {
+    timezone: detectDeviceTimezone(),
+    scheduledAt: Date.now() + 3600000,
+    onConfirm: null,
+    onClear: null,
+    allowClear: false,
+  };
+
+  function updateComposeScheduleUI() {
+    const banner = document.getElementById('composeScheduleBanner');
+    const summaryEl = document.getElementById('composeScheduleSummary');
+    const btn = document.getElementById('composeScheduleBtn');
+    const submitBtn = document.getElementById('composeSubmitBtn');
+    if (state.composeSchedule && state.composeSchedule.scheduledAt) {
+      const { scheduledAt, timezone } = state.composeSchedule;
+      const offsetStr = formatUtcOffsetLabel(getTimezoneOffsetMinutesAt(scheduledAt, timezone));
+      if (banner && summaryEl) {
+        summaryEl.textContent = `Lên lịch: ${formatZonedDateTime(scheduledAt, timezone)} (${offsetStr})`;
+        banner.hidden = false;
+      }
+      if (btn) btn.classList.add('is-active');
+      if (submitBtn) submitBtn.textContent = 'Lên lịch';
+    } else {
+      if (banner) banner.hidden = true;
+      if (btn) btn.classList.remove('is-active');
+      if (submitBtn) submitBtn.textContent = 'Post';
+    }
+  }
+
+  function renderTimezoneDrawerList(query = '') {
+    const listEl = document.getElementById('scheduleTzList');
+    if (!listEl) return;
+    const q = String(query || '').trim().toLowerCase();
+    const now = Date.now();
+    const all = getAllTimezonesList();
+    const filtered = all.filter((item) => {
+      if (!q) return true;
+      const off = formatUtcOffsetLabel(getTimezoneOffsetMinutesAt(now, item.tz)).toLowerCase();
+      return (
+        item.tz.toLowerCase().includes(q) ||
+        item.label.toLowerCase().includes(q) ||
+        item.keywords.includes(q) ||
+        off.includes(q)
+      );
+    }).slice(0, 80);
+
+    if (!filtered.length) {
+      listEl.innerHTML = '<div style="padding:12px; text-align:center; font-size:13px; color:var(--text-muted);">Không tìm thấy múi giờ phù hợp.</div>';
+      return;
+    }
+
+    listEl.innerHTML = filtered
+      .map((item) => {
+        const off = formatUtcOffsetLabel(getTimezoneOffsetMinutesAt(now, item.tz));
+        const current = utcMsToZonedDateAndTime(now, item.tz).timeStr;
+        const selected = item.tz === scheduleDraft.timezone;
+        return `
+          <button type="button" class="ios-tz-item${selected ? ' is-selected' : ''}" data-tz="${escapeHtml(item.tz)}" role="option" aria-selected="${selected}">
+            <span class="ios-tz-item-left">
+              <strong>${escapeHtml(item.label)}</strong>
+              <span>${escapeHtml(item.tz)} • ${off}</span>
+            </span>
+            <span class="ios-tz-item-right">${current}</span>
+          </button>
+        `;
+      })
+      .join('');
+  }
+
+  function syncScheduleModalUI() {
+    const dateInput = document.getElementById('scheduleDateInput');
+    const timeInput = document.getElementById('scheduleTimeInput');
+    const heroDisplay = document.getElementById('scheduleHeroDisplay');
+    const countdownBadge = document.getElementById('scheduleCountdownBadge');
+    const heroTzPill = document.getElementById('scheduleHeroTzPill');
+    const heroLocalCompare = document.getElementById('scheduleHeroLocalCompare');
+    const countryLabel = document.getElementById('scheduleTzCountryLabel');
+    const metaLabel = document.getElementById('scheduleTzMetaLabel');
+    const errorBox = document.getElementById('scheduleErrorBox');
+    const confirmBtn = document.getElementById('scheduleConfirmBtn');
+
+    const tz = scheduleDraft.timezone || detectDeviceTimezone();
+    const { dateStr, timeStr } = utcMsToZonedDateAndTime(scheduleDraft.scheduledAt, tz);
+    if (dateInput && dateInput.value !== dateStr) dateInput.value = dateStr;
+    if (timeInput && timeInput.value !== timeStr) timeInput.value = timeStr;
+
+    const offsetLabel = formatUtcOffsetLabel(getTimezoneOffsetMinutesAt(scheduleDraft.scheduledAt, tz));
+    if (heroDisplay) heroDisplay.textContent = formatZonedDateTime(scheduleDraft.scheduledAt, tz);
+    if (countdownBadge) countdownBadge.textContent = formatCountdownLabel(scheduleDraft.scheduledAt);
+    if (heroTzPill) heroTzPill.textContent = offsetLabel;
+    if (countryLabel) countryLabel.textContent = getTimezoneDisplayLabel(tz);
+    if (metaLabel) metaLabel.textContent = `${tz} • ${offsetLabel}`;
+
+    const deviceTz = detectDeviceTimezone();
+    if (heroLocalCompare) {
+      if (deviceTz && deviceTz !== tz) {
+        const localOff = formatUtcOffsetLabel(getTimezoneOffsetMinutesAt(scheduleDraft.scheduledAt, deviceTz));
+        heroLocalCompare.textContent = `Giờ thiết bị của bạn (${localOff}): ${formatZonedDateTime(scheduleDraft.scheduledAt, deviceTz)}`;
+        heroLocalCompare.hidden = false;
+      } else {
+        heroLocalCompare.hidden = true;
+      }
+    }
+
+    const minValid = Date.now() + 60000;
+    const maxValid = Date.now() + 365 * 86400000;
+    let errMsg = '';
+    if (!Number.isFinite(scheduleDraft.scheduledAt) || scheduleDraft.scheduledAt < minValid) {
+      errMsg = 'Thời gian lên lịch phải cách hiện tại ít nhất 1 phút.';
+    } else if (scheduleDraft.scheduledAt > maxValid) {
+      errMsg = 'Chỉ hỗ trợ lên lịch tối đa trong vòng 1 năm tới.';
+    }
+
+    if (errorBox) {
+      errorBox.textContent = errMsg;
+      errorBox.hidden = !errMsg;
+    }
+    if (confirmBtn) confirmBtn.disabled = Boolean(errMsg);
+  }
+
+  function openScheduleModal(options = {}) {
+    const modal = document.getElementById('scheduleModal');
+    if (!modal) return;
+    const initialTz = options.timezone || state.composeSchedule?.timezone || detectDeviceTimezone();
+    const initialAt = options.scheduledAt || state.composeSchedule?.scheduledAt || (Date.now() + 3600000);
+    scheduleDraft.timezone = initialTz;
+    scheduleDraft.scheduledAt = Math.max(initialAt, Date.now() + 120000);
+    scheduleDraft.onConfirm = typeof options.onConfirm === 'function' ? options.onConfirm : null;
+    scheduleDraft.onClear = typeof options.onClear === 'function' ? options.onClear : null;
+    scheduleDraft.allowClear = Boolean(options.allowClear ?? state.composeSchedule);
+
+    const clearBtn = document.getElementById('scheduleClearBtn');
+    if (clearBtn) clearBtn.hidden = !scheduleDraft.allowClear;
+
+    const drawer = document.getElementById('scheduleTzDrawer');
+    const toggleBtn = document.getElementById('scheduleTzToggleBtn');
+    if (drawer) drawer.hidden = true;
+    if (toggleBtn) toggleBtn.setAttribute('aria-expanded', 'false');
+
+    document.querySelectorAll('#schedulePresets .ios-preset-chip').forEach((c) => c.classList.remove('is-active'));
+    syncScheduleModalUI();
+    modal.hidden = false;
+  }
+
+  function closeScheduleModal() {
+    const modal = document.getElementById('scheduleModal');
+    if (modal) modal.hidden = true;
+  }
+
+  function initScheduleModalEvents() {
+    const modal = document.getElementById('scheduleModal');
+    if (!modal || modal.dataset.bound === '1') return;
+    modal.dataset.bound = '1';
+
+    document.getElementById('composeScheduleBtn')?.addEventListener('click', () => {
+      openScheduleModal({
+        allowClear: Boolean(state.composeSchedule),
+        onConfirm: ({ scheduledAt, timezone }) => {
+          state.composeSchedule = { scheduledAt, timezone };
+          updateComposeScheduleUI();
+        },
+        onClear: () => {
+          state.composeSchedule = null;
+          updateComposeScheduleUI();
+        },
+      });
+    });
+
+    document.getElementById('composeScheduleEditBtn')?.addEventListener('click', () => {
+      document.getElementById('composeScheduleBtn')?.click();
+    });
+
+    document.getElementById('composeScheduleClearBtn')?.addEventListener('click', () => {
+      state.composeSchedule = null;
+      updateComposeScheduleUI();
+    });
+
+    document.getElementById('scheduleCancelBtn')?.addEventListener('click', closeScheduleModal);
+    modal.addEventListener('click', (e) => {
+      if (e.target === modal) closeScheduleModal();
+    });
+
+    document.getElementById('scheduleConfirmBtn')?.addEventListener('click', () => {
+      if (scheduleDraft.scheduledAt < Date.now() + 60000) return;
+      const result = {
+        scheduledAt: scheduleDraft.scheduledAt,
+        timezone: scheduleDraft.timezone,
+      };
+      closeScheduleModal();
+      if (scheduleDraft.onConfirm) {
+        scheduleDraft.onConfirm(result);
+      } else {
+        state.composeSchedule = result;
+        updateComposeScheduleUI();
+      }
+    });
+
+    document.getElementById('scheduleClearBtn')?.addEventListener('click', () => {
+      closeScheduleModal();
+      if (scheduleDraft.onClear) {
+        scheduleDraft.onClear();
+      } else {
+        state.composeSchedule = null;
+        updateComposeScheduleUI();
+      }
+    });
+
+    const handleDateTimeChange = () => {
+      const d = document.getElementById('scheduleDateInput')?.value;
+      const t = document.getElementById('scheduleTimeInput')?.value;
+      const utcMs = zonedDateTimeToUtcMs(d, t, scheduleDraft.timezone);
+      if (Number.isFinite(utcMs)) {
+        scheduleDraft.scheduledAt = utcMs;
+        document.querySelectorAll('#schedulePresets .ios-preset-chip').forEach((c) => c.classList.remove('is-active'));
+        syncScheduleModalUI();
+      }
+    };
+    document.getElementById('scheduleDateInput')?.addEventListener('change', handleDateTimeChange);
+    document.getElementById('scheduleTimeInput')?.addEventListener('change', handleDateTimeChange);
+
+    document.querySelectorAll('.ios-nudge-btn[data-nudge-min]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const mins = Number(btn.dataset.nudgeMin || 0);
+        scheduleDraft.scheduledAt = Math.max(Date.now() + 120000, scheduleDraft.scheduledAt + mins * 60000);
+        document.querySelectorAll('#schedulePresets .ios-preset-chip').forEach((c) => c.classList.remove('is-active'));
+        syncScheduleModalUI();
+      });
+    });
+
+    document.querySelectorAll('#schedulePresets .ios-preset-chip').forEach((chip) => {
+      chip.addEventListener('click', () => {
+        document.querySelectorAll('#schedulePresets .ios-preset-chip').forEach((c) => c.classList.remove('is-active'));
+        chip.classList.add('is-active');
+        const tz = scheduleDraft.timezone;
+        const now = Date.now();
+        const preset = chip.dataset.preset;
+        if (preset === '1h') {
+          scheduleDraft.scheduledAt = now + 3600000;
+        } else {
+          const pNow = getZonedParts(now, tz);
+          let targetDateUtc = Date.UTC(pNow.year, pNow.month - 1, pNow.day);
+          let hh = '08';
+          let mm = '00';
+          if (preset === 'tonight') {
+            hh = '20';
+            if (pNow.hour >= 20) targetDateUtc += 86400000;
+          } else if (preset === 'tomorrow_morning') {
+            targetDateUtc += 86400000;
+            hh = '08';
+          } else if (preset === 'tomorrow_afternoon') {
+            targetDateUtc += 86400000;
+            hh = '14';
+          } else if (preset === 'weekend') {
+            const dayOfWeek = new Date(targetDateUtc).getUTCDay();
+            const daysUntilSat = (6 - dayOfWeek + 7) % 7 || 7;
+            targetDateUtc += daysUntilSat * 86400000;
+            hh = '09';
+          }
+          const td = new Date(targetDateUtc);
+          const dateStr = `${td.getUTCFullYear()}-${String(td.getUTCMonth() + 1).padStart(2, '0')}-${String(td.getUTCDate()).padStart(2, '0')}`;
+          const utcMs = zonedDateTimeToUtcMs(dateStr, `${hh}:${mm}`, tz);
+          if (Number.isFinite(utcMs)) scheduleDraft.scheduledAt = utcMs;
+        }
+        syncScheduleModalUI();
+      });
+    });
+
+    const tzToggleBtn = document.getElementById('scheduleTzToggleBtn');
+    const tzDrawer = document.getElementById('scheduleTzDrawer');
+    const tzSearch = document.getElementById('scheduleTzSearchInput');
+    tzToggleBtn?.addEventListener('click', () => {
+      const opening = tzDrawer.hidden;
+      tzDrawer.hidden = !opening;
+      tzToggleBtn.setAttribute('aria-expanded', opening ? 'true' : 'false');
+      if (opening) {
+        if (tzSearch) tzSearch.value = '';
+        renderTimezoneDrawerList('');
+        setTimeout(() => tzSearch?.focus(), 60);
+      }
+    });
+
+    tzSearch?.addEventListener('input', () => {
+      renderTimezoneDrawerList(tzSearch.value);
+    });
+
+    document.getElementById('scheduleTzList')?.addEventListener('click', (e) => {
+      const btn = e.target.closest('.ios-tz-item[data-tz]');
+      if (!btn) return;
+      const newTz = btn.dataset.tz;
+      if (!newTz) return;
+      const oldDateStr = document.getElementById('scheduleDateInput')?.value;
+      const oldTimeStr = document.getElementById('scheduleTimeInput')?.value;
+      scheduleDraft.timezone = newTz;
+      // Preserve wall-clock date/time in the newly selected country timezone
+      const recalc = zonedDateTimeToUtcMs(oldDateStr, oldTimeStr, newTz);
+      if (Number.isFinite(recalc)) scheduleDraft.scheduledAt = recalc;
+      if (tzDrawer) tzDrawer.hidden = true;
+      if (tzToggleBtn) tzToggleBtn.setAttribute('aria-expanded', 'false');
+      syncScheduleModalUI();
+    });
+
+    document.getElementById('scheduleTzAutoBtn')?.addEventListener('click', () => {
+      const autoTz = detectDeviceTimezone();
+      const oldDateStr = document.getElementById('scheduleDateInput')?.value;
+      const oldTimeStr = document.getElementById('scheduleTimeInput')?.value;
+      scheduleDraft.timezone = autoTz;
+      const recalc = zonedDateTimeToUtcMs(oldDateStr, oldTimeStr, autoTz);
+      if (Number.isFinite(recalc)) scheduleDraft.scheduledAt = recalc;
+      if (tzDrawer) tzDrawer.hidden = true;
+      if (tzToggleBtn) tzToggleBtn.setAttribute('aria-expanded', 'false');
+      syncScheduleModalUI();
+      showToast(`Đã chọn múi giờ tự động: ${autoTz}`);
+    });
+  }
+
+  async function openScheduledPostsModal() {
+    if (!requireAuth()) return;
+    const modal = document.getElementById('genericModal');
+    const box = document.getElementById('genericModalContent');
+    if (!modal || !box) return;
+
+    box.innerHTML = `
+      <div class="modal-head">
+        <h3>Bài viết đã lên lịch</h3>
+        <button type="button" class="icon-btn" id="closeSchedMgrBtn" aria-label="Close">×</button>
+      </div>
+      <div id="scheduledPostsMgrBody" style="display:flex; flex-direction:column; gap:10px; max-height:65dvh; overflow-y:auto;">
+        <p style="color:var(--text-muted); font-size:14px;">Đang tải danh sách...</p>
+      </div>
+    `;
+    modal.hidden = false;
+    document.getElementById('closeSchedMgrBtn')?.addEventListener('click', () => {
+      modal.hidden = true;
+    });
+
+    const renderList = async () => {
+      const bodyEl = document.getElementById('scheduledPostsMgrBody');
+      if (!bodyEl) return;
+      try {
+        const res = await apiFetch('/api/scheduled-posts');
+        const items = Array.isArray(res?.scheduled_posts) ? res.scheduled_posts : [];
+        if (!items.length) {
+          bodyEl.innerHTML = '<p style="color:var(--text-muted); font-size:14px; text-align:center; padding:18px 0;">Chưa có bài viết nào đang chờ đăng.</p>';
+          return;
+        }
+        bodyEl.innerHTML = items
+          .map((item) => {
+            const tz = item.timezone || 'UTC';
+            const off = formatUtcOffsetLabel(getTimezoneOffsetMinutesAt(item.scheduled_at, tz));
+            return `
+              <div class="scheduled-post-item" data-sched-id="${escapeHtml(item.id)}">
+                <div class="scheduled-post-meta">
+                  <span>🕒 ${escapeHtml(formatZonedDateTime(item.scheduled_at, tz))} (${escapeHtml(off)})</span>
+                  <span>${escapeHtml(formatCountdownLabel(item.scheduled_at))}</span>
+                </div>
+                <div class="scheduled-post-content">${escapeHtml(item.content || '(Bài viết có đính kèm media)')}</div>
+                <div class="scheduled-post-actions">
+                  <button type="button" class="btn-primary btn-sm" data-sched-action="publish">Đăng ngay</button>
+                  <button type="button" class="btn-secondary btn-sm" data-sched-action="reschedule">Đổi lịch</button>
+                  <button type="button" class="btn-secondary btn-sm" style="color:#ef4444;" data-sched-action="delete">Hủy lịch</button>
+                </div>
+              </div>
+            `;
+          })
+          .join('');
+
+        bodyEl.querySelectorAll('.scheduled-post-item').forEach((card) => {
+          const schedId = card.dataset.schedId;
+          const item = items.find((x) => x.id === schedId);
+          card.querySelector('[data-sched-action="publish"]')?.addEventListener('click', async () => {
+            await apiFetch(`/api/scheduled-posts/${encodeURIComponent(schedId)}/publish`, { method: 'POST' });
+            showToast('Đã đăng bài viết!');
+            await renderList();
+            syncWithWorker();
+          });
+          card.querySelector('[data-sched-action="reschedule"]')?.addEventListener('click', () => {
+            openScheduleModal({
+              scheduledAt: item?.scheduled_at,
+              timezone: item?.timezone,
+              allowClear: false,
+              onConfirm: async ({ scheduledAt, timezone }) => {
+                await apiFetch(`/api/scheduled-posts/${encodeURIComponent(schedId)}`, {
+                  method: 'PATCH',
+                  body: JSON.stringify({ scheduled_at: scheduledAt, timezone }),
+                });
+                showToast('Đã cập nhật lịch đăng bài.');
+                await renderList();
+              },
+            });
+          });
+          card.querySelector('[data-sched-action="delete"]')?.addEventListener('click', async () => {
+            await apiFetch(`/api/scheduled-posts/${encodeURIComponent(schedId)}`, { method: 'DELETE' });
+            showToast('Đã hủy lịch đăng bài.');
+            await renderList();
+          });
+        });
+      } catch (err) {
+        bodyEl.innerHTML = `<p style="color:#ef4444; font-size:14px;">${escapeHtml(err.message || 'Không thể tải danh sách.')}</p>`;
+      }
+    };
+
+    await renderList();
+  }
+
   // --- Compose Modal ---
   let composeCloseTimer = null;
   let composeOpenSeq = 0;
@@ -9357,6 +9955,7 @@
     if (nsfwToggle) nsfwToggle.checked = false;
     state.modalMediaItems = [];
     state.quotingPost = quotePost || null;
+    state.composeSchedule = null;
 
     let restoredDraft = false;
     if (!quotePost) {
@@ -9378,6 +9977,7 @@
 
     updateComposeModalMedia();
     updateComposeQuotePreview();
+    updateComposeScheduleUI();
     updateComposeCounter();
     updateDiscardDraftBtn(restoredDraft);
 
@@ -11316,6 +11916,7 @@
       const isNsfw = Boolean(document.getElementById('composeNsfwToggle')?.checked);
       const quotePost = state.quotingPost;
       const mediaItems = [...state.modalMediaItems];
+      const schedule = state.composeSchedule ? { ...state.composeSchedule } : null;
       closeComposeModal(true);
       await publishPost({
         content,
@@ -11323,10 +11924,15 @@
         visibility,
         isNsfw,
         quotePost,
+        scheduledAt: schedule ? schedule.scheduledAt : null,
+        timezone: schedule ? schedule.timezone : null,
       });
       state.modalMediaItems = [];
+      state.composeSchedule = null;
       renderActiveView();
     });
+
+    initScheduleModalEvents();
 
     // Desktop search
     const rightSearch = document.getElementById('rightSearchInput');

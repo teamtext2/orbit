@@ -7946,3 +7946,602 @@ body.is-call-view .floating-compose-fab {
 .inline-reply-composer-box .comment-media-preview {
   margin: 8px 0 0 36px;
 }
+
+
+/* ============================================================================
+   iOS-Style Post Scheduling Sheet & Composer Banner
+   ============================================================================ */
+
+#composeScheduleBtn.is-active {
+  color: var(--accent, #FC8424);
+  background: var(--accent-soft, rgba(252, 132, 36, 0.12));
+}
+
+.compose-schedule-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  margin-top: 10px;
+  border-radius: 14px;
+  background: var(--accent-soft, rgba(252, 132, 36, 0.1));
+  border: 1px solid rgba(252, 132, 36, 0.25);
+  color: var(--text, #0f1419);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.compose-schedule-banner[hidden] {
+  display: none;
+}
+
+.compose-schedule-banner-info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: var(--accent, #FC8424);
+}
+
+.compose-schedule-banner-info span {
+  color: var(--text, #0f1419);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.compose-schedule-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.compose-schedule-edit-btn {
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--bg, #fff);
+  border: 1px solid var(--border, rgba(15, 20, 25, 0.1));
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--accent, #FC8424);
+  cursor: pointer;
+}
+
+.compose-schedule-clear-btn {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 16px;
+  line-height: 1;
+  color: var(--text-muted, #536471);
+  background: rgba(15, 20, 25, 0.06);
+  cursor: pointer;
+}
+
+.schedule-modal-backdrop {
+  z-index: 260;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+}
+
+.ios-schedule-sheet {
+  width: 100%;
+  max-width: 680px;
+  max-height: min(90dvh, 820px);
+  display: flex;
+  flex-direction: column;
+  border-radius: 26px;
+  background: var(--bg-subtle, #f2f2f7);
+  color: var(--text, #0f1419);
+  border: 1px solid var(--border, rgba(15, 20, 25, 0.1));
+  box-shadow: 0 28px 70px rgba(15, 20, 25, 0.24), 0 4px 16px rgba(15, 20, 25, 0.08);
+  overflow: hidden;
+  animation: iosSheetPop 0.24s cubic-bezier(0.22, 1.2, 0.36, 1) both;
+}
+
+@keyframes iosSheetPop {
+  from {
+    opacity: 0;
+    transform: translateY(18px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.ios-sheet-grabber {
+  display: none;
+  width: 38px;
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(120, 120, 128, 0.36);
+  margin: 9px auto 2px;
+  flex-shrink: 0;
+}
+
+.schedule-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 18px;
+  background: var(--bg, #ffffff);
+  border-bottom: 1px solid var(--border, rgba(15, 20, 25, 0.08));
+  flex-shrink: 0;
+}
+
+.schedule-header-titles {
+  text-align: center;
+  min-width: 0;
+}
+
+.schedule-title {
+  margin: 0;
+  font-size: 16.5px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.schedule-subtitle {
+  display: block;
+  font-size: 12px;
+  color: var(--text-muted, #536471);
+  margin-top: 1px;
+}
+
+.ios-nav-btn {
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--accent, #FC8424);
+  padding: 6px 4px;
+}
+
+.ios-done-btn {
+  min-width: 72px;
+  border-radius: 999px;
+  font-weight: 700;
+}
+
+.schedule-body {
+  padding: 16px 18px 24px;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.ios-schedule-hero {
+  background: var(--bg, #ffffff);
+  border-radius: 20px;
+  padding: 16px 18px;
+  border: 1px solid var(--border, rgba(15, 20, 25, 0.08));
+  box-shadow: 0 2px 10px rgba(15, 20, 25, 0.03);
+}
+
+.ios-schedule-hero-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.ios-schedule-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  background: var(--accent-soft, rgba(252, 132, 36, 0.14));
+  color: var(--accent, #FC8424);
+}
+
+.ios-schedule-tz-pill {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-muted, #536471);
+  background: var(--bg-subtle, #f2f2f7);
+  padding: 4px 10px;
+  border-radius: 999px;
+}
+
+.ios-schedule-hero-time {
+  font-size: clamp(19px, 2.8vw, 24px);
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  line-height: 1.25;
+  color: var(--text, #0f1419);
+}
+
+.ios-schedule-hero-local {
+  margin-top: 6px;
+  font-size: 12.5px;
+  color: var(--text-muted, #536471);
+}
+
+.ios-schedule-section-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted, #536471);
+  padding: 0 6px;
+}
+
+.ios-schedule-presets {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding: 2px 2px 4px;
+}
+
+.ios-schedule-presets::-webkit-scrollbar {
+  display: none;
+}
+
+.ios-preset-chip {
+  flex-shrink: 0;
+  padding: 8px 14px;
+  border-radius: 999px;
+  background: var(--bg, #ffffff);
+  border: 1px solid var(--border, rgba(15, 20, 25, 0.1));
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text, #0f1419);
+  cursor: pointer;
+  transition: transform 0.14s ease, background 0.14s ease, border-color 0.14s ease;
+}
+
+.ios-preset-chip:hover {
+  border-color: var(--accent, #FC8424);
+}
+
+.ios-preset-chip.is-active {
+  background: var(--accent, #FC8424);
+  border-color: var(--accent, #FC8424);
+  color: #ffffff;
+}
+
+.ios-preset-chip:active {
+  transform: scale(0.96);
+}
+
+.ios-schedule-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  align-items: start;
+}
+
+.ios-schedule-col {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 0;
+}
+
+.ios-schedule-card {
+  background: var(--bg, #ffffff);
+  border-radius: 18px;
+  border: 1px solid var(--border, rgba(15, 20, 25, 0.08));
+  overflow: hidden;
+}
+
+.ios-schedule-row {
+  width: 100%;
+  min-height: 50px;
+  padding: 10px 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  background: transparent;
+  color: var(--text, #0f1419);
+  font-size: 14.5px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ios-row-label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.ios-row-icon {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  font-size: 15px;
+  flex-shrink: 0;
+}
+
+.ios-row-icon.is-blue { background: rgba(0, 122, 255, 0.14); }
+.ios-row-icon.is-orange { background: rgba(252, 132, 36, 0.16); }
+.ios-row-icon.is-indigo { background: rgba(88, 86, 214, 0.15); }
+
+.ios-row-divider {
+  height: 1px;
+  margin-left: 54px;
+  background: var(--border, rgba(15, 20, 25, 0.08));
+}
+
+.ios-native-input {
+  border: none;
+  background: var(--bg-subtle, #f2f2f7);
+  color: var(--text, #0f1419);
+  padding: 7px 11px;
+  border-radius: 10px;
+  font-size: 14px;
+  font-weight: 600;
+  font-family: inherit;
+  min-height: 36px;
+}
+
+.ios-schedule-nudge-row {
+  padding: 10px 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ios-nudge-caption {
+  font-size: 13px;
+  color: var(--text-muted, #536471);
+  font-weight: 600;
+}
+
+.ios-nudge-btns {
+  display: flex;
+  gap: 6px;
+}
+
+.ios-nudge-btn {
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: var(--bg-subtle, #f2f2f7);
+  color: var(--text, #0f1419);
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.ios-nudge-btn:hover {
+  background: var(--accent-soft, rgba(252, 132, 36, 0.14));
+  color: var(--accent, #FC8424);
+}
+
+.ios-auto-tz-btn {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--accent, #FC8424);
+  text-transform: none;
+  letter-spacing: 0;
+  cursor: pointer;
+}
+
+.ios-tz-selected-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.ios-tz-selected-text strong {
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ios-tz-selected-text small {
+  font-size: 12px;
+  color: var(--text-muted, #536471);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ios-tz-chevron {
+  font-size: 18px;
+  color: var(--text-muted, #536471);
+  transition: transform 0.2s ease;
+  flex-shrink: 0;
+}
+
+.ios-tz-trigger[aria-expanded="true"] .ios-tz-chevron {
+  transform: rotate(180deg);
+}
+
+.ios-tz-drawer {
+  border-top: 1px solid var(--border, rgba(15, 20, 25, 0.08));
+  padding: 10px 12px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ios-tz-drawer[hidden] {
+  display: none;
+}
+
+.ios-tz-search-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 11px;
+  border-radius: 12px;
+  background: var(--bg-subtle, #f2f2f7);
+  color: var(--text-muted, #536471);
+}
+
+.ios-tz-search {
+  width: 100%;
+  border: none;
+  background: transparent;
+  color: var(--text, #0f1419);
+  font-size: 13.5px;
+  outline: none;
+}
+
+.ios-tz-list {
+  max-height: 220px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ios-tz-item {
+  width: 100%;
+  padding: 9px 10px;
+  border-radius: 11px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  text-align: left;
+  cursor: pointer;
+  color: var(--text, #0f1419);
+}
+
+.ios-tz-item:hover {
+  background: var(--bg-subtle, #f2f2f7);
+}
+
+.ios-tz-item.is-selected {
+  background: var(--accent-soft, rgba(252, 132, 36, 0.14));
+}
+
+.ios-tz-item-left {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.ios-tz-item-left strong {
+  font-size: 13.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ios-tz-item-left span {
+  font-size: 11.5px;
+  color: var(--text-muted, #536471);
+}
+
+.ios-tz-item-right {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--accent, #FC8424);
+  flex-shrink: 0;
+}
+
+.ios-schedule-error {
+  padding: 10px 14px;
+  border-radius: 14px;
+  background: rgba(239, 68, 68, 0.12);
+  color: #dc2626;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.ios-schedule-error[hidden] {
+  display: none;
+}
+
+.ios-schedule-clear-btn {
+  width: 100%;
+  padding: 13px;
+  border-radius: 16px;
+  background: var(--bg, #ffffff);
+  border: 1px solid var(--border, rgba(15, 20, 25, 0.08));
+  color: #ef4444;
+  font-size: 14.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.ios-schedule-clear-btn[hidden] {
+  display: none;
+}
+
+/* Scheduled Posts Manager Card inside Account / Modal */
+.scheduled-post-item {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: 16px;
+  background: var(--bg-subtle, #f2f2f7);
+  border: 1px solid var(--border, rgba(15, 20, 25, 0.08));
+}
+
+.scheduled-post-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--accent, #FC8424);
+}
+
+.scheduled-post-content {
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--text, #0f1419);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.scheduled-post-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+@media (max-width: 720px) {
+  .schedule-modal-backdrop {
+    align-items: flex-end;
+    padding: 0;
+  }
+
+  .ios-schedule-sheet {
+    max-width: 100%;
+    max-height: 92dvh;
+    border-radius: 26px 26px 0 0;
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+
+  .ios-sheet-grabber {
+    display: block;
+  }
+
+  .ios-schedule-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .ios-tz-list {
+    max-height: 200px;
+  }
+}

@@ -50,6 +50,28 @@ CREATE INDEX IF NOT EXISTS idx_posts_feed_latest ON posts(visibility, created_at
 CREATE INDEX IF NOT EXISTS idx_posts_user_timeline ON posts(user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_posts_user_media ON posts(user_id, media_url, created_at DESC);
 
+-- 2b. Scheduled Posts (published automatically by Cron or opportunistic sweep)
+CREATE TABLE IF NOT EXISTS scheduled_posts (
+  id TEXT PRIMARY KEY,
+  user_id INTEGER NOT NULL,
+  content TEXT NOT NULL DEFAULT '',
+  media_url TEXT DEFAULT '',
+  media_type TEXT DEFAULT '',
+  visibility TEXT NOT NULL DEFAULT 'public',
+  is_nsfw INTEGER NOT NULL DEFAULT 0,
+  quote_post_id TEXT DEFAULT '',
+  scheduled_at INTEGER NOT NULL,
+  timezone TEXT NOT NULL DEFAULT 'UTC',
+  status TEXT NOT NULL DEFAULT 'pending', -- 'pending' | 'published' | 'cancelled'
+  published_post_id TEXT DEFAULT '',
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_scheduled_posts_due ON scheduled_posts(status, scheduled_at ASC);
+CREATE INDEX IF NOT EXISTS idx_scheduled_posts_user ON scheduled_posts(user_id, status, scheduled_at ASC);
+
 -- 3. Comments
 CREATE TABLE IF NOT EXISTS comments (
   id TEXT PRIMARY KEY,
