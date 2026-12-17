@@ -9876,7 +9876,13 @@
             return `
               <div class="scheduled-post-item" data-sched-id="${escapeHtml(item.id)}">
                 <div class="scheduled-post-meta">
-                  <span>🕒 ${escapeHtml(formatZonedDateTime(item.scheduled_at, tz))} (${escapeHtml(off)})</span>
+                  <span style="display:inline-flex; align-items:center; gap:6px;">
+                    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <circle cx="12" cy="12" r="9" />
+                      <polyline points="12 7 12 12 15 13.5" />
+                    </svg>
+                    <span>${escapeHtml(formatZonedDateTime(item.scheduled_at, tz))} (${escapeHtml(off)})</span>
+                  </span>
                   <span>${escapeHtml(formatCountdownLabel(item.scheduled_at))}</span>
                 </div>
                 <div class="scheduled-post-content">${escapeHtml(item.content || '(Bài viết có đính kèm media)')}</div>

@@ -8027,6 +8027,8 @@ body.is-call-view .floating-compose-fab {
   align-items: center;
   justify-content: center;
   padding: 18px;
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
 }
 
 .ios-schedule-sheet {
@@ -8147,6 +8149,7 @@ body.is-call-view .floating-compose-fab {
 .ios-schedule-tz-pill {
   font-size: 12px;
   font-weight: 700;
+  font-variant-numeric: tabular-nums;
   color: var(--text-muted, #536471);
   background: var(--bg-subtle, #f2f2f7);
   padding: 4px 10px;
@@ -8154,9 +8157,10 @@ body.is-call-view .floating-compose-fab {
 }
 
 .ios-schedule-hero-time {
-  font-size: clamp(19px, 2.8vw, 24px);
+  font-size: clamp(20px, 2.8vw, 25px);
   font-weight: 800;
-  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.025em;
   line-height: 1.25;
   color: var(--text, #0f1419);
 }
@@ -8263,18 +8267,18 @@ body.is-call-view .floating-compose-fab {
 }
 
 .ios-row-icon {
-  width: 30px;
-  height: 30px;
-  border-radius: 8px;
-  display: grid;
-  place-items: center;
-  font-size: 15px;
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   flex-shrink: 0;
 }
 
-.ios-row-icon.is-blue { background: rgba(0, 122, 255, 0.14); }
-.ios-row-icon.is-orange { background: rgba(252, 132, 36, 0.16); }
-.ios-row-icon.is-indigo { background: rgba(88, 86, 214, 0.15); }
+.ios-row-icon.is-blue { background: rgba(0, 122, 255, 0.13); color: #007aff; }
+.ios-row-icon.is-orange { background: rgba(252, 132, 36, 0.15); color: var(--accent, #FC8424); }
+.ios-row-icon.is-indigo { background: rgba(88, 86, 214, 0.14); color: #5856d6; }
 
 .ios-row-divider {
   height: 1px;
@@ -8283,15 +8287,23 @@ body.is-call-view .floating-compose-fab {
 }
 
 .ios-native-input {
-  border: none;
+  border: 1px solid transparent;
   background: var(--bg-subtle, #f2f2f7);
   color: var(--text, #0f1419);
   padding: 7px 11px;
   border-radius: 10px;
   font-size: 14px;
   font-weight: 600;
+  font-variant-numeric: tabular-nums;
   font-family: inherit;
   min-height: 36px;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.ios-native-input:focus {
+  outline: none;
+  border-color: var(--accent, #FC8424);
+  background: var(--bg, #ffffff);
 }
 
 .ios-schedule-nudge-row {
@@ -8329,12 +8341,22 @@ body.is-call-view .floating-compose-fab {
 }
 
 .ios-auto-tz-btn {
-  font-size: 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--accent-soft, rgba(252, 132, 36, 0.12));
+  font-size: 11.5px;
   font-weight: 700;
   color: var(--accent, #FC8424);
   text-transform: none;
   letter-spacing: 0;
   cursor: pointer;
+}
+
+.ios-auto-tz-btn:hover {
+  background: rgba(252, 132, 36, 0.2);
 }
 
 .ios-tz-selected-text {
@@ -8360,7 +8382,9 @@ body.is-call-view .floating-compose-fab {
 }
 
 .ios-tz-chevron {
-  font-size: 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   color: var(--text-muted, #536471);
   transition: transform 0.2s ease;
   flex-shrink: 0;
@@ -8452,6 +8476,7 @@ body.is-call-view .floating-compose-fab {
 .ios-tz-item-right {
   font-size: 12px;
   font-weight: 700;
+  font-variant-numeric: tabular-nums;
   color: var(--accent, #FC8424);
   flex-shrink: 0;
 }
