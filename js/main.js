@@ -3275,6 +3275,25 @@
     });
   }
 
+  function getNotifPostSnippet(n) {
+    if (!n || !n.post_id) return '';
+    let rawContent = n.post_content;
+    let rawMedia = n.post_media_url;
+    if (rawContent === undefined && Array.isArray(state.posts)) {
+      const localPost = state.posts.find((p) => String(p.id) === String(n.post_id));
+      if (localPost) {
+        rawContent = localPost.content;
+        rawMedia = localPost.media_url;
+      }
+    }
+    const clean = String(rawContent || '').replace(/\s+/g, ' ').trim();
+    if (clean) {
+      return clean.length > 72 ? `${clean.slice(0, 72).trimEnd()}…` : clean;
+    }
+    if (rawMedia) return '[Media]';
+    return '';
+  }
+
   function renderNotificationsView() {
     const el = document.getElementById('view-notifications');
     const list = state.notifications;
@@ -3305,8 +3324,9 @@
         ${
           list.length
             ? list
-                .map(
-                  (n) => `
+                .map((n) => {
+                  const snippet = getNotifPostSnippet(n);
+                  return `
           <div class="notif-item ${n.is_read ? '' : 'is-unread'}" ${
                     n.type === 'message'
                       ? `data-open-chat="${escapeHtml(n.actor_handle)}"`
@@ -3315,12 +3335,13 @@
                       : `data-open-profile="${escapeHtml(n.actor_handle)}"`
                   }>
             ${renderAvatar({ name: n.actor_name, handle: n.actor_handle, avatar_url: n.actor_avatar || '' }, 'avatar-md')}
-            <div>
+            <div class="notif-body">
               <div><strong>${escapeHtml(n.actor_name)}</strong> ${escapeHtml(n.message)}</div>
+              ${snippet ? `<div class="notif-post-snippet">${escapeHtml(snippet)}</div>` : ''}
               <div class="post-time">${formatRelativeTime(n.created_at)}</div>
             </div>
-          </div>`
-                )
+          </div>`;
+                })
                 .join('')
             : `<div class="empty-state"><h3>No notifications yet</h3><p>Likes, comments, replies, and new followers will appear here.</p></div>`
         }

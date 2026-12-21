@@ -786,10 +786,13 @@ export default {
         const rows = await env.DB.prepare(
           `SELECT n.*, u.handle AS actor_handle,
                   COALESCE(NULLIF(op.display_name, ''), u.name) AS actor_name,
-                  COALESCE(NULLIF(op.avatar_url, ''), u.avatar_url) AS actor_avatar
+                  COALESCE(NULLIF(op.avatar_url, ''), u.avatar_url) AS actor_avatar,
+                  p.content AS post_content,
+                  p.media_url AS post_media_url
            FROM notifications n
            JOIN users u ON u.id = n.actor_id
            LEFT JOIN orbit_user_profiles op ON op.user_id = u.id
+           LEFT JOIN posts p ON p.id = n.post_id
            WHERE n.user_id = ? AND n.type != 'message'
            ORDER BY n.created_at DESC LIMIT 10`
         ).bind(currentUser.id).all();
@@ -1656,10 +1659,13 @@ async function handleRealtimeSync(env, currentUser, since, postId, tab, corsHead
       env.DB.prepare(
         `SELECT n.*, u.handle AS actor_handle,
                 COALESCE(NULLIF(op.display_name, ''), u.name) AS actor_name,
-                COALESCE(NULLIF(op.avatar_url, ''), u.avatar_url) AS actor_avatar
+                COALESCE(NULLIF(op.avatar_url, ''), u.avatar_url) AS actor_avatar,
+                p.content AS post_content,
+                p.media_url AS post_media_url
          FROM notifications n
          JOIN users u ON u.id = n.actor_id
          LEFT JOIN orbit_user_profiles op ON op.user_id = u.id
+         LEFT JOIN posts p ON p.id = n.post_id
          WHERE n.user_id = ? AND n.type != 'message' AND n.created_at > ?
          ORDER BY n.created_at DESC LIMIT 20`
       ).bind(currentUser.id, safeSince).all()
@@ -2872,7 +2878,7 @@ async function handleToggleCommentLike(env, currentUser, commentId, corsHeaders,
 }
 
 async function handleToggleRepost(env, currentUser, postId, corsHeaders) {
-  const post = await env.DB.prepare(`SELECT user_id FROM posts WHERE id = ?`).bind(postId).first();
+  const post = await env.DB.prepare(`SELECT user_id, content, media_url FROM posts WHERE id = ?`).bind(postId).first();
   if (!post) return json({ error: 'Post not found' }, 404, corsHeaders);
 
   const existing = await env.DB.prepare(`SELECT 1 FROM reposts WHERE user_id = ? AND post_id = ?`)
@@ -2898,7 +2904,7 @@ async function handleAddComment(env, currentUser, postId, body, corsHeaders, ctx
   const mediaUrl = sanitizeStoredMediaUrl(body.media_url || '');
   if (!content && !mediaUrl) return json({ error: 'Comment cannot be empty' }, 400, corsHeaders);
 
-  const post = await env.DB.prepare(`SELECT user_id FROM posts WHERE id = ?`).bind(postId).first();
+  const post = await env.DB.prepare(`SELECT user_id, content, media_url FROM posts WHERE id = ?`).bind(postId).first();
   if (!post) return json({ error: 'Post not found' }, 404, corsHeaders);
 
   let parentId = String(body.parent_id || '').trim();
@@ -3001,6 +3007,8 @@ async function handleAddComment(env, currentUser, postId, body, corsHeaders, ctx
         post_id: postId,
         comment_id: id,
         message: 'replied to your comment.',
+        post_content: post.content || '',
+        post_media_url: post.media_url || '',
         actor_handle: currentUser.handle,
         actor_name: currentUser.name,
         actor_avatar: currentUser.avatar_url || DEFAULT_AVATAR_URL,
@@ -3035,6 +3043,8 @@ async function handleAddComment(env, currentUser, postId, body, corsHeaders, ctx
         post_id: postId,
         comment_id: id,
         message: 'commented on your post.',
+        post_content: post.content || '',
+        post_media_url: post.media_url || '',
         actor_handle: currentUser.handle,
         actor_name: currentUser.name,
         actor_avatar: currentUser.avatar_url || DEFAULT_AVATAR_URL,

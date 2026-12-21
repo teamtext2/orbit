@@ -2230,6 +2230,21 @@ video {
   background: var(--bg-hover);
 }
 
+.notif-body {
+  min-width: 0;
+  flex: 1;
+}
+
+.notif-post-snippet {
+  margin-top: 3px;
+  font-size: 13px;
+  line-height: 1.35;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 /* Threaded Comments & Replies */
 .comment-actions-row {
   display: flex;
