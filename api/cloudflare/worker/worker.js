@@ -2768,10 +2768,13 @@ async function handleToggleLike(env, currentUser, postId, corsHeaders, ctx) {
   }
   await env.DB.batch(batch);
   if (post.user_id !== currentUser.id && ctx && typeof ctx.waitUntil === 'function') {
+    const likePreview = post.content && String(post.content).trim()
+      ? String(post.content).trim().slice(0, 120)
+      : 'Liked your post on Orbit.';
     ctx.waitUntil(
       sendPushToUsers(env, [post.user_id], {
         title: `${currentUser.name} liked your post`,
-        body: 'Tap to view on Spac2 Orbit',
+        body: likePreview,
         icon: currentUser.avatar_url || '',
         url: `/#post/${postId}`,
         tag: `like-${postId}`,
@@ -2818,7 +2821,7 @@ async function handleToggleLike(env, currentUser, postId, corsHeaders, ctx) {
 }
 
 async function handleToggleCommentLike(env, currentUser, commentId, corsHeaders, ctx) {
-  const comment = await env.DB.prepare(`SELECT id, post_id, user_id FROM comments WHERE id = ? LIMIT 1`)
+  const comment = await env.DB.prepare(`SELECT id, post_id, user_id, content FROM comments WHERE id = ? LIMIT 1`)
     .bind(commentId).first();
   if (!comment) return json({ error: 'Comment not found' }, 404, corsHeaders);
 
@@ -2851,10 +2854,13 @@ async function handleToggleCommentLike(env, currentUser, commentId, corsHeaders,
   await env.DB.batch(batch);
 
   if (comment.user_id !== currentUser.id && ctx && typeof ctx.waitUntil === 'function') {
+    const commentPreview = comment.content && String(comment.content).trim()
+      ? String(comment.content).trim().slice(0, 120)
+      : 'Liked your comment on Orbit.';
     ctx.waitUntil(
       sendPushToUsers(env, [comment.user_id], {
         title: `${currentUser.name} liked your comment`,
-        body: 'Tap to view on Spac2 Orbit',
+        body: commentPreview,
         icon: currentUser.avatar_url || '',
         url: `/#post/${comment.post_id}`,
         tag: `clike-${commentId}`,
