@@ -1267,17 +1267,40 @@
     return isIos && !isStandalone;
   }
 
+  async function getVapidPublicKey() {
+    if (state.vapidPublicKey) return state.vapidPublicKey;
+    const { publicKey } = await apiFetch('/api/push/vapid-public-key');
+    if (publicKey) state.vapidPublicKey = publicKey;
+    return publicKey;
+  }
+
   async function syncPushStatus() {
     if (!('serviceWorker' in navigator) || !('PushManager' in window)) return;
     try {
       const reg = await navigator.serviceWorker.ready;
-      const existing = await reg.pushManager.getSubscription();
+      let existing = await reg.pushManager.getSubscription();
+      if (!existing && 'Notification' in window && Notification.permission === 'granted' && state.workerOnline && state.token) {
+        try {
+          const publicKey = await getVapidPublicKey();
+          if (publicKey) {
+            existing = await reg.pushManager.subscribe({
+              userVisibleOnly: true,
+              applicationServerKey: urlBase64ToUint8Array(publicKey),
+            });
+          }
+        } catch {
+          // Ignore auto-resubscribe errors
+        }
+      }
       state.pushSubscribed = Boolean(existing);
       if (existing && state.workerOnline && state.token) {
         await apiFetch('/api/push/subscribe', {
           method: 'POST',
           body: JSON.stringify(existing.toJSON()),
         }).catch(() => null);
+      }
+      if (state.workerOnline && !state.vapidPublicKey) {
+        getVapidPublicKey().catch(() => null);
       }
     } catch {
       state.pushSubscribed = false;
@@ -1296,6 +1319,21 @@
     if (!requireAuth()) return;
 
     try {
+      // Request permission IMMEDIATELY inside user gesture before any `await` (required on iOS 16.4+ Safari PWA)
+      if (!state.pushSubscribed) {
+        if (Notification.permission === 'denied') {
+          showToast('Notification permission is blocked in device/browser settings.');
+          return;
+        }
+        if (Notification.permission === 'default') {
+          const permission = await Notification.requestPermission();
+          if (permission !== 'granted') {
+            showToast('Notification permission denied.');
+            return;
+          }
+        }
+      }
+
       const reg = await navigator.serviceWorker.ready;
       const existing = await reg.pushManager.getSubscription();
 
@@ -1313,18 +1351,12 @@
         return;
       }
 
-      const permission = await Notification.requestPermission();
-      if (permission !== 'granted') {
-        showToast('Notification permission denied.');
-        return;
-      }
-
       if (!state.workerOnline) {
         showToast('Push notifications require an active Worker connection.');
         return;
       }
 
-      const { publicKey } = await apiFetch('/api/push/vapid-public-key');
+      const publicKey = await getVapidPublicKey();
       const sub = await reg.pushManager.subscribe({
         userVisibleOnly: true,
         applicationServerKey: urlBase64ToUint8Array(publicKey),
@@ -1397,9 +1429,9 @@
       modal.hidden = true;
     });
 
-    document.getElementById('pushPromptEnableBtn')?.addEventListener('click', async () => {
+    document.getElementById('pushPromptEnableBtn')?.addEventListener('click', () => {
       modal.hidden = true;
-      await togglePushNotifications();
+      togglePushNotifications();
     });
   }
 

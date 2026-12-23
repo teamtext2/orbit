@@ -57,13 +57,14 @@ export async function getOrCreateVapidKeys(env) {
 
 async function buildVapidAuthHeader(endpoint, vapid, subject = 'mailto:orbit@spac2.com') {
   const url = new URL(endpoint);
+  const safeSubject = (subject && String(subject).trim()) || 'mailto:orbit@spac2.com';
   const header = toBase64Url(new TextEncoder().encode(JSON.stringify({ typ: 'JWT', alg: 'ES256' })));
   const payload = toBase64Url(
     new TextEncoder().encode(
       JSON.stringify({
         aud: url.origin,
         exp: Math.floor(Date.now() / 1000) + 12 * 3600,
-        sub: subject,
+        sub: safeSubject,
       })
     )
   );
@@ -145,7 +146,7 @@ export async function handlePushSubscribe(request, env, currentUser, body, corsH
     env.DB.prepare(
       `DELETE FROM push_subscriptions
        WHERE user_id = ? AND id NOT IN (
-         SELECT id FROM push_subscriptions WHERE user_id = ? ORDER BY updated_at DESC LIMIT 3
+         SELECT id FROM push_subscriptions WHERE user_id = ? ORDER BY updated_at DESC LIMIT 5
        )`
     ).bind(currentUser.id, currentUser.id),
     env.DB.prepare(
@@ -153,22 +154,19 @@ export async function handlePushSubscribe(request, env, currentUser, body, corsH
     ).bind(currentUser.id, thirtyDaysAgo),
   ]);
 
-  return json({ status: 'subscribed', max_devices: 3 }, 201, corsHeaders);
+  return json({ status: 'subscribed', max_devices: 5 }, 201, corsHeaders);
 }
 
 export async function sendPushToUsers(env, userIds, payloadObj) {
   if (!userIds || !userIds.length) return;
   const uniqueIds = Array.from(new Set(userIds)).slice(0, 200);
   const placeholders = uniqueIds.map(() => '?').join(',');
-  const onlineCutoff = Date.now() - 15000;
   const subsRes = await env.DB.prepare(
     `SELECT ps.id, ps.endpoint, ps.p256dh, ps.auth
      FROM push_subscriptions ps
-     JOIN users u ON u.id = ps.user_id
      WHERE ps.user_id IN (${placeholders})
-       AND COALESCE(u.last_active_at, 0) < ?
      ORDER BY ps.updated_at DESC`
-  ).bind(...uniqueIds, onlineCutoff).all();
+  ).bind(...uniqueIds).all();
 
   const subs = subsRes.results || [];
   if (!subs.length) return;

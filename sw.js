@@ -87,7 +87,8 @@ self.addEventListener('push', (event) => {
   let payload = {};
   if (event.data) {
     try {
-      payload = event.data.json();
+      const parsed = event.data.json();
+      payload = parsed && typeof parsed === 'object' ? parsed : { body: String(parsed || '') };
     } catch {
       payload = { body: event.data.text() };
     }
@@ -113,7 +114,14 @@ self.addEventListener('push', (event) => {
 
   event.waitUntil(
     Promise.all([
-      self.registration.showNotification(title, options),
+      self.registration
+        .showNotification(title, options)
+        .catch(() =>
+          self.registration.showNotification(title, {
+            body: options.body,
+            data: options.data,
+          })
+        ),
       self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
         clients.forEach((client) => client.postMessage({ type: 'REALTIME_SYNC', payload }));
       }),
@@ -135,12 +143,12 @@ self.addEventListener('notificationclick', (event) => {
   }
 
   event.waitUntil(
-    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(async (clientList) => {
       for (const client of clientList) {
         if (client.url.startsWith(self.location.origin) && 'focus' in client) {
-          client.focus();
+          await client.focus().catch(() => null);
           if ('navigate' in client) {
-            return client.navigate(targetUrl);
+            return client.navigate(targetUrl).catch(() => client);
           }
           return client;
         }
