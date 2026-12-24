@@ -1508,6 +1508,12 @@ async function handleDeleteSticker(stickerId, env, currentUser, corsHeaders) {
     const m = String(row.url).match(/(stickers\/[^?#]+)/i);
     if (m) r2Key = m[1];
   }
+  if (r2Key) {
+    try {
+      r2Key = decodeURIComponent(r2Key);
+    } catch {}
+    r2Key = r2Key.replace(/^\/+/, '');
+  }
 
   let r2Deleted = false;
   if (r2Key && env.MEDIA_BUCKET) {

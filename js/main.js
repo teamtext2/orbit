@@ -4494,56 +4494,91 @@
   }
 
   const ORBIT_BADGE_STICKERS = [
-    { id: 'ok', label: 'OK!', c1: '#fc8424', c2: '#f97316', rot: -4 },
-    { id: 'love', label: 'LOVE ♥', c1: '#f43f5e', c2: '#e11d48', rot: 3 },
-    { id: 'haha', label: 'HAHA!', c1: '#f59e0b', c2: '#ea580c', rot: -3 },
-    { id: 'chill', label: 'CHILL~', c1: '#06b6d4', c2: '#0284c7', rot: 2 },
-    { id: 'fire', label: 'CHÁY 🔥', c1: '#fb7185', c2: '#fc8424', rot: -5 },
-    { id: 'miss', label: 'MISS U', c1: '#a855f7', c2: '#ec4899', rot: 4 },
-    { id: 'gg', label: 'GG ✨', c1: '#10b981', c2: '#059669', rot: -2 },
-    { id: 'hi', label: 'HI!! 👋', c1: '#3b82f6', c2: '#6366f1', rot: 5 },
-    { id: 'nooo', label: 'NOOO 😭', c1: '#64748b', c2: '#475569', rot: -3 },
-    { id: 'yay', label: 'YAY! 🎉', c1: '#ec4899', c2: '#f59e0b', rot: 3 },
-    { id: 'sleep', label: 'NGỦ NGON', c1: '#6366f1', c2: '#4338ca', rot: -2 },
-    { id: 'fight', label: 'CỐ LÊN 💪', c1: '#f97316', c2: '#dc2626', rot: 4 },
+    { id: 'ok', label: 'OK LUÔN!', icon: '👌', c1: '#fc8424', c2: '#ea580c', c3: '#9a3412', rot: -4, anim: 'bounce', kw: 'ok duoc dong y yes' },
+    { id: 'love', label: 'IU QUÁ ♥', icon: '🥰', c1: '#fb7185', c2: '#e11d48', c3: '#9f1239', rot: 3, anim: 'pulse', kw: 'love yeu tim heart iu' },
+    { id: 'haha', label: 'CƯỜI XỈU', icon: '🤣', c1: '#fbbf24', c2: '#ea580c', c3: '#9a3412', rot: -3, anim: 'shake', kw: 'haha cuoi lol funny xiu' },
+    { id: 'chill', label: 'CHILL PHẾT', icon: '😎', c1: '#22d3ee', c2: '#0284c7', c3: '#075985', rot: 2, anim: 'float', kw: 'chill thu gian relax ngau' },
+    { id: 'fire', label: 'CHÁY QUÁ!', icon: '🔥', c1: '#fb7185', c2: '#f97316', c3: '#9a3412', rot: -5, anim: 'pulse', kw: 'chay dinh fire lit hot' },
+    { id: 'miss', label: 'NHỚ GHÊ', icon: '🥺', c1: '#c084fc', c2: '#db2777', c3: '#831843', rot: 4, anim: 'float', kw: 'miss nho thuong' },
+    { id: 'gg', label: 'GG EZ!', icon: '✨', c1: '#34d399', c2: '#059669', c3: '#065f46', rot: -2, anim: 'bounce', kw: 'gg game hay tuyet' },
+    { id: 'hi', label: 'HÉ LÔ!!', icon: '👋', c1: '#60a5fa', c2: '#4f46e5', c3: '#312e81', rot: 5, anim: 'wobble', kw: 'hi hello chao he lo' },
+    { id: 'nooo', label: 'KHÔNGGG', icon: '😭', c1: '#94a3b8', c2: '#475569', c3: '#1e293b', rot: -3, anim: 'shake', kw: 'nooo khong buon khoc' },
+    { id: 'yay', label: 'QUẨY ĐÊ!', icon: '🎉', c1: '#f472b6', c2: '#f59e0b', c3: '#b45309', rot: 3, anim: 'bounce', kw: 'yay mung vui chuc mung quay' },
+    { id: 'sleep', label: 'KHÒ KHÒ', icon: '😴', c1: '#818cf8', c2: '#4338ca', c3: '#1e1b4b', rot: -2, anim: 'float', kw: 'ngu ngon goodnight sleep kho' },
+    { id: 'fight', label: 'CHIẾN ĐÊ!', icon: '💪', c1: '#fb923c', c2: '#dc2626', c3: '#7f1d1d', rot: 4, anim: 'pulse', kw: 'co len fighting chien' },
+    { id: 'hetcuu', label: 'HẾT CỨU', icon: '💀', c1: '#64748b', c2: '#334155', c3: '#0f172a', rot: -4, anim: 'shake', kw: 'het cuu rip chet cuoi' },
+    { id: 'aoma', label: 'ẢO MA', icon: '👻', c1: '#a78bfa', c2: '#6d28d9', c3: '#3b0764', rot: 4, anim: 'float', kw: 'ao ma canada ma quai' },
+    { id: 'checkvar', label: 'CHECK VAR', icon: '🧐', c1: '#38bdf8', c2: '#2563eb', c3: '#1e3a8a', rot: -3, anim: 'wobble', kw: 'check var soi nghi ngo' },
+    { id: 'leuleu', label: 'LÊU LÊU', icon: '😜', c1: '#f472b6', c2: '#e11d48', c3: '#881337', rot: 5, anim: 'wobble', kw: 'leu leu treu choc' },
+    { id: 'xiungang', label: 'XỈU NGANG', icon: '😵', c1: '#fbbf24', c2: '#d97706', c3: '#78350f', rot: -5, anim: 'shake', kw: 'xiu ngang choang ngat' },
+    { id: 'cuutui', label: 'CỨU TUI!', icon: '🆘', c1: '#f87171', c2: '#dc2626', c3: '#7f1d1d', rot: 3, anim: 'pulse', kw: 'cuu tui sos help' },
+    { id: 'keothom', label: 'KÈO THƠM', icon: '🤝', c1: '#4ade80', c2: '#16a34a', c3: '#14532d', rot: -2, anim: 'bounce', kw: 'keo thom chot don' },
+    { id: 'ume', label: 'U MÊ RỒI', icon: '😍', c1: '#fb7185', c2: '#be185d', c3: '#831843', rot: 4, anim: 'pulse', kw: 'u me thich qua' },
+    { id: 'thuidi', label: 'THUI NHA', icon: '🙄', c1: '#a3a3a3', c2: '#525252', c3: '#262626', rot: -3, anim: 'wobble', kw: 'thui nha bo qua' },
+    { id: 'quy', label: 'QUỲ LUÔN', icon: '🙇', c1: '#c084fc', c2: '#7e22ce', c3: '#3b0764', rot: 2, anim: 'bounce', kw: 'quy luon bai phuc' },
+    { id: 'bye', label: 'BAI BAI~', icon: '🫡', c1: '#38bdf8', c2: '#2563eb', c3: '#1e3a8a', rot: -4, anim: 'wobble', kw: 'bye tam biet bai' },
+    { id: 'thanks', label: 'ĐA TẠ!', icon: '🙏', c1: '#2dd4bf', c2: '#0d9488', c3: '#115e59', rot: 3, anim: 'bounce', kw: 'thanks cam on da ta' },
+    { id: 'sorry', label: 'XIN LỖI Ạ', icon: '🥹', c1: '#a78bfa', c2: '#6d28d9', c3: '#4c1d95', rot: -3, anim: 'float', kw: 'sorry xin loi' },
+    { id: 'omg', label: 'TRỜI ƠI!', icon: '😱', c1: '#f87171', c2: '#b91c1c', c3: '#7f1d1d', rot: 4, anim: 'shake', kw: 'omg troi oi bat ngo' },
+    { id: 'wow', label: 'ĐỈNH VẬY!', icon: '🤩', c1: '#fbbf24', c2: '#d97706', c3: '#78350f', rot: -2, anim: 'pulse', kw: 'wow dinh qua' },
+    { id: 'slay', label: 'SLAY QUÁ', icon: '💅', c1: '#f472b6', c2: '#be185d', c3: '#831843', rot: 3, anim: 'wobble', kw: 'slay chat dinh' },
+    { id: 'real', label: 'CHUẨN ĐÉT', icon: '💯', c1: '#4ade80', c2: '#15803d', c3: '#14532d', rot: -4, anim: 'bounce', kw: 'chuan real dung' },
+    { id: 'wait', label: 'CHỜ XÍU!', icon: '⏳', c1: '#fb923c', c2: '#ea580c', c3: '#9a3412', rot: 2, anim: 'wobble', kw: 'cho xiu doi ti wait' },
+    { id: 'omw', label: 'ĐANG BAY', icon: '🚀', c1: '#22d3ee', c2: '#0891b2', c3: '#155e75', rot: -3, anim: 'float', kw: 'dang toi omw di bay' },
+    { id: 'busy', label: 'BẬN XỈU!', icon: '🤯', c1: '#94a3b8', c2: '#334155', c3: '#0f172a', rot: 3, anim: 'shake', kw: 'dang ban busy' },
+    { id: 'hungry', label: 'ĐÓI BỤNG', icon: '🍜', c1: '#fb923c', c2: '#ea580c', c3: '#9a3412', rot: -4, anim: 'wobble', kw: 'doi qua an com hungry' },
+    { id: 'coffee', label: 'CÀ PHÊ ĐÊ', icon: '☕', c1: '#b45309', c2: '#78350f', c3: '#451a03', rot: 2, anim: 'float', kw: 'ca phe coffee' },
+    { id: 'boba', label: 'TRÀ SỮA', icon: '🧋', c1: '#f59e0b', c2: '#b45309', c3: '#78350f', rot: -2, anim: 'bounce', kw: 'tra sua boba uong' },
+    { id: 'morning', label: 'CHÀO SÁNG', icon: '☀️', c1: '#fde047', c2: '#f97316', c3: '#c2410c', rot: 3, anim: 'float', kw: 'chao buoi sang morning' },
+    { id: 'night', label: 'KHUYA RỒI', icon: '🌙', c1: '#4f46e5', c2: '#1e1b4b', c3: '#0f172a', rot: -3, anim: 'float', kw: 'dem roi khuya night' },
+    { id: 'hugs', label: 'ÔM CÁI!', icon: '🫂', c1: '#f472b6', c2: '#db2777', c3: '#831843', rot: 4, anim: 'pulse', kw: 'om cai hug thuong' },
+    { id: 'kiss', label: 'CHỤT CHỤT', icon: '😘', c1: '#fb7185', c2: '#e11d48', c3: '#881337', rot: -5, anim: 'pulse', kw: 'chut hon kiss' },
+    { id: 'shy', label: 'NGẠI GHÊ', icon: '🙈', c1: '#fda4af', c2: '#f43f5e', c3: '#9f1239', rot: 3, anim: 'wobble', kw: 'ngai ghe xau ho shy' },
+    { id: 'cry', label: 'HUHUHU', icon: '🥲', c1: '#38bdf8', c2: '#0284c7', c3: '#075985', rot: -2, anim: 'float', kw: 'huhu buon khoc cry' },
+    { id: 'angry', label: 'DỖI RỒI!', icon: '😤', c1: '#f87171', c2: '#dc2626', c3: '#7f1d1d', rot: 4, anim: 'shake', kw: 'doi roi gian angry' },
+    { id: 'sus', label: 'NGHI LẮM', icon: '🤨', c1: '#a78bfa', c2: '#4c1d95', c3: '#2e1065', rot: -3, anim: 'wobble', kw: 'nghi lam sus' },
+    { id: 'bruh', label: 'BÓ TAY', icon: '🗿', c1: '#64748b', c2: '#1e293b', c3: '#0f172a', rot: 2, anim: 'float', kw: 'bruh bo tay' },
+    { id: 'flex', label: 'CHẤT LỪ!', icon: '⚡', c1: '#3b82f6', c2: '#1d4ed8', c3: '#1e3a8a', rot: -4, anim: 'pulse', kw: 'chat ngau flex cool' },
+    { id: 'rich', label: 'ĐỈNH NÓC', icon: '👑', c1: '#facc15', c2: '#ca8a04', c3: '#713f12', rot: 3, anim: 'bounce', kw: 'dinh noc kich tran' },
+    { id: 'game', label: 'GAME KO?', icon: '🎮', c1: '#818cf8', c2: '#4f46e5', c3: '#312e81', rot: 4, anim: 'bounce', kw: 'game ko choi game' },
+    { id: 'call', label: 'CALL NHA', icon: '📞', c1: '#34d399', c2: '#047857', c3: '#064e3b', rot: -2, anim: 'wobble', kw: 'call nha goi dien' },
+    { id: 'ping', label: 'ALOOO!!', icon: '📣', c1: '#fb923c', c2: '#c2410c', c3: '#7c2d12', rot: 5, anim: 'shake', kw: 'alooo alo ping' },
+    { id: 'done', label: 'XONG RỒI', icon: '✅', c1: '#4ade80', c2: '#15803d', c3: '#14532d', rot: -3, anim: 'bounce', kw: 'xong done hoan thanh' },
+    { id: 'heart', label: 'MÃI IU!', icon: '🫶', c1: '#f43f5e', c2: '#be123c', c3: '#881337', rot: 2, anim: 'pulse', kw: 'mai iu yeu thuong' },
   ];
 
   const ORBIT_STICKER_PACKS = [
-    { id: 'orbit', label: 'Orbit 3D', type: 'svg', items: ORBIT_BADGE_STICKERS },
-    {
-      id: 'mood',
-      label: 'Cảm xúc',
-      type: 'emoji',
-      items: ['😂', '🥰', '🥺', '😭', '😡', '🤩', '🥳', '🤯', '😴', '🤔', '🫡', '🫶', '❤️‍🔥', '✨', '💯', '🙌', '🤝', '👏'],
-    },
-    {
-      id: 'pets',
-      label: 'Thú cưng',
-      type: 'emoji',
-      items: ['🐱', '🐶', '🐰', '🐻', '🐼', '🦊', '🐸', '🐥', '🐧', '🦋', '🐝', '🦄', '🐢', '🐙'],
-    },
-    {
-      id: 'life',
-      label: 'Đời sống',
-      type: 'emoji',
-      items: ['🧋', '☕', '🍕', '🍰', '🍓', '🍜', '🎮', '🎧', '🎸', '🎁', '🎈', '🎉', '🚀', '🌈'],
-    },
+    { id: 'orbit', label: 'Orbit Sticker', type: 'svg', items: ORBIT_BADGE_STICKERS },
   ];
 
   function renderOrbitBadgeStickerSvg(stickerId, size = 116) {
     const item = ORBIT_BADGE_STICKERS.find((s) => s.id === stickerId);
     if (!item) return '';
     const gid = `stk-${item.id}`;
-    return `<svg viewBox="0 0 180 86" width="${size}" height="${Math.round(size * 0.48)}" style="display:block;overflow:visible;filter:drop-shadow(0 6px 14px rgba(15,20,25,0.16));transform:rotate(${item.rot}deg);" aria-label="${escapeHtml(item.label)}">
+    const animClass = `stk-anim-${item.anim || 'bounce'}`;
+    const plainLen = Array.from(item.label).length;
+    const fontSize = plainLen >= 10 ? 15.5 : plainLen >= 8 ? 17.5 : 20;
+    const iconHtml = item.icon
+      ? `<text x="36" y="49" text-anchor="middle" font-size="28" style="filter:drop-shadow(0 3px 3px rgba(0,0,0,0.25));">${escapeHtml(item.icon)}</text>`
+      : '';
+    const textX = item.icon ? 108 : 90;
+    return `<svg class="orbit-3d-sticker ${animClass}" viewBox="0 0 180 90" width="${size}" height="${Math.round(size * 0.5)}" style="display:block;overflow:visible;filter:drop-shadow(0 8px 14px rgba(15,20,25,0.2));--stk-rot:${item.rot}deg;transform:rotate(${item.rot}deg);" aria-label="${escapeHtml(item.label)}">
       <defs>
         <linearGradient id="${gid}" x1="0%" y1="0%" x2="100%" y2="100%">
           <stop offset="0%" stop-color="${item.c1}"/>
           <stop offset="100%" stop-color="${item.c2}"/>
         </linearGradient>
+        <linearGradient id="${gid}-gloss" x1="0%" y1="0%" x2="0%" y2="100%">
+          <stop offset="0%" stop-color="rgba(255,255,255,0.48)"/>
+          <stop offset="100%" stop-color="rgba(255,255,255,0)"/>
+        </linearGradient>
       </defs>
-      <rect x="6" y="8" width="168" height="68" rx="28" fill="#ffffff"/>
-      <rect x="11" y="13" width="158" height="58" rx="23" fill="url(#${gid})"/>
-      <text x="90" y="49" text-anchor="middle" fill="#ffffff" font-family="Inter,system-ui,sans-serif" font-size="24" font-weight="900" letter-spacing="0.5">${escapeHtml(item.label)}</text>
+      <rect x="6" y="12" width="168" height="70" rx="30" fill="#ffffff"/>
+      <rect x="11" y="17" width="158" height="60" rx="25" fill="${item.c3 || item.c2}"/>
+      <rect x="11" y="11" width="158" height="60" rx="25" fill="url(#${gid})"/>
+      <rect x="15" y="14" width="150" height="24" rx="14" fill="url(#${gid}-gloss)"/>
+      ${iconHtml}
+      <text x="${textX}" y="48" text-anchor="middle" fill="#ffffff" font-family="Inter,system-ui,sans-serif" font-size="${fontSize}" font-weight="900" letter-spacing="0.4" style="filter:drop-shadow(0 2px 2px rgba(0,0,0,0.28));">${escapeHtml(item.label)}</text>
     </svg>`;
   }
 
@@ -5663,7 +5698,16 @@
       // Sticker picker panel
       const stickerBtn = document.getElementById('chatStickerBtn');
       const stickerPanel = document.getElementById('chatStickerPanel');
-      let activeStickerPack = 'custom';
+      let activeStickerPack = 'orbit';
+      let stickerSearchQuery = '';
+
+      const normalizeStickerSearch = (str) =>
+        String(str || '')
+          .toLowerCase()
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '')
+          .replace(/đ/g, 'd')
+          .trim();
 
       const loadCustomStickers = async ({ reset = false } = {}) => {
         if (!state.token || state.customStickersLoading) return;
@@ -5695,64 +5739,297 @@
       const renderStickerPanel = () => {
         if (!stickerPanel) return;
         const allTabs = [
-          { id: 'custom', label: 'Của tôi', type: 'custom' },
           ...ORBIT_STICKER_PACKS,
+          { id: 'custom', label: 'Của tôi', type: 'custom' },
         ];
         const pack = allTabs.find((x) => x.id === activeStickerPack) || allTabs[0];
-        let gridHtml = '';
-        if (pack.type === 'custom') {
-          const addBtnHtml = `
-            <button type="button" class="chat-sticker-add-btn" id="chatAddCustomStickerBtn" ${state.customStickersCreating ? 'disabled' : ''} title="Tạo sticker từ ảnh hoặc video ngắn (≤ 5s)">
-              ${state.customStickersCreating
-                ? `<span class="mini-spinner" aria-hidden="true"></span><span>Đang tạo</span>`
-                : `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg><span>Thêm</span>`}
-            </button>
-            <input type="file" id="chatCustomStickerFileInput" accept="image/*,video/*" hidden />
-          `;
-          const stickersHtml = state.customStickers
-            .map(
-              (st) => `
-              <button type="button" class="chat-sticker-custom-item" data-send-sticker="__ORBIT_STICKER_URL__:${escapeHtml(st.url)}" data-custom-sticker-id="${escapeHtml(st.id)}" title="Nhấn để gửi · Ấn giữ để xóa">
-                <img src="${escapeHtml(sanitizeSafeUrl(st.url))}" alt="Sticker" loading="lazy" />
-                ${st.is_animated ? '<span class="chat-sticker-gif-badge">GIF</span>' : ''}
-              </button>`
-            )
-            .join('');
-          const loadingHtml = state.customStickersLoading
-            ? `<div class="chat-sticker-hint">Đang tải sticker...</div>`
-            : !state.customStickers.length && state.customStickersLoaded
-            ? `<div class="chat-sticker-hint">Chưa có sticker riêng. Nhấn + Thêm để tạo từ ảnh hoặc video ngắn (≤ 5s).</div>`
-            : `<div class="chat-sticker-hint">Nhấn để gửi · Ấn giữ để xóa</div>`;
-          const loadMoreHtml = state.customStickersHasMore && !state.customStickersLoading
-            ? `<button type="button" class="chat-sticker-load-more" id="chatLoadMoreStickersBtn">Tải thêm sticker</button>`
-            : '';
-          gridHtml = `${addBtnHtml}${stickersHtml}${loadMoreHtml}${loadingHtml}`;
-        } else if (pack.type === 'svg') {
-          gridHtml = pack.items
-            .map(
-              (st) => `<button type="button" class="chat-sticker-item is-svg" data-send-sticker="__ORBIT_STICKER__:${st.id}" title="${escapeHtml(st.label)}">${renderOrbitBadgeStickerSvg(st.id, 92)}</button>`
-            )
-            .join('');
-        } else {
-          gridHtml = pack.items
-            .map(
-              (em) => `<button type="button" class="chat-sticker-item" data-send-sticker="${escapeHtml(em)}">${escapeHtml(em)}</button>`
-            )
-            .join('');
-        }
+
+        const buildGridContent = () => {
+          const q = normalizeStickerSearch(stickerSearchQuery);
+          if (q) {
+            const matched = ORBIT_BADGE_STICKERS.filter((st) =>
+              normalizeStickerSearch(`${st.label} ${st.id} ${st.kw || ''}`).includes(q)
+            );
+            if (!matched.length) {
+              return {
+                isSvg: true,
+                isCustom: false,
+                html: `<div class="chat-sticker-hint">Không tìm thấy sticker phù hợp.</div>`,
+              };
+            }
+            return {
+              isSvg: true,
+              isCustom: false,
+              html: matched
+                .map(
+                  (st) => `<button type="button" class="chat-sticker-item is-svg" data-send-sticker="__ORBIT_STICKER__:${st.id}" title="${escapeHtml(st.label)}">${renderOrbitBadgeStickerSvg(st.id, 92)}</button>`
+                )
+                .join(''),
+            };
+          }
+
+          if (pack.type === 'custom') {
+            const addBtnHtml = `
+              <button type="button" class="chat-sticker-add-btn" id="chatAddCustomStickerBtn" ${state.customStickersCreating ? 'disabled' : ''} title="Tạo sticker từ ảnh hoặc video ngắn (≤ 5s)">
+                ${state.customStickersCreating
+                  ? `<span class="mini-spinner" aria-hidden="true"></span><span>Đang tạo</span>`
+                  : `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg><span>Thêm</span>`}
+              </button>
+              <input type="file" id="chatCustomStickerFileInput" accept="image/*,video/*" hidden />
+            `;
+            const stickersHtml = state.customStickers
+              .map(
+                (st) => `
+                <button type="button" class="chat-sticker-custom-item" data-send-sticker="__ORBIT_STICKER_URL__:${escapeHtml(st.url)}" data-custom-sticker-id="${escapeHtml(st.id)}" title="Nhấn để gửi · Ấn giữ để xóa">
+                  <img src="${escapeHtml(sanitizeSafeUrl(st.url))}" alt="Sticker" loading="lazy" draggable="false" />
+                  ${st.is_animated ? '<span class="chat-sticker-gif-badge">GIF</span>' : ''}
+                </button>`
+              )
+              .join('');
+            const loadingHtml = state.customStickersLoading
+              ? `<div class="chat-sticker-hint">Đang tải sticker...</div>`
+              : !state.customStickers.length && state.customStickersLoaded
+              ? `<div class="chat-sticker-hint">Chưa có sticker riêng. Nhấn + Thêm để tạo từ ảnh hoặc video ngắn (≤ 5s).</div>`
+              : `<div class="chat-sticker-hint">Nhấn để gửi · Ấn giữ để xóa</div>`;
+            const loadMoreHtml = state.customStickersHasMore && !state.customStickersLoading
+              ? `<button type="button" class="chat-sticker-load-more" id="chatLoadMoreStickersBtn">Tải thêm sticker</button>`
+              : '';
+            return {
+              isSvg: false,
+              isCustom: true,
+              html: `${addBtnHtml}${stickersHtml}${loadMoreHtml}${loadingHtml}`,
+            };
+          }
+
+          if (pack.type === 'svg') {
+            return {
+              isSvg: true,
+              isCustom: false,
+              html: pack.items
+                .map(
+                  (st) => `<button type="button" class="chat-sticker-item is-svg" data-send-sticker="__ORBIT_STICKER__:${st.id}" title="${escapeHtml(st.label)}">${renderOrbitBadgeStickerSvg(st.id, 92)}</button>`
+                )
+                .join(''),
+            };
+          }
+
+          return {
+            isSvg: false,
+            isCustom: false,
+            html: pack.items
+              .map(
+                (em) => `<button type="button" class="chat-sticker-item" data-send-sticker="${escapeHtml(em)}">${escapeHtml(em)}</button>`
+              )
+              .join(''),
+          };
+        };
+
+        const gridState = buildGridContent();
 
         stickerPanel.innerHTML = `
+          <div class="chat-sticker-search-wrap">
+            <svg class="chat-sticker-search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="11" cy="11" r="7"></circle>
+              <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+            </svg>
+            <input type="text" id="chatStickerSearchInput" class="chat-sticker-search-input" placeholder="Tìm Orbit Sticker..." value="${escapeHtml(stickerSearchQuery)}" autocomplete="off" />
+            <button type="button" id="chatStickerSearchClear" class="chat-sticker-search-clear" aria-label="Xóa tìm kiếm" ${stickerSearchQuery ? '' : 'hidden'}>×</button>
+          </div>
           <div class="chat-sticker-tabs">
             ${allTabs.map(
-              (pk) => `<button type="button" class="chat-sticker-tab ${pk.id === pack.id ? 'is-active' : ''}" data-sticker-pack="${pk.id}">${escapeHtml(pk.label)}</button>`
+              (pk) => `<button type="button" class="chat-sticker-tab ${pk.id === pack.id && !stickerSearchQuery ? 'is-active' : ''}" data-sticker-pack="${pk.id}">${escapeHtml(pk.label)}</button>`
             ).join('')}
           </div>
-          <div class="chat-sticker-grid ${pack.type === 'svg' ? 'is-svg' : pack.type === 'custom' ? 'is-custom' : ''}">
-            ${gridHtml}
+          <div class="chat-sticker-grid ${gridState.isSvg ? 'is-svg' : gridState.isCustom ? 'is-custom' : ''}" id="chatStickerGrid">
+            ${gridState.html}
           </div>
         `;
+
+        const bindGridEvents = () => {
+          const addBtn = document.getElementById('chatAddCustomStickerBtn');
+          const fileInp = document.getElementById('chatCustomStickerFileInput');
+          if (addBtn && fileInp) {
+            addBtn.onclick = (ev) => {
+              ev.stopPropagation();
+              if (!requireAuth()) return;
+              fileInp.click();
+            };
+            fileInp.onchange = async () => {
+              const file = fileInp.files && fileInp.files[0];
+              fileInp.value = '';
+              if (!file) return;
+              state.customStickersCreating = true;
+              renderStickerPanel();
+              try {
+                const prepared = await prepareCustomStickerFile(file);
+                if (!prepared) return;
+                const formData = new FormData();
+                formData.append('file', prepared.file);
+                formData.append('width', String(prepared.width || 0));
+                formData.append('height', String(prepared.height || 0));
+                const res = await fetch(`${CONFIG.WORKER_URL}/api/stickers`, {
+                  method: 'POST',
+                  headers: state.token ? { Authorization: `Bearer ${state.token}` } : {},
+                  body: formData,
+                });
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok) throw new Error(data.error || 'Không thể tạo sticker');
+                if (data.sticker) {
+                  state.customStickers = [data.sticker, ...state.customStickers];
+                  state.customStickersLoaded = true;
+                  showToast(data.sticker.is_animated ? 'Đã tạo sticker GIF!' : 'Đã tạo sticker mới!');
+                }
+              } catch (err) {
+                showToast(err?.message || 'Không thể tạo sticker');
+              } finally {
+                state.customStickersCreating = false;
+                if (stickerPanel && !stickerPanel.hidden) renderStickerPanel();
+              }
+            };
+          }
+
+          document.getElementById('chatLoadMoreStickersBtn')?.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            loadCustomStickers({ reset: false });
+          });
+
+          stickerPanel.querySelectorAll('[data-send-sticker]').forEach((sb) => {
+            const customId = sb.getAttribute('data-custom-sticker-id');
+            let holdTimer = null;
+            let longPressed = false;
+            const promptDeleteCustomSticker = () => {
+              if (!customId) return;
+              const stItem = state.customStickers.find((x) => x.id === customId);
+              const modal = document.getElementById('genericModal');
+              const body = document.getElementById('genericModalBody');
+              if (!modal || !body) return;
+
+              const previewUrl = stItem ? sanitizeSafeUrl(stItem.url) : '';
+              body.innerHTML = `
+                <div class="sticker-delete-modal-body">
+                  ${previewUrl ? `<div class="sticker-delete-preview"><img src="${escapeHtml(previewUrl)}" alt="Sticker" /></div>` : ''}
+                  <div>
+                    <h3 style="margin:0 0 4px;font-size:16px;">Xóa ${stItem && stItem.is_animated ? 'GIF / Sticker' : 'Sticker'} này?</h3>
+                    <p style="margin:0;font-size:13px;color:var(--text-muted);">Sticker sẽ bị xóa vĩnh viễn khỏi bộ sưu tập và lưu trữ.</p>
+                  </div>
+                  <div class="sticker-delete-actions">
+                    <button type="button" class="btn-secondary btn-sm" id="cancelDeleteStickerBtn">Hủy</button>
+                    <button type="button" class="sticker-delete-confirm-btn" id="confirmDeleteStickerBtn">Xóa ngay</button>
+                  </div>
+                </div>
+              `;
+              modal.hidden = false;
+
+              document.getElementById('cancelDeleteStickerBtn')?.addEventListener('click', () => {
+                modal.hidden = true;
+              });
+              document.getElementById('confirmDeleteStickerBtn')?.addEventListener('click', async (ev) => {
+                const btn = ev.currentTarget;
+                btn.disabled = true;
+                btn.textContent = 'Đang xóa...';
+                try {
+                  await apiFetch(`/api/stickers/${encodeURIComponent(customId)}`, { method: 'DELETE' });
+                  state.customStickers = state.customStickers.filter((x) => x.id !== customId);
+                  modal.hidden = true;
+                  renderStickerPanel();
+                  showToast('Đã xóa sticker khỏi bộ sưu tập');
+                } catch (err) {
+                  btn.disabled = false;
+                  btn.textContent = 'Xóa ngay';
+                  showToast(err?.message || 'Không thể xóa sticker');
+                }
+              });
+            };
+
+            if (customId) {
+              let startX = 0;
+              let startY = 0;
+              sb.addEventListener('pointerdown', (ev) => {
+                if (ev.button === 2) return;
+                longPressed = false;
+                startX = ev.clientX || 0;
+                startY = ev.clientY || 0;
+                clearTimeout(holdTimer);
+                holdTimer = setTimeout(() => {
+                  longPressed = true;
+                  promptDeleteCustomSticker();
+                }, 480);
+              });
+              sb.addEventListener('pointermove', (ev) => {
+                if (!holdTimer) return;
+                const dx = Math.abs((ev.clientX || 0) - startX);
+                const dy = Math.abs((ev.clientY || 0) - startY);
+                if (dx > 10 || dy > 10) {
+                  clearTimeout(holdTimer);
+                  holdTimer = null;
+                }
+              });
+              ['pointerup', 'pointerleave', 'pointercancel'].forEach((evt) => {
+                sb.addEventListener(evt, () => {
+                  clearTimeout(holdTimer);
+                  holdTimer = null;
+                });
+              });
+              sb.addEventListener('contextmenu', (ev) => {
+                ev.preventDefault();
+                clearTimeout(holdTimer);
+                holdTimer = null;
+                longPressed = true;
+                promptDeleteCustomSticker();
+              });
+            }
+
+            sb.onclick = () => {
+              if (longPressed) {
+                longPressed = false;
+                return;
+              }
+              const payload = sb.getAttribute('data-send-sticker');
+              stickerPanel.hidden = true;
+              if (payload) sendChatMessage(p.handle, payload, '', []);
+            };
+          });
+        };
+
+        const searchInp = document.getElementById('chatStickerSearchInput');
+        const clearSearchBtn = document.getElementById('chatStickerSearchClear');
+        const gridEl = document.getElementById('chatStickerGrid');
+
+        const refreshGridOnly = () => {
+          const next = buildGridContent();
+          if (gridEl) {
+            gridEl.className = `chat-sticker-grid ${next.isSvg ? 'is-svg' : next.isCustom ? 'is-custom' : ''}`;
+            gridEl.innerHTML = next.html;
+            bindGridEvents();
+          }
+          if (clearSearchBtn) clearSearchBtn.hidden = !stickerSearchQuery;
+          stickerPanel.querySelectorAll('[data-sticker-pack]').forEach((tb) => {
+            const isMatch = tb.getAttribute('data-sticker-pack') === pack.id && !stickerSearchQuery;
+            tb.classList.toggle('is-active', isMatch);
+          });
+        };
+
+        if (searchInp) {
+          searchInp.addEventListener('input', () => {
+            stickerSearchQuery = searchInp.value;
+            refreshGridOnly();
+          });
+        }
+        if (clearSearchBtn) {
+          clearSearchBtn.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            stickerSearchQuery = '';
+            if (searchInp) {
+              searchInp.value = '';
+              searchInp.focus();
+            }
+            refreshGridOnly();
+          });
+        }
+
         stickerPanel.querySelectorAll('[data-sticker-pack]').forEach((tb) => {
           tb.onclick = () => {
+            stickerSearchQuery = '';
             activeStickerPack = tb.getAttribute('data-sticker-pack');
             if (activeStickerPack === 'custom' && !state.customStickersLoaded && !state.customStickersLoading) {
               loadCustomStickers({ reset: true });
@@ -5762,131 +6039,7 @@
           };
         });
 
-        const addBtn = document.getElementById('chatAddCustomStickerBtn');
-        const fileInp = document.getElementById('chatCustomStickerFileInput');
-        if (addBtn && fileInp) {
-          addBtn.onclick = (ev) => {
-            ev.stopPropagation();
-            if (!requireAuth()) return;
-            fileInp.click();
-          };
-          fileInp.onchange = async () => {
-            const file = fileInp.files && fileInp.files[0];
-            fileInp.value = '';
-            if (!file) return;
-            state.customStickersCreating = true;
-            renderStickerPanel();
-            try {
-              const prepared = await prepareCustomStickerFile(file);
-              if (!prepared) return;
-              const formData = new FormData();
-              formData.append('file', prepared.file);
-              formData.append('width', String(prepared.width || 0));
-              formData.append('height', String(prepared.height || 0));
-              const res = await fetch(`${CONFIG.WORKER_URL}/api/stickers`, {
-                method: 'POST',
-                headers: state.token ? { Authorization: `Bearer ${state.token}` } : {},
-                body: formData,
-              });
-              const data = await res.json().catch(() => ({}));
-              if (!res.ok) throw new Error(data.error || 'Không thể tạo sticker');
-              if (data.sticker) {
-                state.customStickers = [data.sticker, ...state.customStickers];
-                state.customStickersLoaded = true;
-                showToast(data.sticker.is_animated ? 'Đã tạo sticker GIF!' : 'Đã tạo sticker mới!');
-              }
-            } catch (err) {
-              showToast(err?.message || 'Không thể tạo sticker');
-            } finally {
-              state.customStickersCreating = false;
-              if (stickerPanel && !stickerPanel.hidden) renderStickerPanel();
-            }
-          };
-        }
-
-        document.getElementById('chatLoadMoreStickersBtn')?.addEventListener('click', (ev) => {
-          ev.stopPropagation();
-          loadCustomStickers({ reset: false });
-        });
-
-        stickerPanel.querySelectorAll('[data-send-sticker]').forEach((sb) => {
-          const customId = sb.getAttribute('data-custom-sticker-id');
-          let holdTimer = null;
-          let longPressed = false;
-          const promptDeleteCustomSticker = () => {
-            if (!customId) return;
-            const stItem = state.customStickers.find((x) => x.id === customId);
-            const modal = document.getElementById('genericModal');
-            const body = document.getElementById('genericModalBody');
-            if (!modal || !body) return;
-
-            const previewUrl = stItem ? sanitizeSafeUrl(stItem.url) : '';
-            body.innerHTML = `
-              <div class="sticker-delete-modal-body">
-                ${previewUrl ? `<div class="sticker-delete-preview"><img src="${escapeHtml(previewUrl)}" alt="Sticker" /></div>` : ''}
-                <div>
-                  <h3 style="margin:0 0 4px;font-size:16px;">Xóa ${stItem && stItem.is_animated ? 'GIF / Sticker' : 'Sticker'} này?</h3>
-                  <p style="margin:0;font-size:13px;color:var(--text-muted);">Sticker sẽ bị xóa vĩnh viễn khỏi bộ sưu tập và lưu trữ.</p>
-                </div>
-                <div class="sticker-delete-actions">
-                  <button type="button" class="btn-secondary btn-sm" id="cancelDeleteStickerBtn">Hủy</button>
-                  <button type="button" class="sticker-delete-confirm-btn" id="confirmDeleteStickerBtn">Xóa ngay</button>
-                </div>
-              </div>
-            `;
-            modal.hidden = false;
-
-            document.getElementById('cancelDeleteStickerBtn')?.addEventListener('click', () => {
-              modal.hidden = true;
-            });
-            document.getElementById('confirmDeleteStickerBtn')?.addEventListener('click', async (ev) => {
-              const btn = ev.currentTarget;
-              btn.disabled = true;
-              btn.textContent = 'Đang xóa...';
-              try {
-                await apiFetch(`/api/stickers/${encodeURIComponent(customId)}`, { method: 'DELETE' });
-                state.customStickers = state.customStickers.filter((x) => x.id !== customId);
-                modal.hidden = true;
-                renderStickerPanel();
-                showToast('Đã xóa sticker khỏi bộ sưu tập');
-              } catch (err) {
-                btn.disabled = false;
-                btn.textContent = 'Xóa ngay';
-                showToast(err?.message || 'Không thể xóa sticker');
-              }
-            });
-          };
-
-          if (customId) {
-            sb.addEventListener('pointerdown', () => {
-              longPressed = false;
-              clearTimeout(holdTimer);
-              holdTimer = setTimeout(() => {
-                longPressed = true;
-                promptDeleteCustomSticker();
-              }, 520);
-            });
-            ['pointerup', 'pointerleave', 'pointercancel', 'pointermove'].forEach((evt) => {
-              sb.addEventListener(evt, () => clearTimeout(holdTimer));
-            });
-            sb.addEventListener('contextmenu', (ev) => {
-              ev.preventDefault();
-              clearTimeout(holdTimer);
-              longPressed = true;
-              promptDeleteCustomSticker();
-            });
-          }
-
-          sb.onclick = () => {
-            if (longPressed) {
-              longPressed = false;
-              return;
-            }
-            const payload = sb.getAttribute('data-send-sticker');
-            stickerPanel.hidden = true;
-            if (payload) sendChatMessage(p.handle, payload, '', []);
-          };
-        });
+        bindGridEvents();
       };
       if (stickerBtn && stickerPanel) {
         stickerBtn.addEventListener('click', (ev) => {
