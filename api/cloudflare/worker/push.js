@@ -57,14 +57,13 @@ export async function getOrCreateVapidKeys(env) {
 
 async function buildVapidAuthHeader(endpoint, vapid, subject = 'mailto:orbit@spac2.com') {
   const url = new URL(endpoint);
-  const safeSubject = (subject && String(subject).trim()) || 'mailto:orbit@spac2.com';
   const header = toBase64Url(new TextEncoder().encode(JSON.stringify({ typ: 'JWT', alg: 'ES256' })));
   const payload = toBase64Url(
     new TextEncoder().encode(
       JSON.stringify({
         aud: url.origin,
         exp: Math.floor(Date.now() / 1000) + 12 * 3600,
-        sub: safeSubject,
+        sub: subject,
       })
     )
   );
@@ -146,7 +145,7 @@ export async function handlePushSubscribe(request, env, currentUser, body, corsH
     env.DB.prepare(
       `DELETE FROM push_subscriptions
        WHERE user_id = ? AND id NOT IN (
-         SELECT id FROM push_subscriptions WHERE user_id = ? ORDER BY updated_at DESC LIMIT 5
+         SELECT id FROM push_subscriptions WHERE user_id = ? ORDER BY updated_at DESC LIMIT 3
        )`
     ).bind(currentUser.id, currentUser.id),
     env.DB.prepare(
@@ -154,68 +153,39 @@ export async function handlePushSubscribe(request, env, currentUser, body, corsH
     ).bind(currentUser.id, thirtyDaysAgo),
   ]);
 
-  return json({ status: 'subscribed', max_devices: 5 }, 201, corsHeaders);
-}
-
-function truncateCodepoints(str, maxLen) {
-  const arr = Array.from(String(str || '').trim());
-  return arr.length > maxLen ? `${arr.slice(0, maxLen).join('').trimEnd()}…` : arr.join('');
-}
-
-function normalizePushPayload(payloadObj) {
-  const title = truncateCodepoints(payloadObj?.title || 'Spac2 Orbit', 100) || 'Spac2 Orbit';
-  const body =
-    truncateCodepoints(
-      String(payloadObj?.body || '').replace(/\s+/g, ' '),
-      200
-    ) || 'You have a new notification.';
-
-  const rawUrl = typeof payloadObj?.url === 'string' ? payloadObj.url.trim() : '';
-  const url = rawUrl.startsWith('/') ? rawUrl.slice(0, 500) : '/#notifications';
-
-  const rawTag = typeof payloadObj?.tag === 'string' ? payloadObj.tag.trim() : '';
-  const tag = rawTag.replace(/[^a-zA-Z0-9_.-]/g, '').slice(0, 64) || 'orbit-notif';
-
-  const rawIcon = typeof payloadObj?.icon === 'string' ? payloadObj.icon.trim() : '';
-  const safeIcon =
-    rawIcon &&
-    rawIcon.length <= 500 &&
-    /^(https?:\/\/|\/[^/])/i.test(rawIcon) &&
-    !/\.svg(?:$|\?)/i.test(rawIcon)
-      ? rawIcon
-      : '';
-
-  const normalized = { title, body, url, tag };
-  if (safeIcon) normalized.icon = safeIcon;
-
-  // Enforce strict <= 3500 UTF-8 bytes so aes128gcm (rs=4096) & Apple APNs 4KB limit never overflow
-  const encoder = new TextEncoder();
-  if (encoder.encode(JSON.stringify(normalized)).length > 3500) {
-    delete normalized.icon;
-    normalized.body = truncateCodepoints(normalized.body, 120);
-  }
-  return normalized;
+  return json({ status: 'subscribed', max_devices: 3 }, 201, corsHeaders);
 }
 
 export async function sendPushToUsers(env, userIds, payloadObj) {
-  if (!userIds || !userIds.length) return { sent: 0, total: 0, results: [] };
+  if (!userIds || !userIds.length) return;
   const uniqueIds = Array.from(new Set(userIds)).slice(0, 200);
   const placeholders = uniqueIds.map(() => '?').join(',');
+  const onlineCutoff = Date.now() - 15000;
   const subsRes = await env.DB.prepare(
     `SELECT ps.id, ps.endpoint, ps.p256dh, ps.auth
      FROM push_subscriptions ps
+     JOIN users u ON u.id = ps.user_id
      WHERE ps.user_id IN (${placeholders})
+       AND COALESCE(u.last_active_at, 0) < ?
      ORDER BY ps.updated_at DESC`
-  ).bind(...uniqueIds).all();
+  ).bind(...uniqueIds, onlineCutoff).all();
 
   const subs = subsRes.results || [];
-  if (!subs.length) return { sent: 0, total: 0, results: [] };
+  if (!subs.length) return;
 
   const vapid = await getOrCreateVapidKeys(env);
-  const normalizedPayload = normalizePushPayload(payloadObj);
+  const rawIcon = typeof payloadObj?.icon === 'string' ? payloadObj.icon.trim() : '';
+  const safeIcon =
+    rawIcon &&
+    (/^(https?:\/\/|\/[^/])/i.test(rawIcon)) &&
+    !/\.svg(?:$|\?)/i.test(rawIcon)
+      ? rawIcon
+      : '';
+  const normalizedPayload = safeIcon ? { ...payloadObj, icon: safeIcon } : { ...payloadObj };
+  if (!safeIcon) delete normalizedPayload.icon;
   const payloadStr = JSON.stringify(normalizedPayload);
 
-  const settled = await Promise.allSettled(
+  await Promise.allSettled(
     subs.map(async (sub) => {
       try {
         const authHeader = await buildVapidAuthHeader(sub.endpoint, vapid, env.VAPID_SUBJECT);
@@ -231,22 +201,14 @@ export async function sendPushToUsers(env, userIds, payloadObj) {
           },
           body,
         });
-        if (res.status === 404 || res.status === 410) {
+        if (res.status === 400 || res.status === 403 || res.status === 404 || res.status === 410) {
           await env.DB.prepare(`DELETE FROM push_subscriptions WHERE id = ?`).bind(sub.id).run();
         }
-        return { ok: res.ok, status: res.status };
-      } catch (err) {
-        return { ok: false, status: 0, error: String(err?.message || err) };
+      } catch {
+        // Ignore transient push delivery errors
       }
     })
   );
-
-  const results = settled.map((r) => (r.status === 'fulfilled' ? r.value : { ok: false, status: 0 }));
-  return {
-    sent: results.filter((r) => r.ok).length,
-    total: subs.length,
-    results,
-  };
 }
 
 export async function pruneNotificationsDaily(env, userId) {
