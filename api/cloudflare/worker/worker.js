@@ -44,19 +44,20 @@ import {
   handleTrackImpressions,
 } from './recommend.js';
 
-let schemaReadyPromise = null;
+let schemaReady = false;
 const SCHEMA_VERSION = '20261212-views-count-v26';
 
 async function ensureSchema(env) {
-  if (!env.DB) return;
-  if (!schemaReadyPromise) {
-    schemaReadyPromise = (async () => {
-      const verRow = await env.DB.prepare(
-        `SELECT value FROM app_settings WHERE key = 'schema_version' LIMIT 1`
-      ).first().catch(() => null);
-      if (verRow && verRow.value === SCHEMA_VERSION) return;
+  if (!env.DB || schemaReady) return;
+  const verRow = await env.DB.prepare(
+    `SELECT value FROM app_settings WHERE key = 'schema_version' LIMIT 1`
+  ).first().catch(() => null);
+  if (verRow && verRow.value === SCHEMA_VERSION) {
+    schemaReady = true;
+    return;
+  }
 
-      const statements = [
+  const statements = [
         // 1. Users
         `CREATE TABLE IF NOT EXISTS users (
           id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -465,16 +466,12 @@ async function ensureSchema(env) {
         `UPDATE users SET avatar_url = ? WHERE avatar_url IS NULL OR TRIM(avatar_url) = ''`
       ).bind(DEFAULT_AVATAR_URL).run().catch(() => null);
 
-      await env.DB.prepare(
-        `INSERT INTO app_settings (key, value) VALUES ('schema_version', ?)
-         ON CONFLICT(key) DO UPDATE SET value = excluded.value`
-      ).bind(SCHEMA_VERSION).run().catch(() => null);
-    })().catch((err) => {
-      schemaReadyPromise = null;
-      throw err;
-    });
-  }
-  return schemaReadyPromise;
+  await env.DB.prepare(
+    `INSERT INTO app_settings (key, value) VALUES ('schema_version', ?)
+     ON CONFLICT(key) DO UPDATE SET value = excluded.value`
+  ).bind(SCHEMA_VERSION).run().catch(() => null);
+
+  schemaReady = true;
 }
 
 export default {
