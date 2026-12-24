@@ -94,14 +94,15 @@ self.addEventListener('push', (event) => {
     }
   }
 
-  const title = payload.title || 'Spac2 Orbit';
+  const title = (typeof payload.title === 'string' && payload.title.trim()) || 'Spac2 Orbit';
+  const bodyText = (typeof payload.body === 'string' && payload.body.trim()) || 'You have a new notification.';
   const rawIcon = typeof payload.icon === 'string' ? payload.icon.trim() : '';
   const icon =
     rawIcon && !/\.svg(?:$|\?)/i.test(rawIcon)
       ? rawIcon
       : '/android-chrome-192x192.png?v=7';
   const options = {
-    body: payload.body || 'You have a new notification.',
+    body: bodyText,
     icon,
     badge: '/badge-monochrome.png?v=22',
     tag: payload.tag || 'orbit-notif',
@@ -118,13 +119,16 @@ self.addEventListener('push', (event) => {
         .showNotification(title, options)
         .catch(() =>
           self.registration.showNotification(title, {
-            body: options.body,
+            body: bodyText,
             data: options.data,
           })
         ),
-      self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
-        clients.forEach((client) => client.postMessage({ type: 'REALTIME_SYNC', payload }));
-      }),
+      self.clients
+        .matchAll({ type: 'window', includeUncontrolled: true })
+        .then((clients) => {
+          clients.forEach((client) => client.postMessage({ type: 'REALTIME_SYNC', payload }));
+        })
+        .catch(() => {}),
     ])
   );
 });

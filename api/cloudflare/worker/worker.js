@@ -832,6 +832,17 @@ export default {
         return json({ status: 'unsubscribed' }, 200, corsHeaders);
       }
 
+      if (url.pathname === '/api/push/test' && request.method === 'POST') {
+        if (!currentUser) return json({ error: 'Unauthorized' }, 401, corsHeaders);
+        const result = await sendPushToUsers(env, [currentUser.id], {
+          title: 'Spac2 Orbit',
+          body: 'Push notifications are working on this device.',
+          url: '/#notifications',
+          tag: 'orbit-test',
+        });
+        return json(result, 200, corsHeaders);
+      }
+
       // Trending Hashtags (edge-cached 90s to keep D1 reads near zero)
       if (url.pathname === '/api/trends' && request.method === 'GET') {
         const cache = typeof caches !== 'undefined' ? caches.default : null;
