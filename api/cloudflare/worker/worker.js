@@ -45,7 +45,7 @@ import {
 } from './recommend.js';
 
 let schemaReady = false;
-const SCHEMA_VERSION = '20261212-views-count-v26';
+const SCHEMA_VERSION = '20261225-posts-pinned-v27';
 
 async function ensureSchema(env) {
   if (!env.DB || schemaReady) return;
@@ -104,7 +104,6 @@ async function ensureSchema(env) {
         `CREATE INDEX IF NOT EXISTS idx_posts_feed_latest ON posts(visibility, created_at DESC)`,
         `CREATE INDEX IF NOT EXISTS idx_posts_created_at ON posts(created_at DESC)`,
         `CREATE INDEX IF NOT EXISTS idx_posts_user_timeline ON posts(user_id, created_at DESC)`,
-        `CREATE INDEX IF NOT EXISTS idx_posts_user_pinned ON posts(user_id, is_pinned DESC, created_at DESC)`,
         `CREATE INDEX IF NOT EXISTS idx_posts_user_media ON posts(user_id, media_url, created_at DESC)`,
 
         // 3. Comments
@@ -403,6 +402,10 @@ async function ensureSchema(env) {
       for (const sql of migrations) {
         await env.DB.prepare(sql).run().catch(() => null);
       }
+
+      await env.DB.prepare(
+        `CREATE INDEX IF NOT EXISTS idx_posts_user_pinned ON posts(user_id, is_pinned DESC, created_at DESC)`
+      ).run().catch(() => null);
 
       // One-time backfill of views_count from historical post_impressions for existing posts
       await env.DB.prepare(
