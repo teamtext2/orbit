@@ -537,8 +537,7 @@ video {
   background: #fafcfb;
 }
 
-.post-repost-label,
-.post-pinned-label {
+.post-repost-label {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -548,10 +547,25 @@ video {
   margin-bottom: 4px;
 }
 
+.post-pinned-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--accent);
+  margin-bottom: 4px;
+}
+
 .post-repost-label svg,
 .post-pinned-label svg {
   width: 14px;
   height: 14px;
+  flex-shrink: 0;
+}
+
+.post-card.is-pinned {
+  background: linear-gradient(180deg, rgba(252, 132, 36, 0.045) 0%, transparent 100%);
 }
 
 .post-body {
@@ -671,6 +685,12 @@ video {
   display: flex;
   align-items: center;
   gap: 8px;
+}
+
+.post-dropdown button svg {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
 }
 
 .post-dropdown button:hover {

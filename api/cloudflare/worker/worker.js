@@ -761,7 +761,8 @@ export default {
         if (!action && request.method === 'GET') {
           const limit = Math.min(50, Math.max(1, Number(url.searchParams.get('limit') || 20)));
           const offset = Math.max(0, Number(url.searchParams.get('offset') || 0));
-          return await handleGetUserProfile(env, currentUser, handle, limit, offset, corsHeaders);
+          const tab = (url.searchParams.get('tab') || 'all').toLowerCase();
+          return await handleGetUserProfile(env, currentUser, handle, limit, offset, corsHeaders, tab);
         }
         if ((action === 'followers' || action === 'following') && request.method === 'GET') {
           return await handleGetUserFollows(env, currentUser, handle, action, corsHeaders);
@@ -2772,16 +2773,9 @@ async function handleTogglePinPost(env, currentUser, postId, corsHeaders) {
   }
 
   const nextPinned = !Boolean(existing.is_pinned);
-  if (nextPinned) {
-    await env.DB.batch([
-      env.DB.prepare(`UPDATE posts SET is_pinned = 0 WHERE user_id = ? AND is_pinned = 1`).bind(currentUser.id),
-      env.DB.prepare(`UPDATE posts SET is_pinned = 1 WHERE id = ? AND user_id = ?`).bind(postId, currentUser.id),
-    ]);
-  } else {
-    await env.DB.prepare(
-      `UPDATE posts SET is_pinned = 0 WHERE id = ? AND user_id = ?`
-    ).bind(postId, currentUser.id).run();
-  }
+  await env.DB.prepare(
+    `UPDATE posts SET is_pinned = ? WHERE id = ? AND user_id = ?`
+  ).bind(nextPinned ? 1 : 0, postId, currentUser.id).run();
 
   return json({ pinned: nextPinned, post_id: postId }, 200, corsHeaders);
 }
@@ -3189,45 +3183,52 @@ async function handleDeleteComment(env, currentUser, commentId, corsHeaders) {
 // ============================================================================
 // User Profile, Follow & Block
 // ============================================================================
-async function handleGetUserProfile(env, currentUser, handle, limit, offset, corsHeaders) {
+async function handleGetUserProfile(env, currentUser, handle, limit, offset, corsHeaders, tab = 'all') {
   const rawUser = await env.DB.prepare(`SELECT * FROM users WHERE LOWER(handle) = LOWER(?) LIMIT 1`).bind(handle).first();
   if (!rawUser) return json({ error: 'User not found' }, 404, corsHeaders);
   const user = await mergeOrbitProfile(env, rawUser);
 
   const viewerId = currentUser ? currentUser.id : -1;
   const fetchLimit = limit + 1;
-  const postsRes = await env.DB.prepare(
-    `SELECT p.*, u.handle, u.is_verified,
-            COALESCE(NULLIF(op.display_name, ''), u.name) AS name,
-            COALESCE(NULLIF(op.avatar_url, ''), u.avatar_url) AS avatar_url,
-            COALESCE(NULLIF(op.bio, ''), u.bio) AS bio,
-            EXISTS(SELECT 1 FROM likes l WHERE l.post_id = p.id AND l.user_id = ?) AS liked_by_me,
-            EXISTS(SELECT 1 FROM reposts r WHERE r.post_id = p.id AND r.user_id = ?) AS reposted_by_me
-     FROM posts p
-     JOIN users u ON u.id = p.user_id
-     LEFT JOIN orbit_user_profiles op ON op.user_id = u.id
-     WHERE p.user_id = ?
-       AND (
-         p.visibility = 'public'
-         OR p.user_id = ?
-         OR (
-           p.visibility IN ('friends', 'followers')
-           AND (? > 0)
-           AND EXISTS(SELECT 1 FROM follows f2 WHERE f2.follower_id = ? AND f2.following_id = p.user_id)
-           AND (
-             p.visibility = 'followers'
-             OR EXISTS(SELECT 1 FROM follows f1 WHERE f1.follower_id = p.user_id AND f1.following_id = ?)
+
+  let results = [];
+  let hasMore = false;
+  if (tab === 'all' || tab === 'posts') {
+    const postsRes = await env.DB.prepare(
+      `SELECT p.*, u.handle, u.is_verified, u.badge_country, u.badge_org_name, u.badge_org_icon,
+              COALESCE(NULLIF(op.display_name, ''), u.name) AS name,
+              COALESCE(NULLIF(op.avatar_url, ''), u.avatar_url) AS avatar_url,
+              COALESCE(NULLIF(op.bio, ''), u.bio) AS bio,
+              EXISTS(SELECT 1 FROM likes l WHERE l.post_id = p.id AND l.user_id = ?) AS liked_by_me,
+              EXISTS(SELECT 1 FROM reposts r WHERE r.post_id = p.id AND r.user_id = ?) AS reposted_by_me
+       FROM posts p
+       JOIN users u ON u.id = p.user_id
+       LEFT JOIN orbit_user_profiles op ON op.user_id = u.id
+       WHERE p.user_id = ?
+         AND (
+           p.visibility = 'public'
+           OR p.user_id = ?
+           OR (
+             p.visibility IN ('friends', 'followers')
+             AND (? > 0)
+             AND EXISTS(SELECT 1 FROM follows f2 WHERE f2.follower_id = ? AND f2.following_id = p.user_id)
+             AND (
+               p.visibility = 'followers'
+               OR EXISTS(SELECT 1 FROM follows f1 WHERE f1.follower_id = p.user_id AND f1.following_id = ?)
+             )
            )
          )
-       )
-     ORDER BY p.is_pinned DESC, p.created_at DESC LIMIT ? OFFSET ?`
-  ).bind(viewerId, viewerId, user.id, viewerId, viewerId, viewerId, viewerId, fetchLimit, offset).all();
-
-  const results = postsRes.results || [];
-  const hasMore = results.length > limit;
+       ORDER BY p.is_pinned DESC, p.created_at DESC LIMIT ? OFFSET ?`
+    ).bind(viewerId, viewerId, user.id, viewerId, viewerId, viewerId, viewerId, fetchLimit, offset).all();
+    const rawPosts = postsRes.results || [];
+    hasMore = rawPosts.length > limit;
+    results = rawPosts.slice(0, limit);
+  }
 
   let repostRows = [];
-  if (offset === 0) {
+  let repostsHasMore = false;
+  if ((tab === 'all' && offset === 0) || tab === 'reposts') {
+    const repostsOffset = tab === 'reposts' ? offset : 0;
     const repostsRes = await env.DB.prepare(
       `SELECT p.*, u.handle, u.is_verified, u.badge_country, u.badge_org_name, u.badge_org_icon,
               COALESCE(NULLIF(op.display_name, ''), u.name) AS name,
@@ -3253,9 +3254,47 @@ async function handleGetUserProfile(env, currentUser, handle, limit, offset, cor
              )
            )
          )
-       ORDER BY rp.created_at DESC LIMIT 30`
-    ).bind(viewerId, viewerId, user.id, viewerId, viewerId, viewerId, viewerId).all();
-    repostRows = repostsRes.results || [];
+       ORDER BY rp.created_at DESC LIMIT ? OFFSET ?`
+    ).bind(viewerId, viewerId, user.id, viewerId, viewerId, viewerId, viewerId, fetchLimit, repostsOffset).all();
+    const rawReposts = repostsRes.results || [];
+    repostsHasMore = rawReposts.length > limit;
+    repostRows = rawReposts.slice(0, limit);
+  }
+
+  let mediaRows = [];
+  let mediaHasMore = false;
+  if ((tab === 'all' && offset === 0) || tab === 'media') {
+    const mediaOffset = tab === 'media' ? offset : 0;
+    const mediaRes = await env.DB.prepare(
+      `SELECT p.*, u.handle, u.is_verified, u.badge_country, u.badge_org_name, u.badge_org_icon,
+              COALESCE(NULLIF(op.display_name, ''), u.name) AS name,
+              COALESCE(NULLIF(op.avatar_url, ''), u.avatar_url) AS avatar_url,
+              COALESCE(NULLIF(op.bio, ''), u.bio) AS bio,
+              EXISTS(SELECT 1 FROM likes l WHERE l.post_id = p.id AND l.user_id = ?) AS liked_by_me,
+              EXISTS(SELECT 1 FROM reposts r WHERE r.post_id = p.id AND r.user_id = ?) AS reposted_by_me
+       FROM posts p
+       JOIN users u ON u.id = p.user_id
+       LEFT JOIN orbit_user_profiles op ON op.user_id = u.id
+       WHERE p.user_id = ?
+         AND p.media_url != ''
+         AND (
+           p.visibility = 'public'
+           OR p.user_id = ?
+           OR (
+             p.visibility IN ('friends', 'followers')
+             AND (? > 0)
+             AND EXISTS(SELECT 1 FROM follows f2 WHERE f2.follower_id = ? AND f2.following_id = p.user_id)
+             AND (
+               p.visibility = 'followers'
+               OR EXISTS(SELECT 1 FROM follows f1 WHERE f1.follower_id = p.user_id AND f1.following_id = ?)
+             )
+           )
+         )
+       ORDER BY p.created_at DESC LIMIT ? OFFSET ?`
+    ).bind(viewerId, viewerId, user.id, viewerId, viewerId, viewerId, viewerId, fetchLimit, mediaOffset).all();
+    const rawMedia = mediaRes.results || [];
+    mediaHasMore = rawMedia.length > limit;
+    mediaRows = rawMedia.slice(0, limit);
   }
 
   let isFollowing = false;
@@ -3274,9 +3313,12 @@ async function handleGetUserProfile(env, currentUser, handle, limit, offset, cor
       user,
       is_following: isFollowing,
       follow_notify_mode: followNotifyMode,
-      posts: await attachQuotePosts(env, mapPostRows(results.slice(0, limit)), viewerId),
-      reposts: await attachQuotePosts(env, mapPostRows(repostRows), viewerId),
+      posts: results.length ? await attachQuotePosts(env, mapPostRows(results), viewerId) : [],
+      reposts: repostRows.length ? await attachQuotePosts(env, mapPostRows(repostRows), viewerId) : [],
+      media_posts: mediaRows.length ? mapPostRows(mediaRows) : [],
       has_more: hasMore,
+      reposts_has_more: repostsHasMore,
+      media_has_more: mediaHasMore,
     },
     200,
     corsHeaders

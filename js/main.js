@@ -46,7 +46,8 @@
     bell: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>',
     bellActive: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9ZM13.73 21a2 2 0 0 1-3.46 0"/></svg>',
     bellOff: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13.73 21a2 2 0 0 1-3.46 0"/><path d="M18.63 13A17.89 17.89 0 0 1 18 8"/><path d="M6.26 6.26A5.86 5.86 0 0 0 6 8c0 7-3 9-3 9h14"/><path d="M18 8a6 6 0 0 0-9.33-5"/><line x1="1" y1="1" x2="23" y2="23"/></svg>',
-    pin: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>',
+    pin: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>',
+    pinFilled: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M16 3a1 1 0 0 1 .117 1.993L16 5v4.764l1.894.947A2 2 0 0 1 19 12.5V14a1 1 0 0 1-.883.993L18 15h-5v6a1 1 0 0 1-1.993.117L11 21v-6H6a1 1 0 0 1-.993-.883L5 14v-1.5a2 2 0 0 1 1.106-1.789L8 9.764V5a1 1 0 0 1-.117-1.993L8 3h8z"/></svg>',
   };
 
   // --- Application State ---
@@ -76,10 +77,15 @@
     profileTab: 'posts',
     profilePosts: [],
     profileReposts: [],
+    profileMediaPosts: [],
     profileUser: null,
     profileLoading: false,
     profileHasMore: false,
     profileLoadingMore: false,
+    profileRepostsHasMore: false,
+    profileRepostsLoadingMore: false,
+    profileMediaHasMore: false,
+    profileMediaLoadingMore: false,
     profileVisibleCount: 20,
     followTab: 'followers',
     followTargetHandle: null,
@@ -2243,28 +2249,42 @@
     }
   }
 
-  async function loadProfilePage(handle, offset = 0) {
+  async function loadProfilePage(handle, offset = 0, tab = 'all') {
     if (!handle) return;
-    if (offset > 0 && (!state.workerOnline || state.profileLoadingMore || !state.profileHasMore)) return;
+    const activeTab = offset === 0 ? 'all' : tab;
+    if (offset > 0) {
+      if (!state.workerOnline) return;
+      if (activeTab === 'reposts' && (state.profileRepostsLoadingMore || !state.profileRepostsHasMore)) return;
+      if (activeTab === 'media' && (state.profileMediaLoadingMore || !state.profileMediaHasMore)) return;
+      if (activeTab === 'posts' && (state.profileLoadingMore || !state.profileHasMore)) return;
+    }
     const isSameProfileWithData =
       offset === 0 &&
       state.profileUser &&
       state.profileUser.handle === handle &&
       state.profilePosts.length > 0;
     state.profileLoading = offset === 0 && !isSameProfileWithData;
-    state.profileLoadingMore = offset > 0;
+    if (offset > 0) {
+      if (activeTab === 'reposts') state.profileRepostsLoadingMore = true;
+      else if (activeTab === 'media') state.profileMediaLoadingMore = true;
+      else state.profileLoadingMore = true;
+    }
     const slot = document.getElementById('profileLoadMoreSlot');
     if (offset === 0 && !isSameProfileWithData) {
       state.profilePosts = [];
       state.profileReposts = [];
+      state.profileMediaPosts = [];
       state.profileHasMore = false;
+      state.profileRepostsHasMore = false;
+      state.profileMediaHasMore = false;
       if (state.view === 'profile') renderProfileView();
     } else if (offset > 0 && slot && state.view === 'profile') {
-      slot.innerHTML = `<div class="loading-more-row"><span class="mini-spinner" aria-hidden="true"></span><span>Loading more posts...</span></div>`;
+      slot.innerHTML = `<div class="loading-more-row"><span class="mini-spinner" aria-hidden="true"></span><span>Loading more...</span></div>`;
     }
     try {
+      const tabParam = offset > 0 ? `&tab=${encodeURIComponent(activeTab)}` : '';
       const data = await apiFetch(
-        `/api/users/${encodeURIComponent(handle)}?limit=20&offset=${offset}`
+        `/api/users/${encodeURIComponent(handle)}?limit=20&offset=${offset}${tabParam}`
       );
       state.workerOnline = true;
       if (data.user) {
@@ -2276,10 +2296,42 @@
           state.followingHandles.delete(data.user.handle);
         }
       }
-      if (Array.isArray(data.reposts) && offset === 0) {
-        state.profileReposts = data.reposts;
+      if (Array.isArray(data.reposts)) {
+        if (offset === 0) {
+          state.profileReposts = data.reposts;
+          state.profileRepostsHasMore = Boolean(data.reposts_has_more);
+        } else if (activeTab === 'reposts') {
+          const existingIds = new Set(state.profileReposts.map((p) => p.id));
+          const fresh = data.reposts.filter((p) => !existingIds.has(p.id));
+          state.profileReposts = [...state.profileReposts, ...fresh];
+          state.profileRepostsHasMore = fresh.length > 0 && Boolean(data.reposts_has_more);
+          if (slot && fresh.length && state.view === 'profile' && state.profileTab === 'reposts') {
+            slot.insertAdjacentHTML('beforebegin', fresh.map(renderPostCard).join(''));
+            observePostImpressions();
+          }
+        }
+      } else if (offset > 0 && activeTab === 'reposts') {
+        state.profileRepostsHasMore = false;
       }
-      if (Array.isArray(data.posts)) {
+
+      if (Array.isArray(data.media_posts)) {
+        if (offset === 0) {
+          state.profileMediaPosts = data.media_posts;
+          state.profileMediaHasMore = Boolean(data.media_has_more);
+        } else if (activeTab === 'media') {
+          const existingIds = new Set(state.profileMediaPosts.map((p) => p.id));
+          const fresh = data.media_posts.filter((p) => !existingIds.has(p.id));
+          state.profileMediaPosts = [...state.profileMediaPosts, ...fresh];
+          state.profileMediaHasMore = fresh.length > 0 && Boolean(data.media_has_more);
+          if (state.view === 'profile' && state.profileTab === 'media') {
+            renderProfileView();
+          }
+        }
+      } else if (offset > 0 && activeTab === 'media') {
+        state.profileMediaHasMore = false;
+      }
+
+      if (Array.isArray(data.posts) && (offset === 0 || activeTab === 'posts')) {
         if (offset === 0) {
           state.profilePosts = data.posts;
           state.profileHasMore = Boolean(data.has_more);
@@ -2293,7 +2345,7 @@
             observePostImpressions();
           }
         }
-      } else if (offset > 0) {
+      } else if (offset > 0 && activeTab === 'posts') {
         state.profileHasMore = false;
       }
     } catch {
@@ -2301,14 +2353,33 @@
     } finally {
       state.profileLoading = false;
       state.profileLoadingMore = false;
+      state.profileRepostsLoadingMore = false;
+      state.profileMediaLoadingMore = false;
       if (offset === 0 && state.view === 'profile') {
         renderProfileView();
       } else if (slot && state.view === 'profile') {
-        slot.innerHTML = state.profileHasMore
+        const currentTab = state.profileTab;
+        const currentHasMore =
+          currentTab === 'reposts'
+            ? state.profileRepostsHasMore
+            : currentTab === 'media'
+            ? state.profileMediaHasMore
+            : state.profileHasMore;
+        slot.innerHTML = currentHasMore
           ? `<div style="padding:16px; text-align:center;"><button type="button" class="btn-secondary btn-sm" id="loadMoreProfileBtn">Load more</button></div>`
           : '';
         const btn = document.getElementById('loadMoreProfileBtn');
-        if (btn) btn.addEventListener('click', () => loadProfilePage(handle, state.profilePosts.length));
+        if (btn) {
+          btn.addEventListener('click', () => {
+            const nextOffset =
+              currentTab === 'reposts'
+                ? state.profileReposts.length
+                : currentTab === 'media'
+                ? state.profileMediaPosts.length
+                : state.profilePosts.length;
+            loadProfilePage(handle, nextOffset, currentTab);
+          });
+        }
       }
     }
   }
@@ -2822,15 +2893,17 @@
       ? renderQuotedPostCard(post.quoted_post, post.quote_post_id, false)
       : '';
 
+    const showPinnedBadge = Boolean(post.is_pinned) && ((state.view === 'profile' && state.profileTab === 'posts') || state.view === 'post');
+
     return `
-      <article class="post-card" data-post-id="${escapeHtml(post.id)}">
+      <article class="post-card ${showPinnedBadge ? 'is-pinned' : ''}" data-post-id="${escapeHtml(post.id)}">
         <div class="post-avatar-col">
           <span class="post-avatar-link" data-open-profile="${escapeHtml(u.handle)}">${renderAvatar(u, 'avatar-md')}</span>
         </div>
         <div class="post-body">
           ${
-            post.is_pinned && state.view === 'profile' && state.profileTab === 'posts'
-              ? `<div class="post-pinned-label">${ICONS.pin}<span>Pinned</span></div>`
+            showPinnedBadge
+              ? `<div class="post-pinned-label">${ICONS.pinFilled}<span>Pinned</span></div>`
               : ''
           }
           ${
@@ -2874,7 +2947,7 @@
                       }
                       ${
                         isOwner
-                          ? `<button type="button" data-pin-post="${escapeHtml(post.id)}">${post.is_pinned ? 'Unpin from profile' : 'Pin to profile'}</button>
+                          ? `<button type="button" data-pin-post="${escapeHtml(post.id)}">${post.is_pinned ? ICONS.pinFilled : ICONS.pin}<span>${post.is_pinned ? 'Unpin from profile' : 'Pin to profile'}</span></button>
                              <button type="button" class="danger" data-delete-post="${escapeHtml(post.id)}">Delete post</button>`
                           : `<button type="button" data-hide-post="${escapeHtml(post.id)}">Hide post</button>
                              <button type="button" data-report-post="${escapeHtml(post.id)}">Report post</button>
@@ -6438,12 +6511,26 @@
           banner_url: '',
         };
 
-    const mediaPosts = userPosts.filter((p) => p.media_url);
+    const mediaPosts = state.workerOnline && state.profileMediaPosts.length
+      ? state.profileMediaPosts
+      : userPosts.filter((p) => p.media_url);
     const repostPosts = state.workerOnline
       ? state.profileReposts
       : isMe
       ? state.posts.filter((p) => p.reposted_by_me)
       : [];
+    const activeTabHasMore =
+      state.profileTab === 'reposts'
+        ? state.workerOnline && state.profileRepostsHasMore
+        : state.profileTab === 'media'
+        ? state.workerOnline && state.profileMediaHasMore
+        : profileHasMore;
+    const activeTabLoadingMore =
+      state.profileTab === 'reposts'
+        ? state.profileRepostsLoadingMore
+        : state.profileTab === 'media'
+        ? state.profileMediaLoadingMore
+        : state.profileLoadingMore;
     const isFollowing = state.followingHandles.has(targetHandle);
     const notifyMode = state.followNotifyModes[targetHandle] || 'highlights';
     const notifyBtnMeta =
@@ -6603,9 +6690,9 @@
         }
         <div id="profileLoadMoreSlot">
           ${
-            state.profileTab === 'posts' && state.profileLoadingMore
-              ? `<div class="loading-more-row"><span class="mini-spinner" aria-hidden="true"></span><span>Loading more posts...</span></div>`
-              : state.profileTab === 'posts' && profileHasMore
+            activeTabLoadingMore
+              ? `<div class="loading-more-row"><span class="mini-spinner" aria-hidden="true"></span><span>Loading more...</span></div>`
+              : activeTabHasMore
               ? `<div style="padding:16px; text-align:center;">
                   <button type="button" class="btn-secondary btn-sm" id="loadMoreProfileBtn">Load more</button>
                 </div>`
@@ -6619,7 +6706,13 @@
     if (loadMoreProfileBtn) {
       loadMoreProfileBtn.addEventListener('click', () => {
         if (state.workerOnline) {
-          loadProfilePage(targetHandle, state.profilePosts.length);
+          const nextOffset =
+            state.profileTab === 'reposts'
+              ? state.profileReposts.length
+              : state.profileTab === 'media'
+              ? state.profileMediaPosts.length
+              : state.profilePosts.length;
+          loadProfilePage(targetHandle, nextOffset, state.profileTab);
         } else {
           state.profileVisibleCount += 20;
           renderProfileView();
@@ -11742,8 +11835,6 @@
             if (!item) continue;
             if (item.id === pid) {
               item.is_pinned = nextPinned;
-            } else if (nextPinned && item.user && item.user.handle === myHandle && item.is_pinned) {
-              item.is_pinned = false;
             }
           }
         };
@@ -12360,11 +12451,27 @@
         scrollTicking = true;
         requestAnimationFrame(() => {
           scrollTicking = false;
-          if (state.view !== 'feed') return;
-          if (!state.workerOnline || !state.feedHasMore || state.feedLoading || state.feedLoadingMore || state.feedAutoLoadBlocked) return;
-          if (!state.posts.length) return;
-          if (window.innerHeight + window.scrollY >= document.body.offsetHeight - 360) {
+          if (window.innerHeight + window.scrollY < document.body.offsetHeight - 360) return;
+
+          if (state.view === 'feed') {
+            if (!state.workerOnline || !state.feedHasMore || state.feedLoading || state.feedLoadingMore || state.feedAutoLoadBlocked) return;
+            if (!state.posts.length) return;
             loadMoreFeed();
+            return;
+          }
+
+          if (state.view === 'profile') {
+            if (!state.workerOnline || state.profileLoading) return;
+            const targetHandle = state.profileHandle || (state.user ? state.user.handle : null);
+            if (!targetHandle) return;
+            const tab = state.profileTab;
+            if (tab === 'posts' && state.profileHasMore && !state.profileLoadingMore && state.profilePosts.length) {
+              loadProfilePage(targetHandle, state.profilePosts.length, 'posts');
+            } else if (tab === 'reposts' && state.profileRepostsHasMore && !state.profileRepostsLoadingMore && state.profileReposts.length) {
+              loadProfilePage(targetHandle, state.profileReposts.length, 'reposts');
+            } else if (tab === 'media' && state.profileMediaHasMore && !state.profileMediaLoadingMore && state.profileMediaPosts.length) {
+              loadProfilePage(targetHandle, state.profileMediaPosts.length, 'media');
+            }
           }
         });
       },
