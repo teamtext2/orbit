@@ -3184,7 +3184,13 @@ async function handleDeleteComment(env, currentUser, commentId, corsHeaders) {
 // User Profile, Follow & Block
 // ============================================================================
 async function handleGetUserProfile(env, currentUser, handle, limit, offset, corsHeaders, tab = 'all') {
-  const rawUser = await env.DB.prepare(`SELECT * FROM users WHERE LOWER(handle) = LOWER(?) LIMIT 1`).bind(handle).first();
+  const rawUser = await env.DB.prepare(
+    `SELECT u.*
+     FROM users u
+     LEFT JOIN orbit_user_profiles op ON op.user_id = u.id
+     WHERE LOWER(u.handle) = LOWER(?) OR LOWER(op.custom_handle) = LOWER(?)
+     LIMIT 1`
+  ).bind(handle, handle).first();
   if (!rawUser) return json({ error: 'User not found' }, 404, corsHeaders);
   const user = await mergeOrbitProfile(env, rawUser);
 

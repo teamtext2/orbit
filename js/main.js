@@ -2261,7 +2261,8 @@
     const isSameProfileWithData =
       offset === 0 &&
       state.profileUser &&
-      state.profileUser.handle === handle &&
+      state.profileUser.handle &&
+      state.profileUser.handle.toLowerCase() === String(handle).toLowerCase() &&
       state.profilePosts.length > 0;
     state.profileLoading = offset === 0 && !isSameProfileWithData;
     if (offset > 0) {
@@ -6484,13 +6485,18 @@
       document.getElementById('profileLoginBtn')?.addEventListener('click', redirectToSpac2Login);
       return;
     }
-    const isMe = state.user && state.user.handle === targetHandle;
+    const targetLower = String(targetHandle || '').toLowerCase();
+    const isMe = Boolean(state.user && state.user.handle && state.user.handle.toLowerCase() === targetLower);
 
     // Resolve profile metadata from state.user, state.profileUser, or posts
-    const allUserPosts = state.workerOnline && state.profilePosts.length
-      ? state.profilePosts
+    const allUserPosts = state.workerOnline
+      ? (state.profilePosts.length || state.profileLoading
+          ? state.profilePosts
+          : state.posts
+              .filter((p) => p.user && p.user.handle && p.user.handle.toLowerCase() === targetLower)
+              .sort((a, b) => (b.is_pinned ? 1 : 0) - (a.is_pinned ? 1 : 0) || (b.created_at || 0) - (a.created_at || 0)))
       : state.posts
-          .filter((p) => p.user && p.user.handle === targetHandle)
+          .filter((p) => p.user && p.user.handle && p.user.handle.toLowerCase() === targetLower)
           .sort((a, b) => (b.is_pinned ? 1 : 0) - (a.is_pinned ? 1 : 0) || (b.created_at || 0) - (a.created_at || 0));
     const userPosts = state.workerOnline
       ? allUserPosts
@@ -6499,10 +6505,10 @@
       ? state.profileHasMore
       : allUserPosts.length > state.profileVisibleCount;
 
-    const samplePost = allUserPosts[0] || state.posts.find((p) => p.user && p.user.handle === targetHandle);
+    const samplePost = allUserPosts[0] || state.posts.find((p) => p.user && p.user.handle && p.user.handle.toLowerCase() === targetLower);
     const profile = isMe
       ? state.user
-      : (state.profileUser && state.profileUser.handle === targetHandle ? state.profileUser : null) ||
+      : (state.profileUser && state.profileUser.handle && state.profileUser.handle.toLowerCase() === targetLower ? state.profileUser : null) ||
         (samplePost && samplePost.user) || {
           handle: targetHandle,
           name: targetHandle,
@@ -6511,7 +6517,8 @@
           banner_url: '',
         };
 
-    const mediaPosts = state.workerOnline && state.profileMediaPosts.length
+    const hasDedicatedMedia = state.workerOnline && state.profileMediaPosts.length > 0;
+    const mediaPosts = hasDedicatedMedia
       ? state.profileMediaPosts
       : userPosts.filter((p) => p.media_url);
     const repostPosts = state.workerOnline
@@ -6523,7 +6530,7 @@
       state.profileTab === 'reposts'
         ? state.workerOnline && state.profileRepostsHasMore
         : state.profileTab === 'media'
-        ? state.workerOnline && state.profileMediaHasMore
+        ? (hasDedicatedMedia ? state.profileMediaHasMore : profileHasMore)
         : profileHasMore;
     const activeTabLoadingMore =
       state.profileTab === 'reposts'
@@ -6673,16 +6680,22 @@
               : repostPosts.length
               ? repostPosts.map(renderPostCard).join('')
               : `<div class="empty-state"><h3>No reposts yet</h3><p>Posts reposted by @${escapeHtml(targetHandle)} will appear here.</p></div>`
+            : state.profileLoading && mediaPosts.length === 0
+            ? renderPostSkeletons(3, false)
             : mediaPosts.length
             ? `<div class="media-grid">
                 ${mediaPosts
                   .map((p) => {
                     const safeMedia = sanitizeSafeUrl(p.media_url, { allowDataImage: true, allowBlob: true });
-                    return safeMedia
-                      ? `<div class="media-grid-item" data-open-post="${escapeHtml(p.id)}">
-                          <img src="${escapeHtml(safeMedia)}" alt="Media" loading="lazy" />
-                        </div>`
-                      : '';
+                    if (!safeMedia) return '';
+                    const isVideo = p.media_type === 'video';
+                    return `<div class="media-grid-item" data-open-post="${escapeHtml(p.id)}">
+                      ${
+                        isVideo
+                          ? `<video src="${escapeHtml(safeMedia)}" muted preload="metadata" playsinline></video><span class="media-grid-video-badge" aria-label="Video">${ICONS.video}</span>`
+                          : `<img src="${escapeHtml(safeMedia)}" alt="Media" loading="lazy" />`
+                      }
+                    </div>`;
                   })
                   .join('')}
               </div>`
@@ -6706,13 +6719,14 @@
     if (loadMoreProfileBtn) {
       loadMoreProfileBtn.addEventListener('click', () => {
         if (state.workerOnline) {
+          const loadTab = state.profileTab === 'media' && !hasDedicatedMedia ? 'posts' : state.profileTab;
           const nextOffset =
-            state.profileTab === 'reposts'
+            loadTab === 'reposts'
               ? state.profileReposts.length
-              : state.profileTab === 'media'
+              : loadTab === 'media'
               ? state.profileMediaPosts.length
               : state.profilePosts.length;
-          loadProfilePage(targetHandle, nextOffset, state.profileTab);
+          loadProfilePage(targetHandle, nextOffset, loadTab);
         } else {
           state.profileVisibleCount += 20;
           renderProfileView();

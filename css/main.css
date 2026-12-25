@@ -1998,6 +1998,7 @@ video {
 }
 
 .media-grid-item {
+  position: relative;
   aspect-ratio: 1;
   overflow: hidden;
   border-radius: 14px;
@@ -2006,15 +2007,38 @@ video {
   cursor: pointer;
 }
 
-.media-grid-item img {
+.media-grid-item img,
+.media-grid-item video {
   width: 100%;
   height: 100%;
   object-fit: cover;
+  display: block;
   transition: transform 0.22s ease;
 }
 
-.media-grid-item:hover img {
+.media-grid-item:hover img,
+.media-grid-item:hover video {
   transform: scale(1.04);
+}
+
+.media-grid-video-badge {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  background: rgba(15, 20, 25, 0.72);
+  color: #fff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.media-grid-video-badge svg {
+  width: 13px;
+  height: 13px;
 }
 
 /* Account / Settings View (Screen 4 in mockup) */
