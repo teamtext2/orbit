@@ -36,6 +36,7 @@ CREATE TABLE IF NOT EXISTS posts (
   media_type TEXT DEFAULT '', -- '' | 'image' | 'video'
   visibility TEXT NOT NULL DEFAULT 'public', -- 'public' | 'followers' | 'private'
   is_nsfw INTEGER NOT NULL DEFAULT 0,
+  is_pinned INTEGER NOT NULL DEFAULT 0,
   quote_post_id TEXT DEFAULT '',
   likes_count INTEGER NOT NULL DEFAULT 0,
   comments_count INTEGER NOT NULL DEFAULT 0,
@@ -48,6 +49,7 @@ CREATE TABLE IF NOT EXISTS posts (
 
 CREATE INDEX IF NOT EXISTS idx_posts_feed_latest ON posts(visibility, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_posts_user_timeline ON posts(user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_posts_user_pinned ON posts(user_id, is_pinned DESC, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_posts_user_media ON posts(user_id, media_url, created_at DESC);
 
 -- 2b. Scheduled Posts (published automatically by Cron or opportunistic sweep)
@@ -59,6 +61,7 @@ CREATE TABLE IF NOT EXISTS scheduled_posts (
   media_type TEXT DEFAULT '',
   visibility TEXT NOT NULL DEFAULT 'public',
   is_nsfw INTEGER NOT NULL DEFAULT 0,
+  is_pinned INTEGER NOT NULL DEFAULT 0,
   quote_post_id TEXT DEFAULT '',
   scheduled_at INTEGER NOT NULL,
   timezone TEXT NOT NULL DEFAULT 'UTC',

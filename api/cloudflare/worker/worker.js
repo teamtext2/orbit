@@ -91,6 +91,7 @@ async function ensureSchema(env) {
           media_type TEXT DEFAULT '',
           visibility TEXT NOT NULL DEFAULT 'public',
           is_nsfw INTEGER NOT NULL DEFAULT 0,
+          is_pinned INTEGER NOT NULL DEFAULT 0,
           quote_post_id TEXT DEFAULT '',
           likes_count INTEGER NOT NULL DEFAULT 0,
           comments_count INTEGER NOT NULL DEFAULT 0,
@@ -103,6 +104,7 @@ async function ensureSchema(env) {
         `CREATE INDEX IF NOT EXISTS idx_posts_feed_latest ON posts(visibility, created_at DESC)`,
         `CREATE INDEX IF NOT EXISTS idx_posts_created_at ON posts(created_at DESC)`,
         `CREATE INDEX IF NOT EXISTS idx_posts_user_timeline ON posts(user_id, created_at DESC)`,
+        `CREATE INDEX IF NOT EXISTS idx_posts_user_pinned ON posts(user_id, is_pinned DESC, created_at DESC)`,
         `CREATE INDEX IF NOT EXISTS idx_posts_user_media ON posts(user_id, media_url, created_at DESC)`,
 
         // 3. Comments
@@ -395,6 +397,7 @@ async function ensureSchema(env) {
         `ALTER TABLE orbit_user_profiles ADD COLUMN custom_handle TEXT NOT NULL DEFAULT ''`,
         `ALTER TABLE posts ADD COLUMN algo_status INTEGER NOT NULL DEFAULT 0`,
         `ALTER TABLE posts ADD COLUMN views_count INTEGER NOT NULL DEFAULT 0`,
+        `ALTER TABLE posts ADD COLUMN is_pinned INTEGER NOT NULL DEFAULT 0`,
         `ALTER TABLE users ADD COLUMN algo_status INTEGER NOT NULL DEFAULT 0`,
       ];
       for (const sql of migrations) {
@@ -424,6 +427,7 @@ async function ensureSchema(env) {
           media_type TEXT DEFAULT '',
           visibility TEXT NOT NULL DEFAULT 'public',
           is_nsfw INTEGER NOT NULL DEFAULT 0,
+          is_pinned INTEGER NOT NULL DEFAULT 0,
           quote_post_id TEXT DEFAULT '',
           scheduled_at INTEGER NOT NULL,
           timezone TEXT NOT NULL DEFAULT 'UTC',
@@ -662,8 +666,8 @@ export default {
         }
       }
 
-      // Post Detail / Delete / Like / Repost / Hide / Report / Comments
-      const postMatch = url.pathname.match(/^\/api\/posts\/([^/]+)(?:\/(like|repost|hide|report|comments))?$/);
+      // Post Detail / Delete / Pin / Like / Repost / Hide / Report / Comments
+      const postMatch = url.pathname.match(/^\/api\/posts\/([^/]+)(?:\/(like|repost|hide|report|comments|pin))?$/);
       if (postMatch) {
         const postId = decodeURIComponent(postMatch[1]);
         const subAction = postMatch[2];
@@ -682,6 +686,10 @@ export default {
         if (subAction === 'repost' && request.method === 'POST') {
           if (!currentUser) return json({ error: 'Unauthorized' }, 401, corsHeaders);
           return await handleToggleRepost(env, currentUser, postId, corsHeaders);
+        }
+        if (subAction === 'pin' && request.method === 'POST') {
+          if (!currentUser) return json({ error: 'Unauthorized' }, 401, corsHeaders);
+          return await handleTogglePinPost(env, currentUser, postId, corsHeaders);
         }
         if (subAction === 'hide' && request.method === 'POST') {
           if (!currentUser) return json({ error: 'Unauthorized' }, 401, corsHeaders);
@@ -2751,6 +2759,33 @@ async function handleDeletePost(env, currentUser, postId, corsHeaders) {
   return json({ status: 'deleted', id: postId }, 200, corsHeaders);
 }
 
+async function handleTogglePinPost(env, currentUser, postId, corsHeaders) {
+  const existing = await env.DB.prepare(
+    `SELECT id, user_id, is_pinned FROM posts WHERE id = ? LIMIT 1`
+  ).bind(postId).first();
+
+  if (!existing) {
+    return json({ error: 'Post not found' }, 404, corsHeaders);
+  }
+  if (existing.user_id !== currentUser.id) {
+    return json({ error: 'Forbidden' }, 403, corsHeaders);
+  }
+
+  const nextPinned = !Boolean(existing.is_pinned);
+  if (nextPinned) {
+    await env.DB.batch([
+      env.DB.prepare(`UPDATE posts SET is_pinned = 0 WHERE user_id = ? AND is_pinned = 1`).bind(currentUser.id),
+      env.DB.prepare(`UPDATE posts SET is_pinned = 1 WHERE id = ? AND user_id = ?`).bind(postId, currentUser.id),
+    ]);
+  } else {
+    await env.DB.prepare(
+      `UPDATE posts SET is_pinned = 0 WHERE id = ? AND user_id = ?`
+    ).bind(postId, currentUser.id).run();
+  }
+
+  return json({ pinned: nextPinned, post_id: postId }, 200, corsHeaders);
+}
+
 async function handleToggleLike(env, currentUser, postId, corsHeaders, ctx) {
   const post = await env.DB.prepare(
     `SELECT p.user_id, p.content, p.visibility, p.likes_count, p.highlight_notified,
@@ -3185,7 +3220,7 @@ async function handleGetUserProfile(env, currentUser, handle, limit, offset, cor
            )
          )
        )
-     ORDER BY p.created_at DESC LIMIT ? OFFSET ?`
+     ORDER BY p.is_pinned DESC, p.created_at DESC LIMIT ? OFFSET ?`
   ).bind(viewerId, viewerId, user.id, viewerId, viewerId, viewerId, viewerId, fetchLimit, offset).all();
 
   const results = postsRes.results || [];

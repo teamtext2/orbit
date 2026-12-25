@@ -251,6 +251,7 @@ export function mapPostRows(rows) {
       media_type: r.media_type,
       visibility: r.visibility,
       is_nsfw: Boolean(r.is_nsfw),
+      is_pinned: Boolean(r.is_pinned),
       quote_post_id: r.quote_post_id || '',
       quoted_post: null,
       likes_count: r.likes_count,

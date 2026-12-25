@@ -46,6 +46,7 @@
     bell: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>',
     bellActive: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9ZM13.73 21a2 2 0 0 1-3.46 0"/></svg>',
     bellOff: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13.73 21a2 2 0 0 1-3.46 0"/><path d="M18.63 13A17.89 17.89 0 0 1 18 8"/><path d="M6.26 6.26A5.86 5.86 0 0 0 6 8c0 7-3 9-3 9h14"/><path d="M18 8a6 6 0 0 0-9.33-5"/><line x1="1" y1="1" x2="23" y2="23"/></svg>',
+    pin: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>',
   };
 
   // --- Application State ---
@@ -2828,6 +2829,11 @@
         </div>
         <div class="post-body">
           ${
+            post.is_pinned && state.view === 'profile' && state.profileTab === 'posts'
+              ? `<div class="post-pinned-label">${ICONS.pin}<span>Pinned</span></div>`
+              : ''
+          }
+          ${
             post.reposted_by_me
               ? `<div class="post-repost-label">${ICONS.repost}<span>You reposted</span></div>`
               : ''
@@ -2868,7 +2874,8 @@
                       }
                       ${
                         isOwner
-                          ? `<button type="button" class="danger" data-delete-post="${escapeHtml(post.id)}">Delete post</button>`
+                          ? `<button type="button" data-pin-post="${escapeHtml(post.id)}">${post.is_pinned ? 'Unpin from profile' : 'Pin to profile'}</button>
+                             <button type="button" class="danger" data-delete-post="${escapeHtml(post.id)}">Delete post</button>`
                           : `<button type="button" data-hide-post="${escapeHtml(post.id)}">Hide post</button>
                              <button type="button" data-report-post="${escapeHtml(post.id)}">Report post</button>
                              <button type="button" class="danger" data-block-user="${escapeHtml(u.handle)}">Block @${escapeHtml(u.handle)}</button>`
@@ -6409,7 +6416,9 @@
     // Resolve profile metadata from state.user, state.profileUser, or posts
     const allUserPosts = state.workerOnline && state.profilePosts.length
       ? state.profilePosts
-      : state.posts.filter((p) => p.user && p.user.handle === targetHandle);
+      : state.posts
+          .filter((p) => p.user && p.user.handle === targetHandle)
+          .sort((a, b) => (b.is_pinned ? 1 : 0) - (a.is_pinned ? 1 : 0) || (b.created_at || 0) - (a.created_at || 0));
     const userPosts = state.workerOnline
       ? allUserPosts
       : allUserPosts.slice(0, state.profileVisibleCount);
@@ -11699,6 +11708,58 @@
             saveOrbitImagesToDevice(urls, `orbit-${pid.slice(0, 8)}`);
           }
         }
+        return;
+      }
+
+      const pinBtn = e.target.closest('[data-pin-post]');
+      if (pinBtn) {
+        e.stopPropagation();
+        if (!requireAuth()) return;
+        const pid = pinBtn.getAttribute('data-pin-post');
+        const targetPost =
+          state.posts.find((p) => p.id === pid) ||
+          state.profilePosts.find((p) => p.id === pid) ||
+          (state.profileReposts || []).find((p) => p.id === pid) ||
+          (state.searchResults || []).find((p) => p.id === pid);
+        state.openMenuPostId = null;
+
+        let nextPinned = targetPost ? !Boolean(targetPost.is_pinned) : true;
+        if (state.workerOnline) {
+          try {
+            const res = await apiFetch(`/api/posts/${encodeURIComponent(pid)}/pin`, { method: 'POST' });
+            nextPinned = Boolean(res.pinned);
+          } catch (err) {
+            showToast(`Failed to update pin: ${err.message || 'Server error'}`);
+            renderActiveView();
+            return;
+          }
+        }
+
+        const myHandle = state.user ? state.user.handle : '';
+        const syncPinState = (list) => {
+          if (!Array.isArray(list)) return;
+          for (const item of list) {
+            if (!item) continue;
+            if (item.id === pid) {
+              item.is_pinned = nextPinned;
+            } else if (nextPinned && item.user && item.user.handle === myHandle && item.is_pinned) {
+              item.is_pinned = false;
+            }
+          }
+        };
+        syncPinState(state.posts);
+        syncPinState(state.profilePosts);
+        syncPinState(state.profileReposts);
+        syncPinState(state.searchResults);
+
+        if (state.profilePosts.length && (!state.profileUser || state.profileUser.handle === myHandle)) {
+          state.profilePosts.sort(
+            (a, b) => (b.is_pinned ? 1 : 0) - (a.is_pinned ? 1 : 0) || (b.created_at || 0) - (a.created_at || 0)
+          );
+        }
+        saveDemoPosts();
+        showToast(nextPinned ? 'Post pinned to your profile.' : 'Post unpinned from your profile.');
+        renderActiveView();
         return;
       }
 
