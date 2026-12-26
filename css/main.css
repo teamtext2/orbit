@@ -141,7 +141,7 @@ video {
   width: 100%;
   max-width: 600px;
   min-width: 0;
-  overflow-x: hidden;
+  overflow-x: clip;
   min-height: 100vh;
   min-height: 100dvh;
   padding-bottom: calc(var(--nav-height) + env(safe-area-inset-bottom, 0px) + 26px);
@@ -193,11 +193,12 @@ video {
 
 /* Sticky Top Headers (iOS Frosted Glass) */
 .view-topbar {
+  position: -webkit-sticky;
   position: sticky;
   top: 0;
-  z-index: 20;
+  z-index: 40;
   padding-top: env(safe-area-inset-top, 0px);
-  background: rgba(255, 255, 255, 0.84);
+  background: rgba(255, 255, 255, 0.88);
   backdrop-filter: saturate(180%) blur(20px);
   -webkit-backdrop-filter: saturate(180%) blur(20px);
   border-bottom: 1px solid var(--border);
@@ -3656,7 +3657,6 @@ video {
 }
 
 /* Smooth Scrolling & Gentle Micro-Animations */
-.view-topbar,
 .mobile-bottom-nav,
 .desktop-sidebar-inner,
 .desktop-rightbar-inner {
