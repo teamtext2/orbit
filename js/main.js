@@ -1396,12 +1396,25 @@
   let pushPromptOpen = false;
   const PUSH_PROMPT_LATER_MS = 45 * 1000;
 
-  function deferPushPrompt(delayMs = PUSH_PROMPT_LATER_MS) {
-    pushPromptOpen = false;
+  function canAutoPromptPush() {
+    if (!isPwaStandaloneMode()) return false;
+    if (!state.token || !state.user) return false;
+    if (!('Notification' in window) || !('serviceWorker' in navigator) || !('PushManager' in window)) return false;
+    if (state.pushSubscribed) return false;
+    // Only prompt when browser permission has not been decided yet ('default')
+    if (Notification.permission !== 'default') return false;
+    return true;
+  }
+
+  function clearPushPromptTimer() {
     clearTimeout(pushPromptRetryTimer);
     pushPromptRetryTimer = null;
-    if (!isPwaStandaloneMode() || state.pushSubscribed) return;
-    if ('Notification' in window && Notification.permission === 'denied') return;
+  }
+
+  function deferPushPrompt(delayMs = PUSH_PROMPT_LATER_MS) {
+    pushPromptOpen = false;
+    clearPushPromptTimer();
+    if (!canAutoPromptPush()) return;
     pushPromptCooldownUntil = Date.now() + delayMs;
     pushPromptRetryTimer = setTimeout(() => {
       pushPromptRetryTimer = null;
@@ -1410,16 +1423,11 @@
   }
 
   function maybeShowPushPrompt(opts = {}) {
-    // Only auto-request notification permission when user has installed the PWA
-    if (!isPwaStandaloneMode()) return;
-    if (!state.token || !state.user) return;
-    if (!('Notification' in window) || !('serviceWorker' in navigator) || !('PushManager' in window)) return;
-    if (state.pushSubscribed) {
-      clearTimeout(pushPromptRetryTimer);
-      pushPromptRetryTimer = null;
+    // Only auto-request notification permission when installed as PWA and not yet granted/enabled
+    if (!canAutoPromptPush()) {
+      clearPushPromptTimer();
       return;
     }
-    if (Notification.permission === 'denied') return;
     if (state.view === 'call' || pushPromptOpen) return;
 
     const now = Date.now();
@@ -1450,12 +1458,15 @@
   }
 
   function openPushPermissionPrompt() {
+    if (!canAutoPromptPush()) {
+      clearPushPromptTimer();
+      return;
+    }
     const modal = document.getElementById('genericModal');
     const box = document.getElementById('genericModalContent');
     if (!modal || !box) return;
 
-    clearTimeout(pushPromptRetryTimer);
-    pushPromptRetryTimer = null;
+    clearPushPromptTimer();
     pushPromptOpen = true;
 
     box.innerHTML = `
@@ -1480,8 +1491,10 @@
       modal.hidden = true;
       pushPromptOpen = false;
       Promise.resolve(togglePushNotifications()).finally(() => {
-        if (!state.pushSubscribed && 'Notification' in window && Notification.permission !== 'denied') {
+        if (canAutoPromptPush()) {
           deferPushPrompt(PUSH_PROMPT_LATER_MS);
+        } else {
+          clearPushPromptTimer();
         }
       });
     });
@@ -12488,7 +12501,7 @@
         } else if (state.view === 'notifications') {
           dismissPushNotifications({ excludeChat: true });
         }
-        if (isPwaStandaloneMode() && !state.pushSubscribed) {
+        if (canAutoPromptPush()) {
           pushPromptCooldownUntil = 0;
           setTimeout(() => maybeShowPushPrompt(), 900);
         }
