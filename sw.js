@@ -151,10 +151,15 @@ self.addEventListener('notificationclick', (event) => {
       for (const client of clientList) {
         if (client.url.startsWith(self.location.origin) && 'focus' in client) {
           await client.focus().catch(() => null);
-          if ('navigate' in client) {
-            return client.navigate(targetUrl).catch(() => client);
+          try {
+            client.postMessage({ type: 'OPEN_NOTIFICATION_URL', url: targetUrl });
+            return client;
+          } catch {
+            if ('navigate' in client) {
+              return client.navigate(targetUrl).catch(() => client);
+            }
+            return client;
           }
-          return client;
         }
       }
       if (self.clients.openWindow) {
