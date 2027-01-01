@@ -326,9 +326,16 @@
 
   function isPwaStandaloneMode() {
     try {
+      const hasMatchMedia = typeof window.matchMedia === 'function';
       return (
-        (typeof window.matchMedia === 'function' && window.matchMedia('(display-mode: standalone)').matches) ||
-        window.navigator.standalone === true
+        (hasMatchMedia && (
+          window.matchMedia('(display-mode: standalone)').matches ||
+          window.matchMedia('(display-mode: fullscreen)').matches ||
+          window.matchMedia('(display-mode: minimal-ui)').matches ||
+          window.matchMedia('(display-mode: window-controls-overlay)').matches
+        )) ||
+        window.navigator.standalone === true ||
+        (typeof document !== 'undefined' && document.referrer.startsWith('android-app://'))
       );
     } catch {
       return false;
@@ -1375,70 +1382,121 @@
       });
 
       state.pushSubscribed = true;
-      showToast('Push notifications enabled!');
+      clearTimeout(pushPromptRetryTimer);
+      pushPromptRetryTimer = null;
+      showToast('Notifications enabled!');
       renderActiveView();
     } catch (err) {
       showToast(`Push setup failed: ${err.message || 'Unknown error'}`);
     }
   }
 
-  function maybeShowPushPrompt() {
-    if (!state.token || !state.user) return;
-    if (!('Notification' in window) || !('serviceWorker' in navigator) || !('PushManager' in window)) return;
-    if (isIosNonStandalone()) return;
-    if (Notification.permission !== 'default' || state.pushSubscribed) return;
+  let pushPromptCooldownUntil = 0;
+  let pushPromptRetryTimer = null;
+  let pushPromptOpen = false;
+  const PUSH_PROMPT_LATER_MS = 45 * 1000;
 
-    try {
-      if (sessionStorage.getItem('orbit_push_prompt_shown')) return;
-      const dismissedAt = Number(localStorage.getItem('orbit_push_prompt_dismissed_at') || 0);
-      if (dismissedAt && Date.now() - dismissedAt < 3 * 24 * 60 * 60 * 1000) return;
-    } catch {
-      // Ignore storage errors
+  function canAutoPromptPush() {
+    if (!isPwaStandaloneMode()) return false;
+    if (!state.token || !state.user) return false;
+    if (!('Notification' in window) || !('serviceWorker' in navigator) || !('PushManager' in window)) return false;
+    if (state.pushSubscribed) return false;
+    // Only prompt when browser permission has not been decided yet ('default')
+    if (Notification.permission !== 'default') return false;
+    return true;
+  }
+
+  function clearPushPromptTimer() {
+    clearTimeout(pushPromptRetryTimer);
+    pushPromptRetryTimer = null;
+  }
+
+  function deferPushPrompt(delayMs = PUSH_PROMPT_LATER_MS) {
+    pushPromptOpen = false;
+    clearPushPromptTimer();
+    if (!canAutoPromptPush()) return;
+    pushPromptCooldownUntil = Date.now() + delayMs;
+    pushPromptRetryTimer = setTimeout(() => {
+      pushPromptRetryTimer = null;
+      maybeShowPushPrompt();
+    }, delayMs + 400);
+  }
+
+  function maybeShowPushPrompt(opts = {}) {
+    // Only auto-request notification permission when installed as PWA and not yet granted/enabled
+    if (!canAutoPromptPush()) {
+      clearPushPromptTimer();
+      return;
+    }
+    if (state.view === 'call' || pushPromptOpen) return;
+
+    const now = Date.now();
+    if (!opts.force && now < pushPromptCooldownUntil) {
+      if (!pushPromptRetryTimer) {
+        const waitMs = Math.max(1000, pushPromptCooldownUntil - now + 400);
+        pushPromptRetryTimer = setTimeout(() => {
+          pushPromptRetryTimer = null;
+          maybeShowPushPrompt();
+        }, waitMs);
+      }
+      return;
     }
 
     const composeModal = document.getElementById('composeModal');
     const genericModal = document.getElementById('genericModal');
-    if ((composeModal && !composeModal.hidden) || (genericModal && !genericModal.hidden)) return;
+    if ((composeModal && !composeModal.hidden) || (genericModal && !genericModal.hidden)) {
+      if (!pushPromptRetryTimer) {
+        pushPromptRetryTimer = setTimeout(() => {
+          pushPromptRetryTimer = null;
+          maybeShowPushPrompt();
+        }, 12000);
+      }
+      return;
+    }
 
     openPushPermissionPrompt();
   }
 
   function openPushPermissionPrompt() {
+    if (!canAutoPromptPush()) {
+      clearPushPromptTimer();
+      return;
+    }
     const modal = document.getElementById('genericModal');
     const box = document.getElementById('genericModalContent');
     if (!modal || !box) return;
 
-    try {
-      sessionStorage.setItem('orbit_push_prompt_shown', '1');
-    } catch {
-      // Ignore storage errors
-    }
+    clearPushPromptTimer();
+    pushPromptOpen = true;
 
     box.innerHTML = `
       <div class="push-prompt-card">
         <div class="push-prompt-icon" aria-hidden="true">${ICONS.bellActive}</div>
-        <h3>Turn on notifications?</h3>
-        <p>Get notified right away when someone likes, comments, reposts, or mentions you on Orbit.</p>
+        <h3>Bật thông báo?</h3>
+        <p>Cho phép nhận thông báo để không bỏ lỡ lượt thích, bình luận, tin nhắn và người theo dõi mới.</p>
         <div class="push-prompt-actions">
-          <button type="button" class="btn-secondary" id="pushPromptLaterBtn">Not now</button>
-          <button type="button" class="btn-primary" id="pushPromptEnableBtn">Enable notifications</button>
+          <button type="button" class="btn-secondary" id="pushPromptLaterBtn">Lần sau</button>
+          <button type="button" class="btn-primary" id="pushPromptEnableBtn">Chấp nhận</button>
         </div>
       </div>
     `;
     modal.hidden = false;
 
     document.getElementById('pushPromptLaterBtn')?.addEventListener('click', () => {
-      try {
-        localStorage.setItem('orbit_push_prompt_dismissed_at', String(Date.now()));
-      } catch {
-        // Ignore storage errors
-      }
       modal.hidden = true;
+      deferPushPrompt(PUSH_PROMPT_LATER_MS);
     });
 
     document.getElementById('pushPromptEnableBtn')?.addEventListener('click', () => {
       modal.hidden = true;
-      togglePushNotifications();
+      pushPromptOpen = false;
+      Promise.resolve(togglePushNotifications()).finally(() => {
+        if (canAutoPromptPush()) {
+          deferPushPrompt(PUSH_PROMPT_LATER_MS);
+        } else {
+          clearPushPromptTimer();
+        }
+      });
     });
   }
 
@@ -1976,11 +2034,25 @@
     });
   }
 
+  function getCurrentHistoryDepth() {
+    if (history.state && typeof history.state.depth === 'number') {
+      return history.state.depth;
+    }
+    return state.navDepth;
+  }
+
   function goBackInApp(fallbackView = 'feed') {
-    if (state.navDepth > 0 && window.history.length > 1) {
+    const depth = getCurrentHistoryDepth();
+    if (depth > 0 && window.history.length > 1) {
       window.history.back();
+      return;
+    }
+    if (fallbackView === 'chat') {
+      navigate('chat', { chatHandle: null, replace: true });
+    } else if (fallbackView === 'profile') {
+      navigate('profile', { profileHandle: state.user ? state.user.handle : null, replace: true });
     } else {
-      navigate(fallbackView);
+      navigate(fallbackView || 'feed', { replace: true });
     }
   }
 
@@ -2035,15 +2107,33 @@
     }
     if (view === 'notifications') {
       markNotificationsReadAndUpdateBadges();
+      setTimeout(() => {
+        if (state.view === 'notifications') {
+          maybeShowPushPrompt({ force: Date.now() >= pushPromptCooldownUntil - 30000 });
+        }
+      }, 450);
+    } else if (view !== 'call') {
+      setTimeout(() => maybeShowPushPrompt(), 600);
     }
     if (view === 'follow') {
       hash = state.followTargetHandle
         ? `#follow/${state.followTargetHandle}/${state.followTab}`
         : `#follow/${state.followTab}`;
     }
-    if (!opts.fromHistory && window.location.hash !== hash) {
-      history.pushState({ view, hash }, '', hash);
-      state.navDepth += 1;
+    if (!opts.fromHistory) {
+      const currentDepth = getCurrentHistoryDepth();
+      const targetUrl = `${window.location.pathname}${hash}`;
+      if (opts.replace) {
+        const nextDepth = hash === '#feed' ? 0 : currentDepth;
+        history.replaceState({ view, hash, depth: nextDepth, isHomeRoot: hash === '#feed' }, '', targetUrl);
+        state.navDepth = nextDepth;
+      } else if (window.location.hash !== hash) {
+        const nextDepth = currentDepth + 1;
+        history.pushState({ view, hash, depth: nextDepth }, '', targetUrl);
+        state.navDepth = nextDepth;
+      }
+    } else if (history.state && typeof history.state.depth === 'number') {
+      state.navDepth = history.state.depth;
     }
 
     document.querySelectorAll('.spa-view').forEach((el) => el.classList.remove('is-active'));
@@ -2507,47 +2597,53 @@
     }
   }
 
-  function parseHashRoute(fromHistory = false) {
-    const hash = window.location.hash.replace(/^#/, '');
+  function resolveRouteFromLocation(rawHash = window.location.hash, rawSearch = window.location.search) {
+    const hash = String(rawHash || '').replace(/^#/, '');
     if (!hash) {
-      const params = new URLSearchParams(window.location.search);
+      const params = new URLSearchParams(rawSearch || '');
       const queryUser = (params.get('u') || params.get('profile') || '').replace(/^@+/, '').trim();
       if (queryUser) {
-        return navigate('profile', { profileHandle: queryUser, fromHistory });
+        return { view: 'profile', opts: { profileHandle: queryUser }, hash: `#profile/${queryUser}` };
       }
       const queryPost = (params.get('p') || params.get('post') || '').trim();
       if (queryPost) {
         const queryComment = (params.get('comment') || params.get('c') || '').trim();
-        return navigate('post', { postId: queryPost, commentId: queryComment || null, fromHistory });
+        const postHash = queryComment
+          ? `#post/${queryPost}?comment=${encodeURIComponent(queryComment)}`
+          : `#post/${queryPost}`;
+        return { view: 'post', opts: { postId: queryPost, commentId: queryComment || null }, hash: postHash };
       }
     }
-    if (!hash || hash === 'feed') return navigate('feed', { fromHistory });
-    if (hash === 'explore') return navigate('explore', { fromHistory });
-    if (hash === 'notifications') return navigate('notifications', { fromHistory });
-    if (hash === 'follow') return navigate('follow', { followTab: 'followers', followTargetHandle: null, fromHistory });
+    if (!hash || hash === 'feed') return { view: 'feed', opts: {}, hash: '#feed' };
+    if (hash === 'explore') return { view: 'explore', opts: {}, hash: '#explore' };
+    if (hash === 'notifications') return { view: 'notifications', opts: {}, hash: '#notifications' };
+    if (hash === 'follow') return { view: 'follow', opts: { followTab: 'followers', followTargetHandle: null }, hash: '#follow' };
     if (hash.startsWith('follow/')) {
       const parts = hash.slice('follow/'.length).split('/').filter(Boolean);
       if (parts.length === 1 && (parts[0] === 'followers' || parts[0] === 'following')) {
-        return navigate('follow', { followTab: parts[0], followTargetHandle: null, fromHistory });
+        return { view: 'follow', opts: { followTab: parts[0], followTargetHandle: null }, hash: `#follow/${parts[0]}` };
       }
       if (parts.length >= 1) {
-        return navigate('follow', {
-          followTargetHandle: parts[0],
-          followTab: parts[1] === 'following' ? 'following' : 'followers',
-          fromHistory,
-        });
+        const tab = parts[1] === 'following' ? 'following' : 'followers';
+        return {
+          view: 'follow',
+          opts: { followTargetHandle: parts[0], followTab: tab },
+          hash: `#follow/${parts[0]}/${tab}`,
+        };
       }
     }
-    if (hash === 'account') return navigate('account', { fromHistory });
-    if (hash === 'chat') return navigate('chat', { chatHandle: null, fromHistory });
+    if (hash === 'account') return { view: 'account', opts: {}, hash: '#account' };
+    if (hash === 'chat') return { view: 'chat', opts: { chatHandle: null }, hash: '#chat' };
     if (hash.startsWith('chat/')) {
-      return navigate('chat', { chatHandle: hash.slice('chat/'.length).replace(/^@+/, ''), fromHistory });
+      const handle = hash.slice('chat/'.length).replace(/^@+/, '');
+      return { view: 'chat', opts: { chatHandle: handle }, hash: `#chat/${handle}` };
     }
     if (hash.startsWith('profile/')) {
-      return navigate('profile', { profileHandle: hash.slice('profile/'.length), fromHistory });
+      const handle = hash.slice('profile/'.length);
+      return { view: 'profile', opts: { profileHandle: handle }, hash: `#profile/${handle}` };
     }
     if (hash === 'profile') {
-      return navigate('profile', { profileHandle: state.user ? state.user.handle : null, fromHistory });
+      return { view: 'profile', opts: { profileHandle: state.user ? state.user.handle : null }, hash: '#profile' };
     }
     if (hash.startsWith('post/')) {
       const rawPostPart = hash.slice('post/'.length);
@@ -2555,13 +2651,67 @@
       const postId = qIdx !== -1 ? rawPostPart.slice(0, qIdx) : rawPostPart;
       const cParams = qIdx !== -1 ? new URLSearchParams(rawPostPart.slice(qIdx + 1)) : null;
       const commentId = cParams ? (cParams.get('comment') || cParams.get('c') || '').trim() : '';
-      return navigate('post', { postId, commentId: commentId || null, fromHistory });
+      const postHash = commentId
+        ? `#post/${postId}?comment=${encodeURIComponent(commentId)}`
+        : `#post/${postId}`;
+      return { view: 'post', opts: { postId, commentId: commentId || null }, hash: postHash };
     }
     if (hash.startsWith('call/')) {
       const rid = hash.slice('call/'.length).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
-      if (rid) return navigate('call', { callRoomId: rid, fromHistory });
+      if (rid) return { view: 'call', opts: { callRoomId: rid }, hash: `#call/${rid}` };
     }
-    navigate('feed', { fromHistory });
+    return { view: 'feed', opts: {}, hash: '#feed' };
+  }
+
+  function ensureInitialHomeHistoryStack() {
+    // When opened directly via push notification or deep-link (e.g. #post/123, #chat/user),
+    // seed Home (#feed) underneath in history so pressing phone/in-app Back returns to Home before exiting.
+    const route = resolveRouteFromLocation(window.location.hash, window.location.search);
+    const basePath = window.location.pathname;
+    const existingDepth = history.state && typeof history.state.depth === 'number' ? history.state.depth : null;
+
+    if (route.hash === '#feed') {
+      history.replaceState({ view: 'feed', hash: '#feed', depth: 0, isHomeRoot: true }, '', `${basePath}#feed`);
+      state.navDepth = 0;
+      return;
+    }
+
+    if (existingDepth !== null && existingDepth > 0) {
+      state.navDepth = existingDepth;
+      return;
+    }
+
+    history.replaceState({ view: 'feed', hash: '#feed', depth: 0, isHomeRoot: true }, '', `${basePath}#feed`);
+    if (route.view === 'chat' && route.opts.chatHandle) {
+      history.pushState({ view: 'chat', hash: '#chat', depth: 1 }, '', `${basePath}#chat`);
+      history.pushState({ view: 'chat', hash: route.hash, depth: 2 }, '', `${basePath}${route.hash}`);
+      state.navDepth = 2;
+    } else {
+      history.pushState({ view: route.view, hash: route.hash, depth: 1 }, '', `${basePath}${route.hash}`);
+      state.navDepth = 1;
+    }
+  }
+
+  function openNotificationTargetUrl(rawUrl) {
+    try {
+      const parsed = new URL(String(rawUrl || ''), window.location.origin);
+      if (parsed.origin !== window.location.origin) return;
+      const route = resolveRouteFromLocation(parsed.hash, parsed.search);
+      // Guarantee Home (#feed) is at depth 0 before pushing the notification destination
+      if (state.view !== 'feed' && getCurrentHistoryDepth() === 0) {
+        const basePath = window.location.pathname;
+        history.replaceState({ view: 'feed', hash: '#feed', depth: 0, isHomeRoot: true }, '', `${basePath}#feed`);
+        state.navDepth = 0;
+      }
+      navigate(route.view, route.opts);
+    } catch {
+      navigate('notifications');
+    }
+  }
+
+  function parseHashRoute(fromHistory = false) {
+    const route = resolveRouteFromLocation(window.location.hash, window.location.search);
+    return navigate(route.view, { ...route.opts, fromHistory });
   }
 
   function renderPostSkeletons(count = 3, withMedia = true) {
@@ -3415,7 +3565,7 @@
       <header class="view-topbar">
         <div class="topbar-row">
           <div class="topbar-title-group">
-            <button type="button" class="icon-btn" data-nav="feed" aria-label="Back">${ICONS.back}</button>
+            <button type="button" class="icon-btn" data-nav-back="feed" aria-label="Back">${ICONS.back}</button>
             <h1 class="topbar-title">Notifications</h1>
           </div>
           <button type="button" class="text-btn" id="markReadNotifBtn">Mark all read</button>
@@ -3424,13 +3574,21 @@
       <div class="push-banner">
         <p>${
           isIosNonStandalone()
-            ? 'On iOS, tap <strong>Share → Add to Home Screen</strong> to receive Push Notifications.'
+            ? 'On iOS, tap <strong>Share → Add to Home Screen</strong> to receive notifications.'
             : state.pushSubscribed
-            ? 'Push notifications are enabled on this device.'
-            : 'Enable Push Notifications for new posts, comments & replies.'
+            ? 'Notifications are on for this device.'
+            : 'Notifications are off. Tap the bell icon to turn on.'
         }</p>
-        <button type="button" class="${state.pushSubscribed ? 'btn-secondary' : 'btn-primary'} btn-sm" id="notifPushToggleBtn">
-          ${state.pushSubscribed ? 'Push On' : 'Enable Push'}
+        <button
+          type="button"
+          class="push-icon-toggle ${state.pushSubscribed ? 'is-on' : 'is-off'}"
+          id="notifPushToggleBtn"
+          aria-pressed="${state.pushSubscribed ? 'true' : 'false'}"
+          aria-label="${state.pushSubscribed ? 'Notifications on, tap to turn off' : 'Notifications off, tap to turn on'}"
+          title="${state.pushSubscribed ? 'Notifications on — tap to turn off' : 'Notifications off — tap to turn on'}"
+        >
+          <span class="push-icon-glyph" aria-hidden="true">${state.pushSubscribed ? ICONS.bellActive : ICONS.bellOff}</span>
+          <span class="push-icon-dot" aria-hidden="true"></span>
         </button>
       </div>
       <div>
@@ -5731,7 +5889,7 @@
         bindChatMessagesEvents(chatListEl);
       }
       document.getElementById('chatBackToThreadsBtn')?.addEventListener('click', () => {
-        navigate('chat', { chatHandle: null });
+        goBackInApp('chat');
       });
 
       document.getElementById('chatStartCallBtn')?.addEventListener('click', async () => {
@@ -6923,11 +7081,11 @@
         </button>
 
         <button type="button" class="account-menu-item" id="accountPushToggleBtn">
-          <svg class="account-menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+          <span class="account-menu-icon push-menu-icon ${state.pushSubscribed ? 'is-on' : 'is-off'}" aria-hidden="true">${state.pushSubscribed ? ICONS.bellActive : ICONS.bellOff}</span>
           <div class="account-menu-text">
-            <span class="account-menu-title">Push Notifications</span>
+            <span class="account-menu-title">Notifications</span>
             <span class="account-menu-sub">${
-              state.pushSubscribed ? 'Enabled on this device (iOS / Android / Desktop)' : 'Tap to enable alerts for posts & replies'
+              state.pushSubscribed ? 'On for this device — tap to turn off' : 'Off — tap to turn on alerts'
             }</span>
           </div>
           <span class="account-menu-chevron">${ICONS.chevron}</span>
@@ -7527,7 +7685,7 @@
         const nextHash = `#post/${post.id}?comment=${encodeURIComponent(cid)}`;
         const fullUrl = `${window.location.origin}/${nextHash}`;
         if (window.location.hash !== nextHash) {
-          history.replaceState({ view: 'post', hash: nextHash }, '', nextHash);
+          history.replaceState({ view: 'post', hash: nextHash, depth: getCurrentHistoryDepth() }, '', nextHash);
         }
         const row = el.querySelector(`.comment-item[data-comment-id="${CSS.escape(cid)}"]`);
         if (row) {
@@ -12328,7 +12486,10 @@
       if (e.target.id === 'composeModal') closeComposeModal();
     });
     document.getElementById('genericModal').addEventListener('click', (e) => {
-      if (e.target.id === 'genericModal') e.target.hidden = true;
+      if (e.target.id === 'genericModal') {
+        e.target.hidden = true;
+        if (pushPromptOpen) deferPushPrompt(PUSH_PROMPT_LATER_MS);
+      }
     });
 
     document.addEventListener('visibilitychange', () => {
@@ -12339,6 +12500,10 @@
           dismissChatPushNotifications(state.chatActiveHandle);
         } else if (state.view === 'notifications') {
           dismissPushNotifications({ excludeChat: true });
+        }
+        if (canAutoPromptPush()) {
+          pushPromptCooldownUntil = 0;
+          setTimeout(() => maybeShowPushPrompt(), 900);
         }
         if (!state.workerOnline && !syncInFlight) {
           state.feedLoading = true;
@@ -12435,7 +12600,12 @@
     });
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.addEventListener('message', (event) => {
-        if (event.data && event.data.type === 'REALTIME_SYNC') {
+        if (!event.data) return;
+        if (event.data.type === 'OPEN_NOTIFICATION_URL' && event.data.url) {
+          openNotificationTargetUrl(event.data.url);
+          return;
+        }
+        if (event.data.type === 'REALTIME_SYNC') {
           if (!document.hidden) {
             if (state.view === 'post' && state.activePostId) {
               dismissPostPushNotifications(state.activePostId);
@@ -12450,11 +12620,30 @@
       });
     }
 
-    window.addEventListener('popstate', () => {
-      if (state.navDepth > 0) state.navDepth -= 1;
+    let suppressHashChangeUntil = 0;
+    window.addEventListener('popstate', (e) => {
+      suppressHashChangeUntil = Date.now() + 80;
+      const lightbox = document.getElementById('orbitLightbox');
+      if (lightbox && !lightbox.hidden) {
+        lightbox.hidden = true;
+        document.body.style.overflow = '';
+      }
+      const genericModal = document.getElementById('genericModal');
+      if (genericModal && !genericModal.hidden) {
+        genericModal.hidden = true;
+        if (pushPromptOpen) deferPushPrompt(PUSH_PROMPT_LATER_MS);
+      }
+      if (e.state && typeof e.state.depth === 'number') {
+        state.navDepth = e.state.depth;
+      } else if (state.navDepth > 0) {
+        state.navDepth -= 1;
+      }
       parseHashRoute(true);
     });
-    window.addEventListener('hashchange', () => parseHashRoute(true));
+    window.addEventListener('hashchange', () => {
+      if (Date.now() < suppressHashChangeUntil) return;
+      parseHashRoute(true);
+    });
 
     // Smooth auto-load at bottom for Feed (only when hasMore & not blocked)
     let scrollTicking = false;
@@ -12732,6 +12921,7 @@
     loadSharedSpac2Session();
     bindEvents();
     setupMentionAutocomplete();
+    ensureInitialHomeHistoryStack();
     parseHashRoute(true);
     renderSidebars();
     syncWithWorker();
