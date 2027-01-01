@@ -90,7 +90,7 @@
   }
   </script>
 
-  <link rel="stylesheet" href="css/main.css?v=141" />
+  <link rel="stylesheet" href="css/main.css?v=142" />
 </head>
 <body>
   <div id="orbitTopLoader" class="orbit-top-loader" aria-hidden="true"></div>
@@ -267,6 +267,7 @@
   <div class="modal-backdrop" id="composeModal" hidden aria-modal="true" role="dialog"
     aria-labelledby="composeModalTitle">
     <div class="compose-sheet">
+      <div class="ios-sheet-grabber" aria-hidden="true"></div>
       <header class="compose-header">
         <button type="button" class="text-btn" id="composeCancelBtn">Cancel</button>
         <h2 id="composeModalTitle" class="compose-title">New Post</h2>
@@ -512,7 +513,7 @@
   <script src="js/main.js?v=140"></script>
   <script>
     (function () {
-      const APP_BUILD = '20261212-v139';
+      const APP_BUILD = '20270101-v142';
       const prevBuild = localStorage.getItem('orbit_app_build');
       const isNewBuild = prevBuild !== APP_BUILD;
 
